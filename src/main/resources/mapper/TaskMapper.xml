@@ -5,7 +5,7 @@
     <sql id="cols">
         t.id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
         t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
-        t.score, t.reject_count, t.transfer_count,
+        t.score, t.reject_count, t.transfer_count, t.vika_session_id,
         u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role
     </sql>
     <sql id="joins">
@@ -46,6 +46,7 @@
             <if test="score != null">score = #{score},</if>
             <if test="rejectCount != null">reject_count = #{rejectCount},</if>
             <if test="transferCount != null">transfer_count = #{transferCount},</if>
+            <if test="vikaSessionId != null">vika_session_id = #{vikaSessionId},</if>
         </set>
         WHERE id = #{id}
     </update>
@@ -55,6 +56,13 @@
     </select>
     <select id="countGroupByStatus" resultType="java.util.HashMap">
         SELECT status AS status, COUNT(*) AS cnt FROM task GROUP BY status
+    </select>
+    <!-- 已下发 Vika 但尚未回收（仍在接单/执行阶段）的任务，供 Vika 定时同步对账（Issue #14） -->
+    <select id="findVikaPending" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        WHERE t.vika_session_id IS NOT NULL AND t.vika_session_id != ''
+          AND t.status IN ('待接单', '执行中')
+        ORDER BY t.id
     </select>
     <select id="findRecent" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>

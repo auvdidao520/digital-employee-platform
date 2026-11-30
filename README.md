@@ -34,6 +34,44 @@
 
 为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，八张表的结构语义不变（建表脚本需换回 MySQL 方言，见 git 历史中的 sql/schema.sql）。
 
+## Vika 接入（协作执行层，Issue #14）
+
+架构位置：平台负责派单、秩序与绩效评估，**协作的执行由 Vika（OpenViking SuperAgent / VikingBot）承担**。适配层位于 `service/vika` 包，与既有协作、绩效代码解耦，绩效引擎不改动。
+
+对接面来自 OVSA 真实代码（调研结论见 Issue #14 评论）：OVSA 没有专门的「提交任务」API，任务即会话消息——经 VikingBot Gateway 的 HTTP Chat API 下发，会话与执行记录经其会话接口回流：
+
+| 用途 | 接口（Gateway 默认 `127.0.0.1:18790`） |
+|---|---|
+| 健康检查 | `GET /bot/v1/health` |
+| 建会话 | `POST /bot/v1/sessions` |
+| 下发任务（同步，返回即执行结束，响应含执行事件） | `POST /bot/v1/chat` |
+| 拉会话记录（消息级对账回收） | `GET /bot/v1/sessions/{id}` |
+
+鉴权：Gateway 非本机监听时需配置 `bot.gateway.token`，本系统下发时以请求头 `X-Gateway-Token` 发送（对应配置项 `vika.api-key`）；同机 loopback 且 Gateway 未配 token 时可留空。
+
+配置（`src/main/resources/vika.properties`）：
+
+| 配置项 | 默认 | 说明 |
+|---|---|---|
+| `vika.enabled` | `false` | 总开关；关闭时系统行为与未接入时完全一致 |
+| `vika.base-url` | `http://127.0.0.1:18790` | VikingBot Gateway 地址 |
+| `vika.api-key` | 空 | Gateway token（见上） |
+| `vika.sync-interval-seconds` | `60` | 定时回收未落库执行记录的间隔 |
+| `vika.chat-timeout-seconds` | `300` | 同步 chat 读超时（真实 LLM 回合较久） |
+
+两种模式的行为差异：
+
+- **员工已绑定**（员工档案填了「Vika 实例标识」，种子数据中小研已绑定 `vika-xiaoyan` 作演示）：Router 派单后适配层建会话（会话 ID 存入任务）、下发任务全文、把执行事件与最终回复回流为执行步骤（标注「来源：Vika 同步」）和员工留言，任务自动转入待审核；主管审核通过后照常结算绩效。chat 回合未回收时可点任务详情页「同步 Vika 记录」或等定时同步拉回。
+- **员工未绑定 / 总开关关闭**：走平台内模拟流转（手动接单、提交、审核），与接入前一致。Vika 不可达时派单不中断，失败留痕后自动降级为模拟流转。
+
+本地真连步骤：
+
+1. 按 OVSA 官方方式启动 Gateway：`openviking-server --with-bot`，或独立 `vikingbot gateway` 连已有 OpenViking Server；事先在 `~/.openviking/ov.conf` 配好 LLM（`bot.agents` 或根级 `vlm` 的 provider / model / api_key），否则 chat 无法真正执行。
+2. 把 `vika.properties` 的 `vika.enabled` 改为 `true`，`vika.base-url` 指向 Gateway 地址；Gateway 配了 token 时把同一 token 填到 `vika.api-key`。
+3. 重新打包部署，在员工档案给员工填 Vika 实例标识（作为 chat 的 `user_id` 归属会话），派一个任务给该员工即可看到真实执行轨迹回流。
+
+验证状态（如实）：本开发环境的沙箱拦截 JVM 出站 TCP（含 loopback），socket 级联调无法在此完成；已通过的是——与真实响应同形 JSON 的解析单测，以及接口级 fake 驱动的全链路冒烟（绑定→下发→回流落库→转待审核→审核结算，见 `src/test` 下 `VikaAdapterSmokeTest` / `HttpVikaClientParseTest`）。真连请按上面三步在本地验证。
+
 ## 后端结构（SSM）
 
 - 配置：`WEB-INF/web.xml`（DispatcherServlet + 编码过滤器）、`spring.xml`（数据源 / SqlSessionFactory / Mapper 扫描 / 事务）、`spring-mvc.xml`（注解驱动 / 视图解析器 / 静态资源 / 登录拦截器）

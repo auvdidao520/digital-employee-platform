@@ -42,11 +42,12 @@
         <option>空闲</option><option>忙碌</option><option>停用</option></select></div>
       <div class="field"><label>技能（逗号分隔）</label><input id="fSkills" placeholder="客服话术,群答疑"></div>
       <div class="field"><label>基座模型</label><input id="fModel" value="doubao-seed-1.6"></div>
+      <div class="field"><label>Vika 实例标识（绑定后任务真实下发，留空解绑）</label><input id="fVika" placeholder="如 vika-xiaoyan"></div>
       <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" type="submit">保 存</button></div>
     </form>
   </div>
   <div class="panel"><table>
-    <thead><tr><th>员工</th><th>岗位</th><th>技能</th><th>状态</th><th>累计完成</th><th>平均绩效</th><th>操作</th></tr></thead>
+    <thead><tr><th>员工</th><th>岗位</th><th>技能</th><th>状态</th><th>Vika 绑定</th><th>累计完成</th><th>平均绩效</th><th>操作</th></tr></thead>
     <tbody id="empBody"></tbody></table></div>
 </main>
 <script>
@@ -57,6 +58,7 @@ function load() {
     employees = res.data;
     empBody.innerHTML = employees.map(e =>
       `<tr><td><b>\${e.name}</b></td><td>\${e.roleType}</td><td>\${e.skills ?? ""}</td><td>\${e.status}</td>` +
+      `<td>\${e.vikaInstance ? "已绑定：" + e.vikaInstance : "未绑定"}</td>` +
       `<td>\${e.totalTasks}</td><td><b style="color:var(--teal)">\${e.avgScore}</b></td>` +
       `<td><button class="mini" onclick="editEmp(\${e.id})">编辑</button> ` +
       `<button class="mini" onclick="delEmp(\${e.id})">删除</button></td></tr>`).join("");
@@ -65,7 +67,7 @@ function load() {
 function editEmp(id) {
   const e = employees.find(x => x.id === id);
   fId.value = e.id; fName.value = e.name; fRole.value = e.roleType; fStatus.value = e.status;
-  fSkills.value = e.skills ?? ""; fModel.value = e.baseModel ?? "";
+  fSkills.value = e.skills ?? ""; fModel.value = e.baseModel ?? ""; fVika.value = e.vikaInstance ?? "";
   formTitle.textContent = "编辑员工 · " + e.name;
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -76,7 +78,7 @@ function delEmp(id) {
 empForm.onsubmit = ev => {
   ev.preventDefault();
   const body = { name: fName.value, roleType: fRole.value, status: fStatus.value,
-                 skills: fSkills.value, baseModel: fModel.value };
+                 skills: fSkills.value, baseModel: fModel.value, vikaInstance: fVika.value };
   const id = fId.value;
   fetch(CTX + "/api/employees" + (id ? "/" + id : ""), {
     method: id ? "PUT" : "POST",

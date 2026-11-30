@@ -4,6 +4,7 @@ import com.auv.dep.common.ApiResult;
 import com.auv.dep.entity.SysUser;
 import com.auv.dep.entity.Task;
 import com.auv.dep.service.TaskService;
+import com.auv.dep.service.vika.VikaSyncService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -22,6 +23,9 @@ public class TaskController {
 
     @Autowired
     private TaskService taskService;
+
+    @Autowired
+    private VikaSyncService vikaSyncService;
 
     @GetMapping("/task/list")
     public String page() {
@@ -64,6 +68,13 @@ public class TaskController {
         } catch (IllegalStateException e) {
             return ApiResult.fail(e.getMessage());
         }
+    }
+
+    /** 手动同步 Vika 执行记录（契约补充，Issue #14）：回收该任务在 Vika 侧的执行回复并对齐状态 */
+    @PostMapping("/api/tasks/{id}/sync-vika")
+    @ResponseBody
+    public ApiResult syncVika(@PathVariable Integer id) {
+        return ApiResult.ok(vikaSyncService.syncTask(id));
     }
 
     /** 状态流转：body {action, businessScore?, deliverable?, assigneeId?} */

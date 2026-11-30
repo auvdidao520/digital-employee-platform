@@ -10,6 +10,7 @@ import com.auv.dep.mapper.TaskStepMapper;
 import com.auv.dep.service.PerformanceService;
 import com.auv.dep.service.RouterService;
 import com.auv.dep.service.TaskService;
+import com.auv.dep.service.vika.VikaDispatchService;
 import com.auv.dep.vo.DispatchResultVO;
 import com.auv.dep.vo.TaskDetailVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,9 @@ public class TaskServiceImpl implements TaskService {
 
     @Autowired
     private PerformanceService performanceService;
+
+    @Autowired
+    private VikaDispatchService vikaDispatchService;
 
     @Override
     public List<Task> list(String status, Integer employeeId) {
@@ -73,13 +77,17 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
-    @Transactional
     public DispatchResultVO dispatch(Integer taskId) {
         Task task = requireTask(taskId);
         if (!"待派发".equals(task.getStatus())) {
             throw new IllegalStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
         }
-        return routerService.dispatch(task);
+        // Router 派单自带事务，先提交；本方法不包事务，避免 Vika 下发的 HTTP 长调用占用数据库连接
+        DispatchResultVO result = routerService.dispatch(task);
+        // 得单员工绑定了 Vika 实例时经适配层真实下发（Issue #14）；未启用/未绑定自动跳过，
+        // 下发失败由适配层留痕降级，不影响派单结果
+        vikaDispatchService.tryDispatch(taskId);
+        return result;
     }
 
     @Override

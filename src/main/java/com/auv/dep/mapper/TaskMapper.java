@@ -15,4 +15,6 @@ public interface TaskMapper {
     int countByStatus(String status);
     List<Map<String, Object>> countGroupByStatus();
     List<Task> findRecent(int limit);
+    /** 已下发 Vika 但未回收完成的任务（Issue #14 定时同步用） */
+    List<Task> findVikaPending();
 }

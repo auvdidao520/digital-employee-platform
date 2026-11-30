@@ -3,15 +3,21 @@
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xmlns:context="http://www.springframework.org/schema/context"
        xmlns:tx="http://www.springframework.org/schema/tx"
+       xmlns:task="http://www.springframework.org/schema/task"
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd
         http://www.springframework.org/schema/context
         http://www.springframework.org/schema/context/spring-context.xsd
         http://www.springframework.org/schema/tx
-        http://www.springframework.org/schema/tx/spring-tx.xsd">
+        http://www.springframework.org/schema/tx/spring-tx.xsd
+        http://www.springframework.org/schema/task
+        http://www.springframework.org/schema/task/spring-task.xsd">
 
-    <!-- 加载数据库配置 -->
-    <context:property-placeholder location="classpath:db.properties"/>
+    <!-- 加载数据库配置与 Vika 接入配置 -->
+    <context:property-placeholder location="classpath:db.properties,classpath:vika.properties"/>
+
+    <!-- 定时任务（Vika 执行记录定时同步，Issue #14） -->
+    <task:annotation-driven/>
 
     <!-- 先建 SQLite 数据目录（驱动不自动建，Druid init 建连接前必须就绪） -->
     <bean id="dataDirCreator" class="com.auv.dep.config.DataDirectoryCreator" init-method="create">
