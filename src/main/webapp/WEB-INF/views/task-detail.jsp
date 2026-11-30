@@ -17,7 +17,7 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
@@ -64,12 +64,12 @@ function load() {
     const p = d.performance;
     app.innerHTML = `
       <div class="topbar"><div><h2>\${t.title}</h2>
-      <div class="sub"><a class="link" href="${ctx}/task/list">← 返回任务列表</a> · 创建于 \${fmt(t.createTime)} · 截止 \${fmt(t.deadline)}</div></div>
+      <div class="sub"><a class="tbtn" href="${ctx}/task/list"><i data-lucide="arrow-left"></i>返回任务列表</a> · 创建于 \${fmt(t.createTime)} · 截止 \${fmt(t.deadline)}</div></div>
       <span class="tag \${STATUS_CLASS[t.status]}" style="font-size:14px;padding:5px 14px">\${t.status}</span></div>
       <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${t.content ?? ""}</p>
       <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${t.creatorName ?? "—"} · 优先级：\${t.priority} · 所需技能：\${t.requiredSkill ?? "—"} ·
       负责员工：\${t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单"}</p>
-      \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${t.assigneeName}</b> 执行 · <a class="link" href="${ctx}/agent/console/\${t.assigneeId}">进入智能体控制台</a></p>` : ""}
+      \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${t.assigneeName}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${t.assigneeId}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
       <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${stageIdx * 25}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${i <= stageIdx ? "on" : ""}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">

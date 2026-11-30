@@ -14,7 +14,7 @@
 <div class="logo"><h1>数字员工平台</h1></div>
 <nav class="nav">
 <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
-<a href="index.html"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
+<a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
 <a href="agents.html" class="active"><i data-lucide="bot"></i>智能体管理</a>
 <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
 </nav>
@@ -36,7 +36,7 @@ const STATUS_TAG = { "运行中": "t-doing", "空闲": "t-pending", "已停用":
 app.innerHTML = `
 <div class="topbar"><div><h2>${e.name} · 智能体控制台</h2></div>
 <div style="display:flex;gap:10px;align-items:center">
-<a class="btn secondary" style="padding:7px 16px;font-size:13px;text-decoration:none" href="agents.html"><i data-lucide="arrow-left"></i>智能体管理</a>
+<a class="btn secondary" style="padding:7px 16px;font-size:13px" href="agents.html"><i data-lucide="arrow-left"></i>智能体管理</a>
 <span class="userchip">${e.role} · ${c.baseModel}</span>
 </div></div>
 <div class="panel rv">
@@ -89,7 +89,7 @@ ${DIMS.map(([n, k]) => `<div class="scorerow"><span>${n}</span><div class="pbar"
 <tbody>${tasks.map(t => `<tr>
 <td><a class="link" href="task-detail.html?id=${t.id}">${t.title}</a></td><td>${t.priority}</td>
 <td><span class="tag ${STATUS_CLASS[t.status]}">${t.status}</span></td><td>${t.deadline}</td><td>${t.score?? "—"}</td>
-<td><a class="link" href="task-detail.html?id=${t.id}">协作记录</a> · <a class="link" href="chat.html">会话</a></td></tr>`).join("") ||
+<td><a class="tbtn" href="task-detail.html?id=${t.id}"><i data-lucide="file-text"></i>协作记录</a><a class="tbtn" href="chat.html"><i data-lucide="message-square"></i>会话</a></td></tr>`).join("") ||
 '<tr><td colspan="6" style="color:var(--muted)">暂无任务</td></tr>'}</tbody></table>
 </div>`;
 icons(app); animateBars(app); reveal(document);

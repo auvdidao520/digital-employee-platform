@@ -47,7 +47,7 @@ function load() {
     app.innerHTML = `
     <div class="topbar"><div><h2>\${esc(e.name)} · 智能体控制台</h2></div>
       <div style="display:flex;gap:10px;align-items:center">
-        <a class="btn secondary" style="padding:7px 16px;font-size:13px;text-decoration:none" href="${ctx}/agent/list"><i data-lucide="arrow-left"></i>智能体管理</a>
+        <a class="btn secondary" style="padding:7px 16px;font-size:13px" href="${ctx}/agent/list"><i data-lucide="arrow-left"></i>智能体管理</a>
         <span class="userchip">\${esc(e.roleType)} · \${esc(e.baseModel || "—")}</span>
       </div></div>
     <div class="panel rv">
@@ -102,7 +102,7 @@ function load() {
       <tbody>\${(d.tasks || []).map(t => `<tr>
         <td><a class="link" href="${ctx}/task/detail/\${t.id}">\${esc(t.title)}</a></td><td>\${esc(t.priority)}</td>
         <td><span class="tag \${STATUS_CLASS[t.status]}">\${esc(t.status)}</span></td><td>\${fmt(t.deadline)}</td><td>\${t.score ?? "—"}</td>
-        <td><a class="link" href="${ctx}/task/detail/\${t.id}">协作记录</a> · <a class="link" href="${ctx}/chat?task=\${t.id}">会话</a></td></tr>`).join("") ||
+        <td><a class="tbtn" href="${ctx}/task/detail/\${t.id}"><i data-lucide="file-text"></i>协作记录</a><a class="tbtn" href="${ctx}/chat?task=\${t.id}"><i data-lucide="message-square"></i>会话</a></td></tr>`).join("") ||
         '<tr><td colspan="6" style="color:var(--muted)">暂无任务</td></tr>'}</tbody></table>
     </div>`;
     icons(app); animateBars(app); reveal(document);
