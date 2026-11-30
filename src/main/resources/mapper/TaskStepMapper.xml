@@ -8,7 +8,7 @@
     </select>
     <insert id="insert" parameterType="TaskStep" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO task_step (task_id, content, step_time)
-        VALUES (#{taskId}, #{content}, IFNULL(#{stepTime}, NOW()))
+        VALUES (#{taskId}, #{content}, IFNULL(#{stepTime}, CURRENT_TIMESTAMP))
     </insert>
     <select id="countByTaskId" resultType="int">
         SELECT COUNT(*) FROM task_step WHERE task_id = #{taskId}

@@ -41,12 +41,13 @@
         SELECT COUNT(*) FROM task
         WHERE assignee_id = #{employeeId} AND status IN ('待接单', '执行中', '待审核')
     </select>
+    <!-- SQLite 不支持 UPDATE 别名.SET 写法，相关子查询改用表名限定（MySQL 同样兼容，语义不变） -->
     <update id="refreshStats">
-        UPDATE digital_employee e
-        SET e.total_tasks = (SELECT COUNT(*) FROM task t
-                             WHERE t.assignee_id = e.id AND t.status = '已完成'),
-            e.avg_score = (SELECT ROUND(AVG(pr.total_score), 1) FROM performance_record pr
-                           WHERE pr.employee_id = e.id)
-        WHERE e.id = #{employeeId}
+        UPDATE digital_employee
+        SET total_tasks = (SELECT COUNT(*) FROM task t
+                           WHERE t.assignee_id = digital_employee.id AND t.status = '已完成'),
+            avg_score = (SELECT ROUND(AVG(pr.total_score), 1) FROM performance_record pr
+                         WHERE pr.employee_id = digital_employee.id)
+        WHERE id = #{employeeId}
     </update>
 </mapper>

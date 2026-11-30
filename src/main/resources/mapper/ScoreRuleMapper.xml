@@ -15,7 +15,7 @@
             weight_compliance = #{weightCompliance},
             weight_cost = #{weightCost},
             formula = #{formula},
-            update_time = NOW()
+            update_time = CURRENT_TIMESTAMP
         WHERE id = #{id}
     </update>
 </mapper>
