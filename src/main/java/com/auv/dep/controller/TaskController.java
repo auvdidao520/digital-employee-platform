@@ -136,6 +136,10 @@ public class TaskController {
         if (content == null || content.trim().isEmpty()) {
             return ApiResult.fail("步骤内容不能为空");
         }
-        return ApiResult.ok(taskService.addStep(id, content.trim()));
+        try {
+            return ApiResult.ok(taskService.addStep(id, content.trim()));
+        } catch (IllegalArgumentException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 }
