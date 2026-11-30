@@ -102,3 +102,11 @@ INSERT INTO scheduled_task (id, name, cron_expr, preset, task_title, task_conten
 (2, '每周依赖与安全扫描', '0 0 9 * * MON', 'WEEKLY', '依赖版本与安全漏洞周扫描', '扫描各仓库依赖版本与已知漏洞，输出升级建议清单。', '规则校验', 1, 1, NULL, '2026-12-07 09:00:00');
 INSERT INTO scheduled_task_run (schedule_id, task_id, run_time, result) VALUES
 (1, NULL, '2026-11-30 09:00:00', '已生成巡检任务，Router 派给小惟（技能匹配「静态分析」）');
+
+-- 知识库种子（总纲 #32 PR-C，coding 场景）
+INSERT INTO knowledge_entry (id, title, category, content, source_type, source_employee_id, source_task_id) VALUES
+(1, 'Java 服务编码规范要点', '编码规范', '分层调用只向下不跨层；异常不在 Controller 吞掉，统一走全局处理；金额一律 BigDecimal；日志不打敏感字段。', '手动', NULL, NULL),
+(2, '支付回调重复入账的幂等防线', '常见 Bug 模式', '产出：修复方案——回调入口先按支付单号查流水唯一键，命中直接返回成功；业务处理与流水写入同事务。任务背景：支付回调重复入账 Bug 修复。执行轨迹：小新接单 → 定位回调无幂等校验 → 唯一键 + 事务修复 → 回归 28 条通过 → 小惟审查通过 → 主管审核通过，绩效结算完成', '任务沉淀', 3, 103),
+(3, '用户中心接口 v2 约定', '接口约定', '统一响应 {code,msg,data}；分页参数 page/size；错误码 4xxxx 客户端问题、5xxxx 服务端问题；字段命名下划线。', '任务沉淀', 2, 102),
+(4, 'PR 批量审查复盘：三个共性问题', '复盘经验', '仓储模块 18 个 PR 打回 3 个，共性问题：异常处理缺失、并发下共享变量未加保护、日志级别滥用。已同步到审查规则清单。', '任务沉淀', 1, 104),
+(5, '代码审查问题分级口径（P0–P3）', '编码规范', 'P0 阻断合并（数据损坏/安全）；P1 必须改（逻辑错误）；P2 建议改（可维护性）；P3 仅记录（风格）。由代码审查智能体经 Vika 回流。', 'Vika 回流', 1, NULL);

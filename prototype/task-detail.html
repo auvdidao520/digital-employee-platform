@@ -15,7 +15,8 @@
   <nav class="nav">
     <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
     <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
-    <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a><a href="tasks.html" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="knowledge.html"><i data-lucide="library"></i>知识库</a><a href="tasks.html" class="active"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
     <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
@@ -43,7 +44,7 @@ app.innerHTML = `
   负责员工：${t.assignee ? t.assignee + "（" + t.assigneeRole + "）" : "尚未派单"}</p>
   ${t.assignee ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>${t.assignee}</b> 执行 · <a class="tbtn" href="agent-console.html?id=${(MOCK_EMPLOYEES.find(x => x.name === t.assignee) || {}).id || 1}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
   <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="${stageIdx * 25}"></div></div><div class="progress-steps">${STAGES.map((st, i) => `<span class="${i <= stageIdx ? "on" : ""}">${st}</span>`).join("")}</div></div>
-  <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${a.includes("打回") || a.includes("转交") ? "ghost" : ""}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${t.status}」执行「${a}」')"><i data-lucide="${ICONS[a] || "check"}"></i>${a}</button>`).join("")}</div></div>
+  <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${a.includes("打回") || a.includes("转交") ? "ghost" : ""}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${t.status}」执行「${a}」')"><i data-lucide="${ICONS[a] || "check"}"></i>${a}</button>`).join("")}${t.status === "已完成" ? `<button onclick="alert('原型演示：正式版将把本任务产出沉淀为一条知识库条目（来源：任务沉淀）')"><i data-lucide="library"></i>沉淀到知识库</button>` : ""}</div></div>
   <div class="grid2">
     <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
       ${t.steps.map(s => `<div><span class="tt">${s.time}</span>${s.text}</div>`).join("") || "暂无记录"}</div>

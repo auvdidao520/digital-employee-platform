@@ -18,7 +18,8 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
@@ -60,7 +61,8 @@ function load() {
       "待审核": `<input id="inBiz" type="number" min="0" max="100" value="85" style="width:110px" title="业务结果分">
                  <button onclick="act('审核通过',{businessScore:+document.getElementById('inBiz').value})"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
                  <button class="ghost" onclick="act('打回')"><i data-lucide="rotate-ccw"></i>打回重做</button>`,
-      "已完成": ""
+      "已完成": `<select id="inKbCat"><option>复盘经验</option><option>编码规范</option><option>常见 Bug 模式</option><option>接口约定</option></select>
+                 <button onclick="post(CTX+'/api/knowledge/from-task/'+TASK_ID,{category:document.getElementById('inKbCat').value}).then(r=>{if(r.code!==0){alert(r.msg);return;}toast('已沉淀到知识库')})"><i data-lucide="library"></i>沉淀到知识库</button>`
     }[t.status] || "";
     const p = d.performance;
     app.innerHTML = `
