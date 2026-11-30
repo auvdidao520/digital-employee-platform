@@ -46,6 +46,31 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
+    public String changePassword(Integer userId, String oldPassword, String newPassword) {
+        if (userId == null || oldPassword == null) {
+            return "原密码不正确";
+        }
+        if (newPassword == null || newPassword.length() < 6) {
+            return "新密码长度至少 6 位";
+        }
+        if (newPassword.equals(oldPassword)) {
+            return "新密码不能与原密码相同";
+        }
+        SysUser brief = sysUserMapper.findById(userId);
+        if (brief == null) {
+            return "账号不存在";
+        }
+        SysUser full = sysUserMapper.findByUsername(brief.getUsername());
+        // 与 login 同一校验口径（当前 main 为明文比对；PR #76 合入后此处同步改哈希比对）
+        if (full == null || !full.getPassword().equals(oldPassword)) {
+            return "原密码不正确";
+        }
+        sysUserMapper.changePassword(userId, newPassword);
+        return null;
+    }
+
+    @Override
+    @Transactional
     public String register(String username, String password, String realName) {
         // 开放注册开关（Issue #30 系统设置）：关闭时注册接口直接拒绝
         if (!opsService.isRegistrationOpen()) {

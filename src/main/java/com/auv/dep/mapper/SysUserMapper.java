@@ -22,6 +22,9 @@ public interface SysUserMapper {
     /** 重置密码为默认值并置须改密标记（Issue #30） */
     int resetPassword(@Param("id") Integer id, @Param("password") String password);
 
+    /** 自助改密（Issue #49）：写入新密码、清须改密标记，并递增 pwd_version 使既有会话失效（Issue #48） */
+    int changePassword(@Param("id") Integer id, @Param("password") String password);
+
     int countAll();
 
     int countByAccountType(@Param("accountType") String accountType);

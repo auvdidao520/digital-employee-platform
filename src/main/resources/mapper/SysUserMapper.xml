@@ -41,6 +41,12 @@
                pwd_version = IFNULL(pwd_version, 0) + 1 WHERE id = #{id}
     </update>
 
+    <!-- 自助改密（Issue #49）：清须改密标记；同样递增 pwd_version（Issue #48），改密前的所有会话（含其他设备）随之失效 -->
+    <update id="changePassword">
+        UPDATE sys_user SET password = #{password}, must_change_pwd = 0,
+               pwd_version = IFNULL(pwd_version, 0) + 1 WHERE id = #{id}
+    </update>
+
     <select id="countAll" resultType="int">
         SELECT COUNT(*) FROM sys_user
     </select>

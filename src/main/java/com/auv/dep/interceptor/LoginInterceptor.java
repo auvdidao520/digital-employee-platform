@@ -17,6 +17,9 @@ import javax.servlet.http.HttpSession;
  * （期间发生过停用/启用/重置密码）时，立即销毁会话并跳登录页，使运营的停用与
  * 重置动作对既有会话立即止血。登录时由 LoginController 把 pwd_version 快照写入
  * session 的 {@link #PWD_VERSION_ATTR}；无快照的老会话一律视为失效，强制重登一次。
+ *
+ * 强制改密（Issue #49）：同一趟复查顺带读取 must_change_pwd——被运营重置过密码的账号
+ * 在改密完成前只放行改密页/改密接口/退出登录，业务页面重定向改密页、业务 API 回 403 JSON。
  */
 public class LoginInterceptor implements HandlerInterceptor {
 
@@ -43,19 +46,54 @@ public class LoginInterceptor implements HandlerInterceptor {
             response.sendRedirect(request.getContextPath() + "/login");
             return false;
         }
-        if (!sessionStillValid(session, (SysUser) loginUser)) {
+        SysUser fresh = freshUser((SysUser) loginUser);
+        if (!sessionStillValid(session, (SysUser) loginUser, fresh)) {
             session.invalidate();
             response.sendRedirect(request.getContextPath() + "/login");
+            return false;
+        }
+        if (mustChangePassword(fresh) && !isChangePasswordPath(request)) {
+            // 强制改密（Issue #49）：须改密账号在改密完成前不得进入任何业务面，
+            // 只放行改密页、改密接口与退出登录；业务 API 返回明确 403 JSON
+            String uri = request.getRequestURI() == null ? "" : request.getRequestURI();
+            if (uri.contains("/api/")) {
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"code\":403,\"msg\":\"当前密码为重置后的初始密码，请先修改密码\",\"data\":null}");
+                return false;
+            }
+            response.sendRedirect(request.getContextPath() + "/change-password");
             return false;
         }
         return true;
     }
 
-    private boolean sessionStillValid(HttpSession session, SysUser loginUser) {
+    private SysUser freshUser(SysUser loginUser) {
+        if (sysUserMapper == null || loginUser.getId() == null) {
+            return null;
+        }
+        return sysUserMapper.findById(loginUser.getId());
+    }
+
+    private boolean mustChangePassword(SysUser fresh) {
+        return fresh != null && fresh.getMustChangePwd() != null && fresh.getMustChangePwd() == 1;
+    }
+
+    private boolean isChangePasswordPath(HttpServletRequest request) {
+        String uri = request.getRequestURI() == null ? "" : request.getRequestURI();
+        String ctx = request.getContextPath();
+        if (ctx != null && !ctx.isEmpty() && uri.startsWith(ctx)) {
+            uri = uri.substring(ctx.length());
+        }
+        return uri.equals("/change-password")
+                || uri.equals("/api/account/change-password")
+                || uri.equals("/logout");
+    }
+
+    private boolean sessionStillValid(HttpSession session, SysUser loginUser, SysUser fresh) {
         if (sysUserMapper == null || loginUser.getId() == null) {
             return false; // 未接线时失败关闭，不放行无法复查的会话
         }
-        SysUser fresh = sysUserMapper.findById(loginUser.getId());
         if (fresh == null || SysUser.STATUS_DISABLED.equals(fresh.getStatus())) {
             return false;
         }
