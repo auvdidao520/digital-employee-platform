@@ -28,7 +28,11 @@ CREATE TABLE IF NOT EXISTS digital_employee (
     vika_instance VARCHAR(100),
     total_tasks INT          DEFAULT 0,
     avg_score   DECIMAL(5,1) DEFAULT 0,
-    create_time DATETIME DEFAULT CURRENT_TIMESTAMP
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+    -- 软删除/归档（Issue #51 CR 修订）：员工行不物理删除，归档后退出在册视图与派单候选，
+    -- 执行快照、配置与绩效等历史审计证据全部保留
+    archived    INT          DEFAULT 0,
+    archived_time DATETIME
 );
 
 -- 智能体运行配置（Issue #24，与 digital_employee 一对一）

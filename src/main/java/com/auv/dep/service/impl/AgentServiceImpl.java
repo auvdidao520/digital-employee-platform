@@ -109,6 +109,9 @@ DigitalEmployee employee = employeeMapper.findById(employeeId);
 if (employee == null) {
 throw new IllegalArgumentException("员工不存在：" + employeeId);
 }
+if (employee.archivedFlag()) {
+throw new IllegalArgumentException("员工「" + employee.getName() + "」已归档，运行配置不可修改（历史配置保留只读）");
+}
 AgentConfig normalized = normalize(employee, config);
 AgentConfig existing = configMapper.findByEmployeeId(employeeId);
 if (existing == null) {
@@ -134,7 +137,7 @@ return employeeMapper.update(update) > 0;
 
 @Override
 public boolean isAvailable(DigitalEmployee employee, Integer excludeTaskId) {
-if (employee == null || "停用".equals(employee.getStatus())) {
+if (employee == null || employee.archivedFlag() || "停用".equals(employee.getStatus())) {
 return false;
 }
 AgentConfig config = configOf(employee.getId());
@@ -148,6 +151,9 @@ return today < config.getDailyTaskLimit();
 
 @Override
 public AgentTaskContext prepareContext(Task task, DigitalEmployee employee, String dispatchMode) {
+if (employee.archivedFlag()) {
+throw new IllegalStateException("智能体「" + employee.getName() + "」已归档，不能接单");
+}
 if ("停用".equals(employee.getStatus())) {
 throw new IllegalStateException("智能体「" + employee.getName() + "」已停用，不能接单");
 }
@@ -218,6 +224,9 @@ public AgentTestRunVO testRun(Integer employeeId, String input) {
 DigitalEmployee employee = employeeMapper.findById(employeeId);
 if (employee == null) {
 throw new IllegalArgumentException("员工不存在：" + employeeId);
+}
+if (employee.archivedFlag()) {
+throw new IllegalArgumentException("员工「" + employee.getName() + "」已归档，不能测试运行");
 }
 if (input == null || input.trim().isEmpty()) {
 throw new IllegalArgumentException("测试输入不能为空");

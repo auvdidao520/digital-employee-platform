@@ -24,13 +24,14 @@
         SELECT pr.employee_id AS employee_id,
                COALESCE(e.name, pr.employee_name) AS employee_name,
                COALESCE(e.role_type, pr.employee_role) AS employee_role,
+               COALESCE(e.archived, 0) AS employee_archived,
                pr.quality_score, pr.efficiency_score, pr.business_score,
                pr.compliance_score, pr.cost_score, pr.total_score
         FROM performance_record pr
         LEFT JOIN digital_employee e ON e.id = pr.employee_id
         WHERE pr.id = (
             SELECT id FROM performance_record WHERE employee_id = pr.employee_id ORDER BY id DESC LIMIT 1)
-          AND (e.id IS NULL OR e.status != '停用')
+          AND (e.id IS NULL OR e.archived = 1 OR e.status != '停用')
         ORDER BY pr.total_score DESC
     </select>
     <select id="findByEmployeeId" resultType="PerformanceRecord">

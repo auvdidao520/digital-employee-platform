@@ -26,6 +26,8 @@ public class ScheduledTask {
     private Date createTime;
     // 展示字段
     private String assigneeName;
+    /** 指派员工是否已归档（展示字段，JOIN 派生，Issue #51 CR 修订） */
+    private Integer assigneeArchived;
 
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -53,4 +55,6 @@ public class ScheduledTask {
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
     public String getAssigneeName() { return assigneeName; }
     public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
+    public Integer getAssigneeArchived() { return assigneeArchived; }
+    public void setAssigneeArchived(Integer assigneeArchived) { this.assigneeArchived = assigneeArchived; }
 }

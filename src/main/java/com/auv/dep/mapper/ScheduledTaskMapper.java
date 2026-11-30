@@ -10,6 +10,8 @@ import java.util.List;
 public interface ScheduledTaskMapper {
     List<ScheduledTask> findAll();
     ScheduledTask findById(Integer id);
+    /** 启用中且指派给该员工的定时任务数（员工归档守卫用，Issue #51 CR 修订） */
+    int countEnabledByAssignee(Integer employeeId);
     List<ScheduledTask> findDue(@Param("now") Date now);
     int insert(ScheduledTask schedule);
     int update(ScheduledTask schedule);

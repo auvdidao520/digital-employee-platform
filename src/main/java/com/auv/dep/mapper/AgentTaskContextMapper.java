@@ -7,9 +7,8 @@ public interface AgentTaskContextMapper {
     AgentTaskContext findByTaskId(Integer taskId);
     int insert(AgentTaskContext context);
     int deleteByTaskId(Integer taskId);
-    /** 删除员工时清理其全部执行快照（Issue #51），不留指向已删员工的孤儿行 */
-    int deleteByEmployeeId(Integer employeeId);
-    /** 某员工的执行快照行数（删除守卫/验收用） */
+    /** 某员工的执行快照行数（归档守卫/验收用）。快照是分配与配置历史审计证据
+     * （Issue #40），员工归档（软删除）后仍保留，不提供按员工删除快照的入口 */
     int countByEmployeeId(Integer employeeId);
     /**
      * 某智能体今日已分配任务数（每日上限依据）：以执行上下文快照生成时间为准，
