@@ -68,12 +68,24 @@ function msgHtml(kind, meta, inner) {
   return '<div class="msg ' + kind + '">' + av + '<div class="body"><div class="meta">' + meta + '</div>' + inner + '</div></div>';
 }
 
+function lastMsg(t) {
+  const all = [];
+  (t.steps || []).forEach(s => all.push({ time: s.time, text: s.text }));
+  (t.comments || []).forEach(c => all.push({ time: c.time, text: c.text }));
+  if (!all.length) return { text: t.content || "", time: (t.createTime || "").slice(11) };
+  all.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  return all[all.length - 1];
+}
+
 function loadSessions(selectId) {
   const box = document.getElementById("sessList");
-  box.innerHTML = MOCK_TASKS.map(t =>
-    '<div class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '" onclick="openTask(' + t.id + ')">' +
+  box.innerHTML = MOCK_TASKS.map(t => {
+    const lm = lastMsg(t);
+    return '<div class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '" onclick="openTask(' + t.id + ')">' +
     '<div class="t">' + esc(t.title) + '</div>' +
-    '<div class="m"><span>' + esc(t.assignee || "待派单") + '</span>' + badge(t.status) + '</div></div>').join("");
+    '<div class="m"><span class="sum">' + esc(lm.text) + '</span>' +
+    (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : '<span class="tm">' + esc(lm.time) + '</span>') + '</div></div>';
+  }).join("");
   icons(box);
   if (selectId) { openTask(selectId); return; }
   showHome();
