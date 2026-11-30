@@ -111,6 +111,9 @@ public class TaskServiceImpl implements TaskService {
         if (employee == null) {
             throw new IllegalArgumentException("智能体不存在：" + employeeId);
         }
+        if (employee.archivedFlag()) {
+            throw new IllegalStateException("智能体「" + employee.getName() + "」已归档，不能指派");
+        }
         // 原子段（独立事务）：容量校验 → 生成配置快照 → 更新负责人/状态 → 落快照与留痕；
         // 本方法不包事务，提交后再走 Vika 下发，避免 HTTP 长调用占用连接（与 dispatch 同构）
         agentService.assignAtomically(task, employee);
@@ -168,6 +171,9 @@ public class TaskServiceImpl implements TaskService {
                 DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
                 if (newAssignee == null) {
                     throw new IllegalArgumentException("智能体不存在：" + newAssigneeId);
+                }
+                if (newAssignee.archivedFlag()) {
+                    throw new IllegalStateException("智能体「" + newAssignee.getName() + "」已归档，不能转交");
                 }
                 // 转交同样受新智能体容量约束，并按其配置换新快照（Issue #24，随本事务一起提交）
                 AgentTaskContext transferCtx = agentService.prepareContext(task, newAssignee, "任务转交");

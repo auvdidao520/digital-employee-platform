@@ -10,7 +10,8 @@ public interface DigitalEmployeeMapper {
     DigitalEmployee findById(Integer id);
     int insert(DigitalEmployee employee);
     int update(DigitalEmployee employee);
-    int deleteById(Integer id);
+    /** 归档（软删除，Issue #51 CR 修订）：只置 archived 标记与时间，不物理删行 */
+    int archiveById(Integer id);
     int countAll();
     /** 全体员工 avg_score 的平均值（看板用），无数据返回 null */
     Double avgOfAvgScore();

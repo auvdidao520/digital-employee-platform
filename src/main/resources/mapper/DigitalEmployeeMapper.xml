@@ -2,12 +2,16 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.DigitalEmployeeMapper">
+    <!-- 在册列表：已归档（软删除）员工不出现（Issue #51 CR 修订）；按 id 的查询不过滤，
+         历史视图（任务轨迹、绩效、知识来源、控制台）仍需解析归档员工身份 -->
     <select id="findAll" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
-        FROM digital_employee ORDER BY id
+        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time,
+               archived, archived_time
+        FROM digital_employee WHERE archived = 0 ORDER BY id
     </select>
     <select id="findById" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
+        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time,
+               archived, archived_time
         FROM digital_employee WHERE id = #{id}
     </select>
     <!-- total_tasks / avg_score 是派生统计（Issue #50）：insert/update 一律不写，
@@ -28,14 +32,16 @@
         </set>
         WHERE id = #{id}
     </update>
-    <delete id="deleteById">
-        DELETE FROM digital_employee WHERE id = #{id}
-    </delete>
+    <!-- 归档（软删除）：员工行保留，快照/配置/绩效等历史审计证据不删（Issue #51 CR 修订，
+         回应 #40 的分配与配置历史审计要求）；不再提供物理删除入口 -->
+    <update id="archiveById">
+        UPDATE digital_employee SET archived = 1, archived_time = CURRENT_TIMESTAMP WHERE id = #{id} AND archived = 0
+    </update>
     <select id="countAll" resultType="int">
-        SELECT COUNT(*) FROM digital_employee WHERE status != '停用'
+        SELECT COUNT(*) FROM digital_employee WHERE status != '停用' AND archived = 0
     </select>
     <select id="avgOfAvgScore" resultType="java.lang.Double">
-        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE status != '停用'
+        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE status != '停用' AND archived = 0
     </select>
     <select id="countActiveTasks" resultType="int">
         SELECT COUNT(*) FROM task

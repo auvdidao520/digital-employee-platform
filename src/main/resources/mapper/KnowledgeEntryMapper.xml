@@ -4,7 +4,7 @@
 <mapper namespace="com.auv.dep.mapper.KnowledgeEntryMapper">
     <select id="findList" resultType="KnowledgeEntry">
         SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
-               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+               k.create_time, k.update_time, e.name AS source_employee_name, COALESCE(e.archived, 0) AS source_employee_archived, t.title AS source_task_title
         FROM knowledge_entry k
         LEFT JOIN digital_employee e ON e.id = k.source_employee_id
         LEFT JOIN task t ON t.id = k.source_task_id
@@ -16,7 +16,7 @@
     </select>
     <select id="findById" resultType="KnowledgeEntry">
         SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
-               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+               k.create_time, k.update_time, e.name AS source_employee_name, COALESCE(e.archived, 0) AS source_employee_archived, t.title AS source_task_title
         FROM knowledge_entry k
         LEFT JOIN digital_employee e ON e.id = k.source_employee_id
         LEFT JOIN task t ON t.id = k.source_task_id

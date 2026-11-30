@@ -23,6 +23,8 @@ public class KnowledgeEntry {
     private Date updateTime;
     // 展示字段
     private String sourceEmployeeName;
+    /** 来源员工是否已归档（展示字段，JOIN 派生，Issue #51 CR 修订）：归档员工行保留，来源可解析并标注 */
+    private Integer sourceEmployeeArchived;
     private String sourceTaskTitle;
 
     public Integer getId() { return id; }
@@ -45,6 +47,8 @@ public class KnowledgeEntry {
     public void setUpdateTime(Date updateTime) { this.updateTime = updateTime; }
     public String getSourceEmployeeName() { return sourceEmployeeName; }
     public void setSourceEmployeeName(String sourceEmployeeName) { this.sourceEmployeeName = sourceEmployeeName; }
+    public Integer getSourceEmployeeArchived() { return sourceEmployeeArchived; }
+    public void setSourceEmployeeArchived(Integer sourceEmployeeArchived) { this.sourceEmployeeArchived = sourceEmployeeArchived; }
     public String getSourceTaskTitle() { return sourceTaskTitle; }
     public void setSourceTaskTitle(String sourceTaskTitle) { this.sourceTaskTitle = sourceTaskTitle; }
 }

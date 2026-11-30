@@ -63,7 +63,7 @@ function dimCell(v) {
 }
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
-    `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}\${deltaHtml(e.employeeId)}</td><td><b>\${e.employeeName}</b></td><td>\${e.employeeRole}</td>` +
+    `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}\${deltaHtml(e.employeeId)}</td><td><b>\${e.employeeName}</b>\${e.employeeArchived ? "（已归档）" : ""}</td><td>\${e.employeeRole}</td>` +
     dimCell(e.qualityScore) + dimCell(e.efficiencyScore) + dimCell(e.businessScore) + dimCell(e.complianceScore) + dimCell(e.costScore) +
     `<td><b style="color:var(--accent)">\${e.totalScore}</b></td></tr>`).join("");
   requestAnimationFrame(() => requestAnimationFrame(() => {

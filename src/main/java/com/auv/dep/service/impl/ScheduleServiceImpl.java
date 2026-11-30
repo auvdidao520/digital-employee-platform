@@ -1,8 +1,10 @@
 package com.auv.dep.service.impl;
 
+import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.ScheduledTask;
 import com.auv.dep.entity.ScheduledTaskRun;
 import com.auv.dep.entity.Task;
+import com.auv.dep.mapper.DigitalEmployeeMapper;
 import com.auv.dep.mapper.ScheduledTaskMapper;
 import com.auv.dep.service.ScheduleService;
 import com.auv.dep.service.TaskService;
@@ -38,6 +40,26 @@ public class ScheduleServiceImpl implements ScheduleService {
     private ScheduledTaskMapper scheduleMapper;
     @Autowired
     private TaskService taskService;
+    @Autowired
+    private DigitalEmployeeMapper employeeMapper;
+
+    /**
+     * 指派员工校验（Issue #51 CR 修订）：定时任务不得指向不存在或已归档（软删除）的员工。
+     * 创建/更新/重新启用时统一校验；归档守卫已拦「启用中指派」，"先停用→归档员工→再启用"
+     * 的路径由这里的 toggle 校验兜底。
+     */
+    private void validateAssignee(ScheduledTask s) {
+        if (s.getAssigneeId() == null) {
+            return;
+        }
+        DigitalEmployee e = employeeMapper.findById(s.getAssigneeId());
+        if (e == null) {
+            throw new IllegalArgumentException("指派员工不存在：" + s.getAssigneeId());
+        }
+        if (e.archivedFlag()) {
+            throw new IllegalArgumentException("指派员工「" + e.getName() + "」已归档，请改派或清空指派（走 Router 派单）");
+        }
+    }
 
     @Override
     public List<ScheduledTask> list() {
@@ -74,6 +96,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Transactional
     public ScheduledTask create(ScheduledTask schedule) {
         normalize(schedule);
+        validateAssignee(schedule);
         scheduleMapper.insert(schedule);
         return scheduleMapper.findById(schedule.getId());
     }
@@ -85,6 +108,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             return null;
         }
         normalize(schedule);
+        validateAssignee(schedule);
         scheduleMapper.update(schedule);
         return scheduleMapper.findById(schedule.getId());
     }
@@ -101,6 +125,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         ScheduledTask s = scheduleMapper.findById(id);
         if (s == null) {
             return null;
+        }
+        if (enabled) {
+            validateAssignee(s);
         }
         s.setEnabled(enabled ? 1 : 0);
         if (enabled) {
@@ -124,6 +151,13 @@ public class ScheduleServiceImpl implements ScheduleService {
             ScheduledTaskRun run = new ScheduledTaskRun();
             run.setScheduleId(s.getId());
             try {
+                if (s.getAssigneeId() != null) {
+                    DigitalEmployee assignee = employeeMapper.findById(s.getAssigneeId());
+                    if (assignee == null || assignee.archivedFlag()) {
+                        throw new IllegalStateException("指派员工 #" + s.getAssigneeId()
+                                + " 已归档或不存在，本次未生成任务，请改派后重试");
+                    }
+                }
                 Task t = new Task();
                 t.setTitle(s.getTaskTitle());
                 t.setContent(s.getTaskContent());

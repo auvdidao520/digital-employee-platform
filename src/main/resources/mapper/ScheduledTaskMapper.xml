@@ -5,16 +5,20 @@
     <select id="findAll" resultType="ScheduledTask">
         SELECT s.id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
-               e.name AS assignee_name
+               e.name AS assignee_name, COALESCE(e.archived, 0) AS assignee_archived
         FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
         ORDER BY s.id
     </select>
     <select id="findById" resultType="ScheduledTask">
         SELECT s.id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
-               e.name AS assignee_name
+               e.name AS assignee_name, COALESCE(e.archived, 0) AS assignee_archived
         FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
         WHERE s.id = #{id}
+    </select>
+    <!-- 归档守卫（Issue #51 CR 修订）：统计启用中且指派给该员工的定时任务数 -->
+    <select id="countEnabledByAssignee" resultType="int">
+        SELECT COUNT(*) FROM scheduled_task WHERE assignee_id = #{employeeId} AND enabled = 1
     </select>
     <select id="findDue" resultType="ScheduledTask">
         SELECT id, name, cron_expr, preset, task_title, task_content, required_skill,
