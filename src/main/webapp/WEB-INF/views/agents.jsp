@@ -18,6 +18,7 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list" class="active"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>
@@ -33,8 +34,8 @@
       <input type="hidden" id="fId">
       <div class="field"><label>名称</label><input id="fName" required></div>
       <div class="field"><label>岗位</label><select id="fRole">
-        <option>客服</option><option>运营</option><option>销售</option><option>财务</option><option>研发</option><option>行政</option></select></div>
-      <div class="field"><label>技能（逗号分隔）</label><input id="fSkills" placeholder="客服话术,群答疑"></div>
+        <option>代码审查</option><option>代码实现</option><option>Bug 修复</option><option>单元测试</option><option>技术文档</option></select></div>
+      <div class="field"><label>技能（逗号分隔）</label><input id="fSkills" placeholder="代码审查,静态分析"></div>
       <div class="field"><label>基座模型</label><input id="fModel" value="doubao-seed-1.6"></div>
       <div class="field"><label>Vika 实例标识</label><input id="fVika" placeholder="如 vika-xiaoyan"></div>
       <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" type="submit"><i data-lucide="save"></i>保 存</button></div>

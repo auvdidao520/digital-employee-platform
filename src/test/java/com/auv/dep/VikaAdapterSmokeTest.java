@@ -57,14 +57,14 @@ import static org.junit.Assert.assertTrue;
 public class VikaAdapterSmokeTest {
 
     private static final String SESSION_ID = "stub-session-1";
-    private static final String REPLY = "已完成入职制度答疑包初稿，共整理 28 条高频问答并标注出处。";
+    private static final String REPLY = "已完成新人开发环境搭建指南初稿，共整理 28 条搭建步骤与排障问答并标注出处。";
     /** 与 OVSA ChatResponse 同形的响应 JSON（字段出处：openapi_models.py） */
     private static final String CHAT_JSON =
             "{\"session_id\":\"" + SESSION_ID + "\",\"response_id\":\"resp-1\""
             + ",\"message\":\"" + REPLY + "\""
             + ",\"events\":["
-            + "{\"type\":\"tool_call\",\"data\":\"search_docs：入职制度\",\"timestamp\":\"2026-11-30T20:00:10\"},"
-            + "{\"type\":\"tool_result\",\"data\":\"命中 28 条问答\",\"timestamp\":\"2026-11-30T20:00:20\"},"
+            + "{\"type\":\"tool_call\",\"data\":\"search_docs：环境搭建\",\"timestamp\":\"2026-11-30T20:00:10\"},"
+            + "{\"type\":\"tool_result\",\"data\":\"命中 28 条搭建步骤\",\"timestamp\":\"2026-11-30T20:00:20\"},"
             + "{\"type\":\"iteration\",\"data\":\"第 1 轮\",\"timestamp\":\"2026-11-30T20:00:30\"},"
             + "{\"type\":\"response\",\"data\":{\"content\":\"" + REPLY + "\",\"response_id\":\"resp-1\"}"
             + ",\"timestamp\":\"2026-11-30T20:00:40\"}]"
@@ -152,17 +152,17 @@ public class VikaAdapterSmokeTest {
         DigitalEmployee xiaoyan = employeeService.get(5);
         assertEquals("vika-xiaoyan", xiaoyan.getVikaInstance());
 
-        // 2. 派单任务 106（所需技能「制度答疑」，Router 应派给小研）并触发 Vika 下发
+        // 2. 派单任务 106（所需技能「文档编写」，Router 应派给小研）并触发 Vika 下发
         DispatchResultVO dispatch = taskService.dispatch(106);
         assertEquals(Integer.valueOf(5), dispatch.getEmployeeId());
 
         // 3. fake 收到下发：以绑定实例为 user_id，任务全文在 message 里
         assertEquals("chat 应被调用一次", 1, fake.chatCalls.get());
         assertEquals("vika-xiaoyan", fake.lastUserId.get());
-        assertTrue("下发内容应含任务标题", fake.lastMessage.get().contains("新员工入职制度答疑包"));
+        assertTrue("下发内容应含任务标题", fake.lastMessage.get().contains("新人开发环境搭建指南"));
         // Issue #24：下发文本应带该智能体的执行上下文快照（系统提示词 + 工具约束）
         assertTrue("下发内容应含执行上下文标记", fake.lastMessage.get().contains("【智能体执行上下文】"));
-        assertTrue("下发内容应含小研的系统提示词", fake.lastMessage.get().contains("你是研发数字员工小研"));
+        assertTrue("下发内容应含小研的系统提示词", fake.lastMessage.get().contains("你是技术文档数字员工小研"));
         assertTrue("下发内容应含工具约束", fake.lastMessage.get().contains("代码检索"));
 
         // 4. 回流落库：状态推到待审核、会话 ID 已存、Vika 来源步骤齐全

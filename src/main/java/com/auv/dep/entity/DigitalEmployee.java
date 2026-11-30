@@ -8,7 +8,7 @@ import java.util.Date;
 public class DigitalEmployee {
     private Integer id;
     private String name;
-    /** 岗位：客服 / 运营 / 销售 / 财务 / 研发 / 行政 */
+    /** 岗位：代码审查 / 代码实现 / Bug 修复 / 单元测试 / 技术文档（coding 预设，总纲 #32） */
     private String roleType;
     /** 技能清单，逗号分隔 */
     private String skills;

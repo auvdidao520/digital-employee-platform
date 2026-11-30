@@ -71,8 +71,8 @@ public class AgentManagementSmokeTest {
     private DigitalEmployee newEmployee(String name) {
         DigitalEmployee e = new DigitalEmployee();
         e.setName(name);
-        e.setRoleType("客服");
-        e.setSkills("客服话术");
+        e.setRoleType("代码审查");
+        e.setSkills("代码审查");
         e.setBaseModel("doubao-seed-1.6");
         return ctx.getBean(EmployeeService.class).create(e);
     }
@@ -82,11 +82,11 @@ public class AgentManagementSmokeTest {
         AgentService agentService = ctx.getBean(AgentService.class);
         assertTrue("种子 5 名智能体应都在列表中", agentService.listAgents().size() >= 5);
 
-        AgentConfig kefu = agentService.configOf(1);
-        assertTrue("客服配置应含敏感词检查工具", kefu.getTools().contains("敏感词检查"));
-        AgentConfig yanfa = agentService.configOf(5);
-        assertTrue("研发配置应含代码检索工具", yanfa.getTools().contains("代码检索"));
-        assertEquals(Integer.valueOf(4096), yanfa.getMaxTokens());
+        AgentConfig shencha = agentService.configOf(1);
+        assertTrue("代码审查配置应含静态分析工具", shencha.getTools().contains("静态分析"));
+        AgentConfig wenan = agentService.configOf(5);
+        assertTrue("技术文档配置应含代码检索工具", wenan.getTools().contains("代码检索"));
+        assertEquals(Integer.valueOf(4096), wenan.getMaxTokens());
 
         AgentConsoleVO console1 = agentService.console(1);
         assertEquals("小惟有进行中任务 101，应为运行中", "运行中", console1.getEmployee().getAgentStatus());
@@ -211,11 +211,11 @@ public class AgentManagementSmokeTest {
         TaskService taskService = ctx.getBean(TaskService.class);
         int before = taskService.list(null, null).size();
 
-        AgentTestRunVO run = agentService.testRun(3, "帮我跟进一下新客户");
+        AgentTestRunVO run = agentService.testRun(3, "帮我修复一下支付回调的重复入账问题");
         assertTrue("结果应自带模拟标记", run.isSimulated());
         assertTrue(run.getNotice().contains("平台内模拟"));
         assertTrue("产出应明示非真实模型回复", run.getOutput().contains("非真实模型回复"));
-        assertTrue("应列出实际引用工具", run.getTools().contains("消息发送"));
+        assertTrue("应列出实际引用工具", run.getTools().contains("单元测试运行"));
         assertEquals("测试运行不应新增任务", before, taskService.list(null, null).size());
     }
 }

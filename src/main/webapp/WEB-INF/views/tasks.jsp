@@ -17,7 +17,7 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
@@ -30,7 +30,7 @@
     <form class="pub" id="pubForm">
       <div class="field"><label>标题</label><input id="pTitle" required></div>
       <div class="field"><label>优先级</label><select id="pPriority"><option>高</option><option selected>中</option><option>低</option></select></div>
-      <div class="field"><label>所需技能</label><input id="pSkill" placeholder="如：客服话术"></div>
+      <div class="field"><label>所需技能</label><input id="pSkill" placeholder="如：代码审查"></div>
       <div class="field" style="grid-column:span 2"><label>任务说明</label><input id="pContent"></div>
       <div class="field"><label>截止时间</label><input id="pDeadline" type="datetime-local"></div>
       <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" type="submit"><i data-lucide="send"></i>发布并自动派单</button></div>

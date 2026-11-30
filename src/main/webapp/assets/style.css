@@ -280,3 +280,23 @@ input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:#e9
 select.assign-sel{padding:6px 10px;border:1px solid #d2d2d7;border-radius:980px;font-size:12.5px;font-family:inherit;background:#fff;color:var(--ink);max-width:110px;cursor:pointer;transition:border-color .18s ease,box-shadow .18s ease}
 select.assign-sel:focus{border-color:var(--accent)}
 @media(max-width:900px){.tool-grid{grid-template-columns:repeat(2,1fr)}.agent-stats{grid-template-columns:repeat(2,1fr)}}
+
+/* ---------- 员工工作状态看板（总纲 #32 PR-A） ---------- */
+.board-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.emp-card{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);padding:18px}
+.emp-head{display:flex;align-items:center;gap:11px}
+.emp-head .avatar{width:38px;height:38px}
+.emp-id{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}
+.emp-id b{font-size:15.5px}
+.emp-id span{font-size:12.5px;color:var(--muted)}
+.emp-sec{margin:15px 0 7px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.02em}
+.emp-cur{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:13.5px}
+.emp-cur .ct{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.emp-cur.none{color:var(--muted);font-size:13px}
+.emp-load{margin-top:12px}
+.emp-load-t{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px}
+.emp-load .pbar{height:6px}
+.emp-stats{display:flex;gap:16px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line2);font-size:12.5px;color:var(--muted)}
+.emp-stats b{color:var(--ink);font-size:13.5px}
+.emp-skills{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chip{font-size:12px;padding:3px 9px;border-radius:980px;background:rgba(0,0,0,.045);color:#3a3a3c}
