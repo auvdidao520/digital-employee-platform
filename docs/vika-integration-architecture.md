@@ -1,7 +1,8 @@
 # Vika（OpenViking SuperAgent）接入架构设计
 
 > 对应 Issue #57。本文是设计提案，先设计、不含实现代码；设计经确认后再拆独立实现 Issue/PR。
-> 源码基线：用户 fork `auvdidao520/OpenViking` 分支 `feat/dingtalk-dws-group`，commit `00cb1156ec133c81fb1930ba89e886c7584856fb`（2026-11-30 核对，HEAD 与该 commit 一致）。
+> 源码基线：上游 `volcengine/OpenViking` 分支 `feat/vika`，commit `96c5e6c9e0efbb2f36176859b633126ce87dba22`（2026-11-30 核对，为该分支当日最新提交；选定依据见 1.3）。用户 fork `auvdidao520/OpenViking` 的 `feat/dingtalk-dws-group@00cb1156` 为对照来源，两者差异见 1.4。
+> 修订记录：初版基线为上述 fork commit；2026-11-30 按用户指示切换为上游基线，正文中受影响处标注「（基线修订）」，差异逐条列于 1.4。核心设计结论（第 0 节）经复核不变。
 > 文中关于 OVSA 的论断均标注源码路径；核对不到的写「未核实」。**本文不声称已完成真实联调**：真实联调须在用户本机 Vika 上执行（见第 6 节），沙箱内只完成了源码级核对。
 
 ## 0. 结论
@@ -12,11 +13,11 @@
 
 0.3. 平台随之瘦身：删除平台自建 Router 的选人职责与平台自建的执行状态推进（同步回收认果），SSM 只做业务任务记录、权限、员工管理、人工验收、绩效评估与可视化。绩效证据改接原生遥测（activity 中的 `task.*` 事件）。
 
-0.4. 有两个前提必须先在本机确认（未核实）：用户实际部署的 OVSA 版本与本基线的关系；部署实例的 `agents[].scheduler` 是否为 `workers`（没有它就没有工单机制，见 3.4）。
+0.4. 有两个前提必须先在本机确认（未核实）：用户实际部署的 OVSA 版本与本基线（上游 `feat/vika`，或其祖先发布 `openviking-superagent@0.5.x-preview`）的关系；部署实例的 `agents[].scheduler` 是否为 `workers`（没有它就没有工单机制，见 3.4）。
 
 ## 1. 源码基线与上游核对
 
-1.1. 本次精读的四份材料（均在 fork 基线 commit 中存在）：
+1.1. 本次精读的四份材料（均在上游基线 commit 中存在）：
 - `superagent/docs/connector-protocol.md`（Connector Protocol 0.2）
 - `superagent/docs/external-connector.md`（External Connector）
 - `superagent/packages/daemon/agent/workers.md`（Router 侧 worker 调度规则，即数字领导的操作规程）
@@ -33,12 +34,22 @@
 - `superagent/packages/daemon/test/external-connector-fixture.mjs`（官方最小 external connector 示例）
 - `bot/vikingbot/channels/openapi.py`（现平台实际对接的旧网关，含 `/chat`、`/sessions` 路由与 user_id 语义）
 
-1.3. 与上游 `volcengine/OpenViking` 最新 main 的差异（2026-11-30 以 GitHub API 核对）：
-- 1a. 上游 main 根目录**没有** `superagent/` 目录；四份依据文件在上游 main 均不存在（逐路径查询为 404）。
-- 1b. 上游同名分支 `feat/dingtalk-dws-group`、`feat/dingtalk-stream-connector` 亦无 `superagent/`。
-- 1c. `superagent/` 目前只存在于用户 fork 的上述两个分支。**不得声称 SuperAgent 已进入上游**；它在上游其他分支或独立仓库是否存在，未核实。
-- 1d. `bot/vikingbot/`（含 `channels/openapi.py`）在上游 main 与 fork 中均存在——这正是现平台接错的那套。
-- 1e. 结论：本设计只能锚定 fork 基线 commit；用户本机实际部署版本须联调前单独确认（见 6.1 第 1 步）。
+1.3. 上游基线选定（2026-11-30 对 `volcengine/OpenViking` 全量 ref 核查，`git ls-remote` 共 299 个分支、173 个 tag，逐 ref 以 `ls-tree` 验文件存在性，非凭分支名猜测）：
+- 1a. 上游 main **没有** `superagent/` 目录（本节初版的这条核对无误），但 SuperAgent 在上游真实存在：299 个分支中 6 个同时含 `superagent/docs/connector-protocol.md` 与 `superagent/packages/daemon`（`feat/vika`、`feat/runtime-copilot-droid`、`feat/superagent-lark-incremental-scan`、`feat/vika-per-message-decisions`、`fix/superagent-message-events-review`、`fix/superagent-task-aware-reminders`）；173 个 tag 中 7 个含之，即发布线 `openviking-superagent@0.5.1-preview` 至 `0.5.7-preview`（GitHub Releases 同名，最新 0.5.7 于 2026-11-30 发布）。
+- 1b. 选定 `feat/vika@96c5e6c9` 为基线，依据有三：其一，它是发布谱系的干线——`0.5.6-preview` 与 `0.5.7-preview` 均为其祖先（merge-base 核对）；其二，其尖端提交（2026-11-30 17:35 +0800）为全部候选中最新；其三，fork 对照基线正出自该谱系——fork 的 `superagent/` 共 490 个文件，其中 479 个与 `0.5.6-preview` 逐字节一致，fork 尖端日期（2026-11-26）介于 0.5.6（11-25）与 0.5.7（11-30）之间。即「与 fork 内容最接近的谱系」与「提交最新」在 `feat/vika` 上是同一条。
+- 1c. `bot/vikingbot/`（含 `channels/openapi.py`）在上游 main、`feat/vika` 与 fork 中均存在，且 `openapi.py` 在 `feat/vika` 与 fork 间逐字节一致——这正是现平台接错的那套（第 2 节的现状判断不受基线切换影响）。
+- 1d. 口径纠正：初版「`superagent/` 只存在于用户 fork」的表述作废。准确表述是：SuperAgent 已在上游以 `feat/vika` 分支与 0.5.x-preview 发布线存在，只是尚未合入 main。用户本机实际部署版本须联调前单独确认（见 6.1 第 1 步）。
+
+1.4. 基线差异清单（fork `00cb1156` → 上游 `feat/vika@96c5e6c9`，逐文件比对）：
+- 无差异（逐字节一致）：`superagent/docs/external-connector.md`、`superagent/packages/daemon/src/http-api.mjs`、`superagent/packages/daemon/src/connectors/protocol.mjs`、`superagent/packages/daemon/src/activity.mjs`、`superagent/CONTEXT.md`、`superagent/packages/daemon/test/external-connector-fixture.mjs`、`bot/vikingbot/channels/openapi.py`。故第 2 节现状判断、5.1、5.3、5.5、5.6 的源码依据不受影响。
+- `superagent/docs/connector-protocol.md`：仅两处差异——`self` 提及目标的措辞精简；钉钉一节 fork 反而更新（含 DWS 群策略，是 fork 自己的在研工作，上游尚无）。协议本体（版本 0.2、事件信封、`(instance, id)` 去重、reply_route、outbox 幂等、无入站 ACK 的原文声明）在上游逐字保留。对设计结论无影响。
+- `superagent/packages/daemon/agent/workers.md`：Router 规程演进——先查记忆（openviking 检索）再决定自答或建单，`task_create` 新增 `leads`（把记忆线索给 worker），另有致 owner 消息的不可见规则与报告转述前置检查。影响：5.2 对规程的概括已按上游修订；「建单是规程而非确定性 API」的结论不变。
+- `superagent/docs/scheduler.md`：三处——worker 的 runtime/model/effort 设置面由 `/workers` 命令改为 `/runtime` 卡片，`/workers` 命令已移除；槽位可配置（环境变量 `OV_SUPERAGENT_WORKER_SLOTS` 默认 3、`OV_SUPERAGENT_WORKER_RESERVED_SLOTS` 默认 1，实例级持久化覆盖优先）；新增 Lark 群只读任务卡片。影响：2.2、2.7、5.4、7.4 的相关措辞已修订；scheduler 三模式、workers 前提、报告结算语义、activity 事件目录均未变。
+- `superagent/packages/daemon/src/tasks.mjs`：新增 `tasks.leads` 列；`taskForMessage()` 增加线程根 `ownOnly` 细化；槽位改为 `limits()` 动态读取；`unrelayed` 报告迟到结算补口；`overview()` 增加按来源会话（chatId）作用域。状态集合、round、handover、`candidatesFor()` 关联权重均未动。影响：5.4 状态映射与第 4 节关联键设计不变。
+- `superagent/packages/daemon/src/actions/service.mjs`：`task_create` 新增 `leads` 入参；freshness fence 的 `stale_decision` 拒绝改为附带引用较新输入（`saidThere`）。HANDLERS、outbox 投递与 `idempotency_key` 派生未动。影响：4.2、5.3 结论不变。
+- `superagent/packages/daemon/src/task-commands.mjs`：`/tasks` 扩展到 Lark 群（只读、仅本群任务），新增 `/task <id>` 别名；owner 私聊全量视图与 Core 直答不变。影响：5.5 人工核查口径不变，仅面更宽。
+- `superagent/packages/daemon/src/worker-settings.mjs`：新增槽位覆盖读写与上限（64）；设置来源注释口径改为 `/runtime` 卡片。影响：同 scheduler.md 条。
+- 汇总：差异全部落在规程细化、设置面迁移与可配置化上，**无一条推翻设计结论**；External Connector 接入方式、关联键、状态映射、ACK 口径、遥测获取方式均按上游基线复核成立。
 
 ## 2. 现状错误清单
 
@@ -51,7 +62,7 @@
 
 2.2. 把同步 chat 当任务提交与成果认定。
 - `VikaDispatchServiceImpl.tryDispatch()`：建会话后同步调用 `vikaClient.chat(...)` 并阻塞到响应返回，随后 `VikaSyncServiceImpl.ingestChatResult()` 把 `ChatResponse.message` 当最终成果、把响应 `events` 中的 tool_call/tool_result/iteration 当执行轨迹落库，并直接把任务推进到「待审核」。
-- 原生工单是异步的：`queued → running / waiting → done|blocked|dropped|failed|stopped`，含 round（多轮请求）与报告结算（`tasks.mjs`、`scheduler.md` Workers 节）。同步请求-响应语义里没有排队、槽位（`WORKER_SLOTS = 3`）、追问等待、报告未送达重投这些概念，平台被迫在自己一侧把它们再造一遍（见 2.5）。
+- 原生工单是异步的：`queued → running / waiting → done|blocked|dropped|failed|stopped`，含 round（多轮请求）与报告结算（`tasks.mjs`、`scheduler.md` Workers 节）。同步请求-响应语义里没有排队、槽位（默认 3 个常规槽位 + 1 个跟进预留，上游基线起可经环境变量与实例覆盖配置，见 1.4）（基线修订）、追问等待、报告未送达重投这些概念，平台被迫在自己一侧把它们再造一遍（见 2.5）。
 
 2.3. 把 `user_id` 冒充独立 Worker 实例。
 - `VikaDispatchServiceImpl.tryDispatch()` 取员工的 `vikaInstance` 作为 `instance`，传给 `createSession(instance)` 与 `chat(sessionId, instance,...)`，即 `ChatRequest.user_id`。
@@ -71,7 +82,7 @@
 - 原生侧有真实遥测：activity 事件 `task.created / task.reopened / task.turn_started / task.turn_completed（带 usage）/ task.reported / task.ended / task.handed_back / task.runtime_switched`（`scheduler.md` 末尾清单、`tasks.mjs` 中 `recordActivity` 调用点），且 activity 元数据保留 token 计数键 `input/cachedInput/output/reasoningTokens`（`activity.mjs` 的 COUNT_KEY）。平台一样都没接。
 
 2.7. 执行上下文靠拼消息文本冒充配置（与 #42 同根）。
-- `VikaDispatchServiceImpl.buildTaskMessage()` 把 `agent_task_context` 的执行上下文快照拼在任务文本最前面下发。在旧 chat 接口下这只是提示文本；在原生侧，worker 的 runtime/model/effort 由 worker settings（`/workers` 命令，`worker-settings.mjs`）决定，平台文本同样不能强制。哪些是平台约束、哪些是提示、哪些是原生设置，须按第 5.5 与第 7 节口径重新标注。
+- `VikaDispatchServiceImpl.buildTaskMessage()` 把 `agent_task_context` 的执行上下文快照拼在任务文本最前面下发。在旧 chat 接口下这只是提示文本；在原生侧，worker 的 runtime/model/effort 由 worker settings（上游基线起经 `/runtime` 卡片设置、存储在 `worker-settings.mjs`；旧 `/workers` 命令已移除）（基线修订）决定，平台文本同样不能强制。哪些是平台约束、哪些是提示、哪些是原生设置，须按第 5.5 与第 7 节口径重新标注。
 
 2.8. 「会话即任务」的身份模型错误。
 - 平台以 `task.vika_session_id` 一对一绑定任务与 vikingbot 会话，`syncTask()` 依赖会话拉记录。
@@ -143,7 +154,7 @@
 
 5.2. 事件输入：支持，但有两条限定。
 - EVENT 信封字段完备：`id`（必填、稳定）、`connector`、`instance`、`kind`（chat 特殊值之外为自由字符串）、`occurred_at`、`subject{type,id}`（必填）、`actor`、`content{title,text,attachments}`，chat 事件另有 conversation/message/reply_route。非 chat 事件同样能唤醒 agent 并进入 runtime 输入（通用输入行保留 source/instance/kind/event/subject 语义）。
-- 限定一：是否生成工单由 Router 决策，不是确定性 API。`workers.md` 的规则是「快速问答 Router 自己答，其余一律先 task_create」，平台任务属后者，但这是模型规程而非协议保证；平台应在 connector 的 `prompt` 文件中写明本来源 `platform_task` 事件一律建单，并把任务全文放在事件内容里供 worker 直接读取（task_create 的规程是 worker 读原始输入，Router 只给标题与 ≤30 词路由事实）。
+- 限定一：是否生成工单由 Router 决策，不是确定性 API。上游基线的 `workers.md` 规程是「寒暄直接答；其余先查记忆，能答则答，答不了才 task_create，并把记忆线索作为 `leads` 一并给 worker」（基线修订；fork 基线是更简单的「快速问答自答、其余一律建单」）。平台任务（写代码、改文件、跑测试等需动手的活）落在建单侧，但这是模型规程而非协议保证；平台应在 connector 的 `prompt` 文件中写明本来源 `platform_task` 事件一律建单，并把任务全文放在事件内容里供 worker 直接读取（task_create 的规程是 worker 读原始输入，Router 只给标题、≤30 词路由事实与 leads）。
 - 限定二：事件形态有两种可选（chat 形态 vs 非 chat subject 事件），对 Router 决策稳定性的影响不同，须联调对比后定（待确认点 D2）。
 
 5.3. ACK：协议层无 ACK，这是必须如实写清的边界。
@@ -157,7 +168,7 @@
 | 原生侧 | 含义（源码） | 平台业务状态 | 平台动作 |
 |---|---|---|---|
 | （事件已发、未观测到 task.created） | 已提交待 Router 决策 | 待派发 | 观测确认后推进 |
-| task `queued` | 等 worker 槽位（槽位共 3 + 1 跟进预留） | 待接单 | — |
+| task `queued` | 等 worker 槽位（默认 3 常规 + 1 跟进预留，均可配置）（基线修订） | 待接单 | — |
 | task `running` | worker 正在某一轮执行 | 执行中 | 记录 turn_started 时间 |
 | 报告 `progress` | worker 中间进展（task_reports，state=progress） | 执行中 | 落 task_step 留痕，不推进状态 |
 | task `waiting`（报告 `needs_user`） | worker 提了一个问题，等人答复，同 round 续跑 | 待答复（新增） | 问题回传展示，答复走 4.3 |
@@ -220,7 +231,7 @@
 - 唯一衔接点：快照中「下发给 Vika 的执行上下文」部分随 7.4 处理；计数与可追溯验收照原 Issue 执行。
 
 7.4. #42（配置声明 vs Runtime 实际生效）——建议：**保留并升格为新架构的正式口径**。
-- 新架构把三类分得更清：平台约束（平台自己的启停/容量/验收规则，平台执行）；给模型的提示（事件内容、connector prompt、任务文本，Router/worker 参考但不强制）；原生设置（worker 的 runtime/model/effort 由 OVSA 侧 `/workers` 与 worker settings 决定，平台只读展示，不得声称可配）。
+- 新架构把三类分得更清：平台约束（平台自己的启停/容量/验收规则，平台执行）；给模型的提示（事件内容、connector prompt、任务文本，Router/worker 参考但不强制）；原生设置（worker 的 runtime/model/effort 由 OVSA 侧 `/runtime` 卡片与 worker settings 决定，平台只读展示，不得声称可配）（基线修订）。
 - 「user_id 不等于独立实例」的表述错误随第 2.3 一并纠正到 README 与页面文案；原验收第一条（表述准确）保留，第二条（实现 Runtime 配置）在新架构下改为「不支持的项明确标注」，不追求平台侧强制。
 
 7.5. #41（Router 技能匹配 contains 误命中）——建议：**作废，待用户确认后关闭**。
