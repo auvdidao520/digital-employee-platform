@@ -25,6 +25,8 @@ public class SysUser {
     private String status;
     /** 须改密标记（运营重置密码后置 1，Issue #30） */
     private Integer mustChangePwd;
+    /** 密码版本（Issue #48）：停用/启用/重置时递增，登录时快照进会话，拦截器按请求比对，不一致即强制下线 */
+    private Integer pwdVersion;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date lastLoginTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
@@ -46,6 +48,8 @@ public class SysUser {
     public void setStatus(String status) { this.status = status; }
     public Integer getMustChangePwd() { return mustChangePwd; }
     public void setMustChangePwd(Integer mustChangePwd) { this.mustChangePwd = mustChangePwd; }
+    public Integer getPwdVersion() { return pwdVersion; }
+    public void setPwdVersion(Integer pwdVersion) { this.pwdVersion = pwdVersion; }
     public Date getLastLoginTime() { return lastLoginTime; }
     public void setLastLoginTime(Date lastLoginTime) { this.lastLoginTime = lastLoginTime; }
     public Date getCreateTime() { return createTime; }

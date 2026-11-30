@@ -33,6 +33,9 @@ public class LoginController {
             return "login";
         }
         session.setAttribute("loginUser", user);
+        // 密码版本快照（Issue #48）：拦截器按请求与库中版本比对，停用/重置后旧会话即失效
+        session.setAttribute(com.auv.dep.interceptor.LoginInterceptor.PWD_VERSION_ATTR,
+                user.getPwdVersion() == null ? 0 : user.getPwdVersion());
         // 运营管理员落地运营后台，不进入任何个人空间（Issue #30）
         return SysUser.TYPE_OPS_ADMIN.equals(user.getAccountType())
                 ? "redirect:/ops" : "redirect:/chat";
