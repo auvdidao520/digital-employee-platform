@@ -15,6 +15,7 @@
   <nav class="nav">
     <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
     <a href="index.html"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="tasks.html" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
     <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
@@ -22,6 +23,8 @@
 <main class="main" id="app"></main>
 <script src="assets/mock.js"></script>
 <script src="assets/mock-tasks.js"></script>
+<script src="assets/mock-perf.js"></script>
+<script src="assets/mock-agents.js"></script>
 <script>
 const id = Number(new URLSearchParams(location.search).get("id")) || 101;
 const t = MOCK_TASKS.find(x => x.id === id) || MOCK_TASKS[0];
@@ -37,6 +40,7 @@ app.innerHTML = `
   <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">${t.content}</p>
   <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：${t.creator} · 优先级：${t.priority} ·
   负责员工：${t.assignee ? t.assignee + "（" + t.assigneeRole + "）" : "尚未派单"}</p>
+  ${t.assignee ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>${t.assignee}</b> 执行 · <a class="link" href="agent-console.html?id=${(MOCK_EMPLOYEES.find(x => x.name === t.assignee) || {}).id || 1}">进入智能体控制台</a></p>` : ""}
   <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="${stageIdx * 25}"></div></div><div class="progress-steps">${STAGES.map((st, i) => `<span class="${i <= stageIdx ? "on" : ""}">${st}</span>`).join("")}</div></div>
   <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${a.includes("打回") || a.includes("转交") ? "ghost" : ""}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${t.status}」执行「${a}」')"><i data-lucide="${ICONS[a] || "check"}"></i>${a}</button>`).join("")}</div></div>
   <div class="grid2">
@@ -46,6 +50,10 @@ app.innerHTML = `
       ${t.comments.map(c => `<div class="cmt"><b>${c.who}</b><span>${c.time}</span><br>${c.text}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
     </div>
     <div>
+      ${t.assignee ? (() => { const emp = MOCK_EMPLOYEES.find(x => x.name === t.assignee); const cfg = emp ? MOCK_AGENT_CONFIGS[emp.id] : null; return cfg ? `<div class="panel"><h3>智能体执行上下文（配置快照）</h3>
+        <p style="font-size:13.5px;line-height:1.7">派单方式：Router 自动派单 · 工具：${cfg.tools.join(",")}<br>
+        长期记忆：${cfg.memoryEnabled ? "开启" : "关闭"} · temperature：${cfg.temperature} · maxTokens：${cfg.maxTokens}<br>
+        历史上下文：历史绩效平均分 ${totalScore(emp.dims, DEFAULT_WEIGHTS)}，累计完成 ${MOCK_TOTALS[emp.id]} 项任务。</p></div>` : ""; })() : ""}
       <div class="panel"><h3>子任务</h3><ul class="check">
         ${t.subtasks.map(s => `<li class="${s.done ? "done" : ""}">${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}${s.name}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
       <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">${t.deliverable ?? "尚未提交"}</p></div>

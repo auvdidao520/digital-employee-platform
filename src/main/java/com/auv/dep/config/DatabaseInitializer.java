@@ -48,6 +48,7 @@ public class DatabaseInitializer implements InitializingBean {
             log.info("SQLite 首次启动初始化完成：已建表并导入种子数据");
         }
         ensureColumns();
+        ensureAgentTables();
     }
 
     /**
@@ -58,6 +59,63 @@ public class DatabaseInitializer implements InitializingBean {
         ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
         ensureColumn("task", "vika_session_id", "VARCHAR(100)");
         ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
+    }
+
+    /**
+     * 智能体管理存量迁移（Issue #24）：老数据文件没有 agent_config / agent_task_context 两表时补建，
+     * 并为缺配置的已有员工按岗位回填默认配置（与 AgentDefaults 同一口径）；
+     * 同时把员工状态里的历史手填值「忙碌」归一为启用基线（展示状态已改由任务推导）。
+     */
+    private void ensureAgentTables() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS agent_config ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INT NOT NULL UNIQUE,"
+                    + "system_prompt TEXT, tools VARCHAR(1000), memory_enabled INT DEFAULT 1,"
+                    + "temperature DECIMAL(3,2) DEFAULT 0.70, max_tokens INT DEFAULT 2048,"
+                    + "concurrency_limit INT DEFAULT 2, daily_task_limit INT DEFAULT 30,"
+                    + "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("CREATE TABLE IF NOT EXISTS agent_task_context ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INT NOT NULL UNIQUE,"
+                    + "employee_id INT NOT NULL, system_prompt TEXT, tools VARCHAR(1000),"
+                    + "memory_enabled INT, temperature DECIMAL(3,2), max_tokens INT,"
+                    + "concurrency_limit INT, daily_task_limit INT, dispatch_mode VARCHAR(20),"
+                    + "history_context TEXT, execution_context TEXT,"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("UPDATE digital_employee SET status = '空闲' WHERE status = '忙碌'");
+        }
+        // 回填缺配置员工（默认配置的单一口径在 AgentDefaults）
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, name, role_type FROM digital_employee "
+                     + "WHERE id NOT IN (SELECT employee_id FROM agent_config)");
+             java.sql.PreparedStatement ps = conn.prepareStatement(
+                     "INSERT INTO agent_config (employee_id, system_prompt, tools, memory_enabled,"
+                     + " temperature, max_tokens, concurrency_limit, daily_task_limit)"
+                     + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+            int filled = 0;
+            while (rs.next()) {
+                com.auv.dep.entity.DigitalEmployee stub = new com.auv.dep.entity.DigitalEmployee();
+                stub.setId(rs.getInt("id"));
+                stub.setName(rs.getString("name"));
+                stub.setRoleType(rs.getString("role_type"));
+                com.auv.dep.entity.AgentConfig def =
+                        com.auv.dep.service.AgentDefaults.defaultFor(stub);
+                ps.setInt(1, def.getEmployeeId());
+                ps.setString(2, def.getSystemPrompt());
+                ps.setString(3, def.getTools());
+                ps.setInt(4, Boolean.TRUE.equals(def.getMemoryEnabled()) ? 1 : 0);
+                ps.setDouble(5, def.getTemperature());
+                ps.setInt(6, def.getMaxTokens());
+                ps.setInt(7, def.getConcurrencyLimit());
+                ps.setInt(8, def.getDailyTaskLimit());
+                ps.executeUpdate();
+                filled++;
+            }
+            if (filled > 0) {
+                log.info("存量库迁移：已为 {} 名员工回填智能体默认配置", filled);
+            }
+        }
     }
 
     private void ensureColumn(String table, String column, String ddlType) throws Exception {

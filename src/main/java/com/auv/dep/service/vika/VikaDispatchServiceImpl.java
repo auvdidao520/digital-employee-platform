@@ -3,6 +3,8 @@ package com.auv.dep.service.vika;
 import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.Task;
 import com.auv.dep.entity.TaskStep;
+import com.auv.dep.entity.AgentTaskContext;
+import com.auv.dep.mapper.AgentTaskContextMapper;
 import com.auv.dep.mapper.DigitalEmployeeMapper;
 import com.auv.dep.mapper.TaskMapper;
 import com.auv.dep.mapper.TaskStepMapper;
@@ -43,6 +45,9 @@ private DigitalEmployeeMapper employeeMapper;
 
 @Autowired
 private TaskStepMapper taskStepMapper;
+
+@Autowired
+private AgentTaskContextMapper agentTaskContextMapper;
 
 @Override
 public void tryDispatch(Integer taskId) {
@@ -94,9 +99,13 @@ addStep(taskId, VikaSyncService.SOURCE_PLATFORM,
 }
 }
 
-/** 组装下发给 Vika 的任务文本：标题 + 说明 + 技能/截止信息 + 产出要求 */
+/** 组装下发给 Vika 的任务文本：智能体执行上下文快照（Issue #24，有则置前） + 标题 + 说明 + 技能/截止信息 + 产出要求 */
 private String buildTaskMessage(Task task) {
 StringBuilder sb = new StringBuilder();
+AgentTaskContext ctx = agentTaskContextMapper.findByTaskId(task.getId());
+if (ctx != null && ctx.getExecutionContext() != null && !ctx.getExecutionContext().isEmpty()) {
+sb.append("【智能体执行上下文】\n").append(ctx.getExecutionContext()).append("\n【任务】\n");
+}
 sb.append("").append(task.getTitle());
 if (task.getContent()!= null &&!task.getContent().isEmpty()) {
 sb.append("\n").append(task.getContent());

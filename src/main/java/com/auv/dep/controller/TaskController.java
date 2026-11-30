@@ -75,6 +75,21 @@ public class TaskController {
         }
     }
 
+    /** 手动指派（契约补充，Issue #24）：body {employeeId}，把待派发任务直接指派给指定智能体 */
+    @PostMapping("/api/tasks/{id}/assign")
+    @ResponseBody
+    public ApiResult assign(@PathVariable Integer id, @RequestBody Map<String, Object> body) {
+        try {
+            Object employeeId = body.get("employeeId");
+            if (employeeId == null) {
+                return ApiResult.fail("缺少 employeeId");
+            }
+            return ApiResult.ok(taskService.assign(id, Integer.valueOf(String.valueOf(employeeId))));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ApiResult.fail(e.getMessage());
+        }
+    }
+
     /** 手动同步 Vika 执行记录（契约补充，Issue #14）：回收该任务在 Vika 侧的执行回复并对齐状态 */
     @PostMapping("/api/tasks/{id}/sync-vika")
     @ResponseBody

@@ -1,7 +1,10 @@
 package com.auv.dep.service.impl;
 
 import com.auv.dep.entity.DigitalEmployee;
+import com.auv.dep.mapper.AgentConfigMapper;
+import com.auv.dep.mapper.AgentTaskContextMapper;
 import com.auv.dep.mapper.DigitalEmployeeMapper;
+import com.auv.dep.service.AgentDefaults;
 import com.auv.dep.service.EmployeeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -15,35 +18,71 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Autowired
     private DigitalEmployeeMapper employeeMapper;
 
+    @Autowired
+    private AgentConfigMapper agentConfigMapper;
+
+    @Autowired
+    private AgentTaskContextMapper agentTaskContextMapper;
+
     @Override
     public List<DigitalEmployee> list() {
-        return employeeMapper.findAll();
+        List<DigitalEmployee> list = employeeMapper.findAll();
+        for (DigitalEmployee e : list) {
+            enrich(e);
+        }
+        return list;
     }
 
     @Override
     public DigitalEmployee get(Integer id) {
-        return employeeMapper.findById(id);
+        DigitalEmployee e = employeeMapper.findById(id);
+        if (e != null) {
+            enrich(e);
+        }
+        return e;
     }
 
     @Override
     @Transactional
     public DigitalEmployee create(DigitalEmployee employee) {
-        if (employee.getStatus() == null) {
+        if (employee.getStatus() == null || "停用".equals(employee.getStatus())) {
             employee.setStatus("空闲");
         }
         employeeMapper.insert(employee);
+        // 新员工即新智能体：按岗位生成默认运行配置（Issue #24）
+        agentConfigMapper.insert(AgentDefaults.defaultFor(employee));
         return employee;
     }
 
     @Override
     @Transactional
     public boolean update(DigitalEmployee employee) {
+        // 状态收敛为启停基线：只有「停用」有意义，其余值一律归一为启用基线，
+        // 展示状态（运行中/空闲/已停用）由 enrich 按任务实时推导，不靠手填（Issue #24）
+        if (employee.getStatus() != null && !"停用".equals(employee.getStatus())) {
+            employee.setStatus("空闲");
+        }
         return employeeMapper.update(employee) > 0;
     }
 
     @Override
     @Transactional
     public boolean delete(Integer id) {
+        agentConfigMapper.deleteByEmployeeId(id);
         return employeeMapper.deleteById(id) > 0;
+    }
+
+    /** 推导展示状态与任务计数：停用基线→已停用；有进行中任务→运行中；否则空闲 */
+    private void enrich(DigitalEmployee e) {
+        int active = employeeMapper.countActiveTasks(e.getId());
+        e.setActiveTaskCount(active);
+        e.setTodayTaskCount(agentTaskContextMapper.countTodayAssignments(e.getId(), null));
+        if ("停用".equals(e.getStatus())) {
+            e.setAgentStatus("已停用");
+        } else if (active > 0) {
+            e.setAgentStatus("运行中");
+        } else {
+            e.setAgentStatus("空闲");
+        }
     }
 }

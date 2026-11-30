@@ -160,6 +160,10 @@ public class VikaAdapterSmokeTest {
         assertEquals("chat 应被调用一次", 1, fake.chatCalls.get());
         assertEquals("vika-xiaoyan", fake.lastUserId.get());
         assertTrue("下发内容应含任务标题", fake.lastMessage.get().contains("新员工入职制度答疑包"));
+        // Issue #24：下发文本应带该智能体的执行上下文快照（系统提示词 + 工具约束）
+        assertTrue("下发内容应含执行上下文标记", fake.lastMessage.get().contains("【智能体执行上下文】"));
+        assertTrue("下发内容应含小研的系统提示词", fake.lastMessage.get().contains("你是研发数字员工小研"));
+        assertTrue("下发内容应含工具约束", fake.lastMessage.get().contains("代码检索"));
 
         // 4. 回流落库：状态推到待审核、会话 ID 已存、Vika 来源步骤齐全
         TaskDetailVO detail = taskService.detail(106);
