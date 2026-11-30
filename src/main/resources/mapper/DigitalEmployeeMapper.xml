@@ -10,10 +10,11 @@
         SELECT id, space_id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
         FROM digital_employee WHERE id = #{id}
     </select>
+    <!-- total_tasks / avg_score 是派生统计（Issue #50）：insert/update 一律不写，
+         新员工靠列默认值 0 起步，后续只允许 refreshStats 按任务与绩效记录重算 -->
     <insert id="insert" parameterType="DigitalEmployee" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO digital_employee (space_id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score)
-        VALUES (#{spaceId}, #{name}, #{roleType}, #{skills}, #{status}, #{baseModel}, #{vikaInstance},
-                IFNULL(#{totalTasks}, 0), IFNULL(#{avgScore}, 0))
+        INSERT INTO digital_employee (space_id, name, role_type, skills, status, base_model, vika_instance)
+        VALUES (#{spaceId}, #{name}, #{roleType}, #{skills}, #{status}, #{baseModel}, #{vikaInstance})
     </insert>
     <update id="update" parameterType="DigitalEmployee">
         UPDATE digital_employee
@@ -24,8 +25,6 @@
             <if test="status != null">status = #{status},</if>
             <if test="baseModel != null">base_model = #{baseModel},</if>
             <if test="vikaInstance != null">vika_instance = #{vikaInstance},</if>
-            <if test="totalTasks != null">total_tasks = #{totalTasks},</if>
-            <if test="avgScore != null">avg_score = #{avgScore},</if>
         </set>
         WHERE id = #{id}
     </update>

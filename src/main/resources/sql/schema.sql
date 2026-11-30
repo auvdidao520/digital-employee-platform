@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
     account_type    VARCHAR(20)  DEFAULT 'OWNER',
     status          VARCHAR(20)  DEFAULT '启用',
     must_change_pwd INT          DEFAULT 0,
+    pwd_version     INT          DEFAULT 0,
     last_login_time DATETIME,
     create_time     DATETIME DEFAULT CURRENT_TIMESTAMP
 );
