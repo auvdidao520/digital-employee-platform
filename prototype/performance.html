@@ -5,27 +5,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>绩效看板 · 数字员工平台</title>
 <link rel="stylesheet" href="assets/style.css">
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="assets/ui.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
-<style>#chartRadar{height:300px}#chartTrend{height:300px}tr.sel td{background:#f1e8d2}</style>
 </head>
 <body>
 <aside class="sidebar">
-  <div class="logo"><h1>数字员工平台</h1><p>协作 · 绩效 · 闭环</p></div>
+  <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
-    <a href="index.html">总览看板</a><a href="tasks.html">任务协作</a>
-    <a href="performance.html" class="active">绩效看板</a><a href="rules.html">规则配置</a><a href="login.html">退出登录</a>
+    <a href="index.html"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="performance.html" class="active"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
-  <div class="side-foot">员工原型：OVSA<br>Router 派单 · Worker 执行 · 绩效回流</div>
+  
 </aside>
 <main class="main">
-  <div class="topbar"><div><h2>绩效看板</h2><div class="sub">综合分按规则配置的权重实时计算，点员工行看个人画像</div></div>
+  <div class="topbar"><div><h2>绩效看板</h2></div>
   <div class="userchip">主管 · auv</div></div>
-  <div class="panel"><h3>员工排行榜（当前权重：质量 35 · 效率 20 · 业务 20 · 合规 15 · 成本 10）</h3>
+  <div class="panel rv"><h3>员工排行榜（当前权重：质量 35 · 效率 20 · 业务 20 · 合规 15 · 成本 10）</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>质量</th><th>效率</th><th>业务</th><th>合规</th><th>成本</th><th>综合分</th></tr></thead>
-    <tbody id="rankBody"></tbody></table></div>
+    <tbody id="rankBody"><tr><td colspan="9"><div class="skel skel-line"></div></td></tr><tr><td colspan="9"><div class="skel skel-line"></div></td></tr><tr><td colspan="9"><div class="skel skel-line"></div></td></tr></tbody></table></div>
   <section class="grid2">
-    <div class="panel"><h3>个人五维画像</h3><div id="chartRadar"></div></div>
-    <div class="panel"><h3>近 6 期绩效趋势</h3><div id="chartTrend"></div></div>
+    <div class="panel rv"><h3>个人五维画像</h3><div class="skel skel-chart" id="skelRadar"></div><div id="chartRadar" class="chart-lg"></div></div>
+    <div class="panel rv"><h3>近 6 期绩效趋势</h3><div class="skel skel-chart" id="skelTrend"></div><div id="chartTrend" class="chart-lg"></div></div>
   </section>
 </main>
 <script src="assets/mock-perf.js"></script>
@@ -39,20 +40,20 @@ function renderRank() {
   rankBody.innerHTML = rows.map((e, i) =>
     `<tr class="${e.id === sel.id ? "sel" : ""}" style="cursor:pointer" onclick="pick(${e.id})"><td>${i + 1}</td><td><b>${e.name}</b></td><td>${e.role}</td>` +
     `<td>${e.dims.quality}</td><td>${e.dims.efficiency}</td><td>${e.dims.business}</td><td>${e.dims.compliance}</td><td>${e.dims.cost}</td>` +
-    `<td><b style="color:var(--teal)">${e.total}</b></td></tr>`).join("");
+    `<td><b style="color:var(--accent)">${e.total}</b></td></tr>`).join("");
 }
 function pick(id) { sel = MOCK_EMPLOYEES.find(e => e.id === id); renderRank(); draw(); }
 function draw() {
-  radar.setOption({ tooltip: {}, radar: { indicator: [
+  radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
     { name: "质量", max: 100 }, { name: "效率", max: 100 }, { name: "业务结果", max: 100 },
     { name: "合规", max: 100 }, { name: "成本", max: 100 }] },
-    series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#1d6f5c"],
+    series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
       data: [{ name: sel.name, value: [sel.dims.quality, sel.dims.efficiency, sel.dims.business, sel.dims.compliance, sel.dims.cost] }] }] });
-  trend.setOption({ tooltip: {}, xAxis: { type: "category", data: ["第1期", "第2期", "第3期", "第4期", "第5期", "第6期"] },
+  trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: ["第1期", "第2期", "第3期", "第4期", "第5期", "第6期"] },
     yAxis: { type: "value", min: 70, max: 100 },
-    series: [{ type: "line", smooth: true, color: "#1d6f5c", name: sel.name, data: sel.trend }] });
+    series: [{ type: "line", smooth: true, color: "#0071e3", name: sel.name, data: sel.trend }] });
 }
-renderRank(); draw();
+setTimeout(() => { renderRank(); draw(); document.getElementById("skelRadar").remove(); document.getElementById("skelTrend").remove(); reveal(document); }, 320);
 </script>
 </body>
 </html>

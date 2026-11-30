@@ -8,6 +8,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="${ctx}/assets/ui.js"></script>
 </head>
 <body>
 <div class="login-wrap">
@@ -19,9 +21,9 @@
     <c:if test="${not empty error}">
       <p style="color:var(--red);font-size:13px;margin-top:12px;text-align:center">${error}</p>
     </c:if>
-    <button class="btn" type="submit">登 录</button>
+    <button class="btn block" type="submit"><i data-lucide="log-in"></i>登 录</button>
   </form>
-  <div class="login-tip">默认账号 admin / 123456（种子数据，可在 sys_user 表修改）</div>
+  
 </div>
 </body>
 </html>
