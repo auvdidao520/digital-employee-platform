@@ -4,13 +4,32 @@ Standalone HTTP wrapper around DeepEval. Stateless: it persists nothing,
 touches no platform data, and a failed or blocked evaluation can therefore
 never pollute caller (SSM) task or performance state.
 
+Timeout semantics (CR on PR #79 — read before relying on them):
+the per-metric timeout is a SOFT (wait) timeout, not a hard timeout.
+``asyncio.wait_for`` around ``asyncio.to_thread`` stops the HTTP handler
+from *waiting*; it cannot cancel the worker thread or an in-flight model
+request, which may keep running (and billing) in the background until it
+finishes on its own. Background work is therefore bounded at the source
+instead of pretending the wait timeout cancels it:
+
+- a semaphore caps how many metric executions run concurrently
+  (``EVAL_MAX_CONCURRENT_METRICS``);
+- a request budget caps in-flight ``/evaluate`` requests and the request
+  rate (``EVAL_MAX_INFLIGHT_REQUESTS`` / ``EVAL_MAX_REQUESTS_PER_MINUTE``),
+  so repeated client timeouts cannot accumulate unbounded background work;
+- the judge client's own per-attempt request timeout is configured in
+  ``app.evaluator`` (``DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS``), which is
+  what actually cuts off a slow model request.
+
 Run:
     uvicorn app.main:app --host 127.0.0.1 --port 8091
 """
 
 import asyncio
 import os
+import threading
 import time
+from collections import deque
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -21,12 +40,64 @@ from .models import EvaluateData, EvaluateRequest, MetricResult
 
 SERVICE_NAME = "dep-eval-service"
 DEFAULT_TIMEOUT_SECONDS = float(os.environ.get("EVAL_DEFAULT_TIMEOUT_SECONDS", "120"))
+MAX_CONCURRENT_METRICS = int(os.environ.get("EVAL_MAX_CONCURRENT_METRICS", "4"))
+MAX_INFLIGHT_REQUESTS = int(os.environ.get("EVAL_MAX_INFLIGHT_REQUESTS", "8"))
+MAX_REQUESTS_PER_MINUTE = int(os.environ.get("EVAL_MAX_REQUESTS_PER_MINUTE", "60"))
 
 app = FastAPI(title="DEP DeepEval Evaluation Service", version="0.1.0")
 
 
 def envelope(code: int, msg: str, data):
     return {"code": code, "msg": msg, "data": data}
+
+
+class RequestBudget:
+    """In-flight + sliding-window rate budget for /evaluate.
+
+    Thread-safe and loop-agnostic. When the budget is exhausted the request
+    is refused with a structured 429 *before* any framework/model work is
+    started, so refused requests never add background work.
+    """
+
+    def __init__(self, max_inflight: int, max_per_minute: int):
+        self.max_inflight = max_inflight
+        self.max_per_minute = max_per_minute
+        self._lock = threading.Lock()
+        self._inflight = 0
+        self._window: deque = deque()  # monotonic timestamps, last 60s
+
+    def try_acquire(self) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            while self._window and now - self._window[0] > 60.0:
+                self._window.popleft()
+            if self._inflight >= self.max_inflight:
+                return False
+            if len(self._window) >= self.max_per_minute:
+                return False
+            self._inflight += 1
+            self._window.append(now)
+            return True
+
+    def release(self) -> None:
+        with self._lock:
+            self._inflight = max(0, self._inflight - 1)
+
+
+request_budget = RequestBudget(MAX_INFLIGHT_REQUESTS, MAX_REQUESTS_PER_MINUTE)
+
+_metric_semaphore: asyncio.Semaphore | None = None
+_metric_semaphore_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_metric_semaphore() -> asyncio.Semaphore:
+    """Concurrency cap for metric executions, bound to the running loop."""
+    global _metric_semaphore, _metric_semaphore_loop
+    loop = asyncio.get_running_loop()
+    if _metric_semaphore is None or _metric_semaphore_loop is not loop:
+        _metric_semaphore = asyncio.Semaphore(MAX_CONCURRENT_METRICS)
+        _metric_semaphore_loop = loop
+    return _metric_semaphore
 
 
 @app.exception_handler(RequestValidationError)
@@ -49,12 +120,28 @@ async def health():
             "judge_configured": evaluator.judge_configured(),
             "judge_model": evaluator.judge_model_name() if evaluator.judge_configured() else None,
             "known_metrics": evaluator.KNOWN_METRICS,
+            "limits": {
+                # The per-metric timeout stops waiting only; it does NOT
+                # cancel the underlying call. See module docstring.
+                "timeout_semantics": "soft_wait_timeout",
+                "max_concurrent_metrics": MAX_CONCURRENT_METRICS,
+                "max_inflight_requests": MAX_INFLIGHT_REQUESTS,
+                "max_requests_per_minute": MAX_REQUESTS_PER_MINUTE,
+                "judge_client": evaluator.judge_client_timeouts(),
+            },
         },
     )
 
 
 async def _run_one(key: str, req: EvaluateRequest, timeout: float):
-    """Run one metric runner in a worker thread with a hard timeout."""
+    """Run one metric runner in a worker thread under a SOFT (wait) timeout.
+
+    When the wait times out, the handler stops waiting and reports
+    ``timeout``, but the thread — and any model request it is making — is
+    NOT cancelled and may complete in the background. The concurrency
+    semaphore plus the judge client's per-attempt request timeout (see
+    app.evaluator) are what bound that background work.
+    """
     runner = evaluator.RUNNERS.get(key)
     if runner is None:
         result = MetricResult(
@@ -68,7 +155,8 @@ async def _run_one(key: str, req: EvaluateRequest, timeout: float):
         )
         return [result]
     try:
-        produced = await asyncio.wait_for(asyncio.to_thread(runner, req), timeout=timeout)
+        async with _get_metric_semaphore():
+            produced = await asyncio.wait_for(asyncio.to_thread(runner, req), timeout=timeout)
     except asyncio.TimeoutError:
         return [
             MetricResult(
@@ -77,7 +165,11 @@ async def _run_one(key: str, req: EvaluateRequest, timeout: float):
                 deepeval_version=evaluator.DEEPEVAL_VERSION,
                 kind="unknown",
                 status="timeout",
-                error=f"metric '{key}' exceeded the per-metric timeout of {timeout}s",
+                error=(
+                    f"metric '{key}' exceeded the per-metric soft (wait) timeout of "
+                    f"{timeout}s; waiting stopped, but the underlying framework/model "
+                    "call is not cancelled and may still finish in the background"
+                ),
                 duration_ms=int(timeout * 1000),
             )
         ]
@@ -86,26 +178,40 @@ async def _run_one(key: str, req: EvaluateRequest, timeout: float):
 
 @app.post("/evaluate")
 async def evaluate(req: EvaluateRequest):
-    started = time.monotonic()
-    timeout = req.timeout_seconds or DEFAULT_TIMEOUT_SECONDS
-    results = []
-    for key in req.metrics:
-        results.extend(await _run_one(key, req, timeout))
+    if not request_budget.try_acquire():
+        return JSONResponse(
+            status_code=429,
+            content=envelope(
+                429,
+                "request budget exceeded: too many in-flight or recent /evaluate "
+                f"requests (max {MAX_INFLIGHT_REQUESTS} in flight, "
+                f"{MAX_REQUESTS_PER_MINUTE}/min); retry later",
+                None,
+            ),
+        )
+    try:
+        started = time.monotonic()
+        timeout = req.timeout_seconds or DEFAULT_TIMEOUT_SECONDS
+        results = []
+        for key in req.metrics:
+            results.extend(await _run_one(key, req, timeout))
 
-    completed = sum(1 for r in results if r.status == "completed")
-    if results and completed == len(results):
-        status = "completed"
-    elif completed == 0:
-        status = "failed"
-    else:
-        status = "partial"
+        completed = sum(1 for r in results if r.status == "completed")
+        if results and completed == len(results):
+            status = "completed"
+        elif completed == 0:
+            status = "failed"
+        else:
+            status = "partial"
 
-    data = EvaluateData(
-        task_ref=req.task_ref,
-        status=status,
-        judge_model=evaluator.judge_model_name() if evaluator.judge_configured() else None,
-        judge_configured=evaluator.judge_configured(),
-        duration_ms=int((time.monotonic() - started) * 1000),
-        results=results,
-    )
-    return envelope(0, "ok", data.model_dump())
+        data = EvaluateData(
+            task_ref=req.task_ref,
+            status=status,
+            judge_model=evaluator.judge_model_name() if evaluator.judge_configured() else None,
+            judge_configured=evaluator.judge_configured(),
+            duration_ms=int((time.monotonic() - started) * 1000),
+            results=results,
+        )
+        return envelope(0, "ok", data.model_dump())
+    finally:
+        request_budget.release()

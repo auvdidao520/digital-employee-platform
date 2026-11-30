@@ -39,6 +39,44 @@ DEEPEVAL_VERSION = pkg_version("deepeval")
 
 DEFAULT_THRESHOLD = 0.5
 
+# --- Judge client request timeouts (CR on PR #79) ----------------------------
+# The per-metric timeout in app.main is a SOFT (wait) timeout: it stops the
+# caller from waiting, it does not cancel the underlying framework/model
+# request. To bound that background work at the source, the judge client's
+# own per-attempt request timeout is configured here through DeepEval's
+# settings (the OpenAI model wrapper applies
+# DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS as the per-request ``timeout`` kwarg,
+# verified in the installed 4.3.6 source). Operator-provided DEEPEVAL_*
+# values win; the service only fills in defaults.
+JUDGE_ATTEMPT_TIMEOUT_SECONDS = float(
+    os.environ.get("EVAL_JUDGE_ATTEMPT_TIMEOUT_SECONDS", "60")
+)
+JUDGE_MAX_ATTEMPTS = int(os.environ.get("EVAL_JUDGE_MAX_ATTEMPTS", "2"))
+
+
+def _configure_judge_client_timeouts() -> None:
+    os.environ.setdefault(
+        "DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS", str(JUDGE_ATTEMPT_TIMEOUT_SECONDS)
+    )
+    os.environ.setdefault("DEEPEVAL_RETRY_MAX_ATTEMPTS", str(JUDGE_MAX_ATTEMPTS))
+
+
+_configure_judge_client_timeouts()
+
+
+def judge_client_timeouts() -> dict:
+    """Effective judge-client request bounds, for /health auditability."""
+    return {
+        "per_attempt_timeout_seconds": float(
+            os.environ.get(
+                "DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS", JUDGE_ATTEMPT_TIMEOUT_SECONDS
+            )
+        ),
+        "max_attempts": int(
+            os.environ.get("DEEPEVAL_RETRY_MAX_ATTEMPTS", JUDGE_MAX_ATTEMPTS)
+        ),
+    }
+
 
 def judge_configured() -> bool:
     return bool(os.environ.get("OPENAI_API_KEY"))

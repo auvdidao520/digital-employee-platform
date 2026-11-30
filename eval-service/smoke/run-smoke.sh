@@ -2,6 +2,8 @@
 # Issue #74 phase 1 — end-to-end smoke:
 #   start the eval service -> run the standalone Java client -> stop the service.
 # Requires: python3, and javac/java on PATH (or JAVA_HOME set).
+# The client targets Java 8 (the platform compile target): it is compiled
+# with -source 8 -target 8 and uses HttpURLConnection only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,5 +30,5 @@ for i in $(seq 1 30); do
 done
 
 mkdir -p smoke/classes
-"$JAVAC" -encoding UTF-8 -d smoke/classes smoke/EvalServiceSmoke.java
+"$JAVAC" -encoding UTF-8 -source 8 -target 8 -d smoke/classes smoke/EvalServiceSmoke.java
 "$JAVA" -cp smoke/classes EvalServiceSmoke "http://127.0.0.1:$PORT"
