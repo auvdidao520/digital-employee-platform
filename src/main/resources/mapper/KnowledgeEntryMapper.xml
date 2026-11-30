@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.KnowledgeEntryMapper">
+    <select id="findList" resultType="KnowledgeEntry">
+        SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
+               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+        FROM knowledge_entry k
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
+        LEFT JOIN task t ON t.id = k.source_task_id
+        <where>
+            <if test="category != null and category != ''">AND k.category = #{category}</if>
+            <if test="keyword != null and keyword != ''">AND (k.title LIKE '%' || #{keyword} || '%' OR k.content LIKE '%' || #{keyword} || '%')</if>
+        </where>
+        ORDER BY k.update_time DESC, k.id DESC
+    </select>
+    <select id="findById" resultType="KnowledgeEntry">
+        SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
+               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+        FROM knowledge_entry k
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
+        LEFT JOIN task t ON t.id = k.source_task_id
+        WHERE k.id = #{id}
+    </select>
+    <insert id="insert" parameterType="KnowledgeEntry" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO knowledge_entry (title, category, content, source_type, source_employee_id, source_task_id)
+        VALUES (#{title}, #{category}, #{content}, #{sourceType}, #{sourceEmployeeId}, #{sourceTaskId})
+    </insert>
+    <select id="findCategories" resultType="string">
+        SELECT DISTINCT category FROM knowledge_entry ORDER BY category
+    </select>
+</mapper>

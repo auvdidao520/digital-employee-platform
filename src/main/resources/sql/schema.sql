@@ -183,3 +183,16 @@ CREATE TABLE IF NOT EXISTS scheduled_task_run (
     run_time    DATETIME DEFAULT CURRENT_TIMESTAMP,
     result      VARCHAR(500)
 );
+
+-- 知识库（总纲 #32 PR-C）
+CREATE TABLE IF NOT EXISTS knowledge_entry (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    title              VARCHAR(200) NOT NULL,
+    category           VARCHAR(50),
+    content            TEXT,
+    source_type        VARCHAR(20) DEFAULT '手动',
+    source_employee_id INT,
+    source_task_id     INT,
+    create_time        DATETIME DEFAULT CURRENT_TIMESTAMP,
+    update_time        DATETIME DEFAULT CURRENT_TIMESTAMP
+);

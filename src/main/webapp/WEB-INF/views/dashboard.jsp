@@ -21,6 +21,7 @@
     <a href="${ctx}/dashboard" class="active"><i data-lucide="layout-dashboard"></i>数据总览</a>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
     <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>

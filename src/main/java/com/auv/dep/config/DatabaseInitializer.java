@@ -52,6 +52,7 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsAdmin();
         ensureOpsTables();
         ensureScheduleTables();
+        ensureKnowledgeTable();
     }
 
     /**
@@ -183,6 +184,20 @@ public class DatabaseInitializer implements InitializingBean {
             st.execute("CREATE TABLE IF NOT EXISTS scheduled_task_run ("
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT, schedule_id INT NOT NULL, task_id INT,"
                     + "run_time DATETIME DEFAULT CURRENT_TIMESTAMP, result VARCHAR(500))");
+        }
+    }
+
+
+    /** 知识库存量迁移（总纲 #32 PR-C）：老数据文件补建 knowledge_entry 表 */
+    private void ensureKnowledgeTable() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS knowledge_entry ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(200) NOT NULL,"
+                    + "category VARCHAR(50), content TEXT, source_type VARCHAR(20) DEFAULT '手动',"
+                    + "source_employee_id INT, source_task_id INT,"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP,"
+                    + "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
         }
     }
 
