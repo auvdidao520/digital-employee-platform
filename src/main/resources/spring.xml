@@ -13,17 +13,28 @@
     <!-- 加载数据库配置 -->
     <context:property-placeholder location="classpath:db.properties"/>
 
+    <!-- 先建 SQLite 数据目录（驱动不自动建，Druid init 建连接前必须就绪） -->
+    <bean id="dataDirCreator" class="com.auv.dep.config.DataDirectoryCreator" init-method="create">
+        <property name="jdbcUrl" value="${jdbc.url}"/>
+    </bean>
+
     <!-- Druid 数据源 -->
     <bean id="dataSource" class="com.alibaba.druid.pool.DruidDataSource"
-          init-method="init" destroy-method="close">
+          init-method="init" destroy-method="close" depends-on="dataDirCreator">
         <property name="driverClassName" value="${jdbc.driver}"/>
         <property name="url" value="${jdbc.url}"/>
         <property name="username" value="${jdbc.username}"/>
         <property name="password" value="${jdbc.password}"/>
-        <property name="initialSize" value="3"/>
-        <property name="minIdle" value="3"/>
-        <property name="maxActive" value="20"/>
+        <property name="initialSize" value="1"/>
+        <property name="minIdle" value="1"/>
+        <property name="maxActive" value="1"/><!-- SQLite 单文件数据库：单连接串行访问，避免文件锁冲突 -->
         <property name="maxWait" value="60000"/>
+    </bean>
+
+    <!-- SQLite 自举初始化：空库时自动建表灌种子，重复启动跳过（Issue #12） -->
+    <bean id="databaseInitializer" class="com.auv.dep.config.DatabaseInitializer" depends-on="dataSource">
+        <property name="dataSource" ref="dataSource"/>
+        <property name="jdbcUrl" value="${jdbc.url}"/>
     </bean>
 
     <!-- MyBatis SqlSessionFactory -->

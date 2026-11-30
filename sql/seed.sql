@@ -1,5 +1,4 @@
--- 种子数据：人物与任务与前端原型 Mock 保持一致
-USE digital_employee;
+-- 种子数据：人物与任务与前端原型 Mock 保持一致（由 DatabaseInitializer 在空库时自动导入）
 
 -- 系统用户：admin/123456（主管），viewer/123456（查看者）
 INSERT INTO sys_user (id, username, password, real_name, role) VALUES
