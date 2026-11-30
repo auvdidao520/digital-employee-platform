@@ -13,10 +13,11 @@ import com.auv.dep.vo.AgentTestRunVO;
 import com.auv.dep.vo.TaskDetailVO;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -31,32 +32,24 @@ import static org.junit.Assert.fail;
  * 3. 并发/每日上限真实拦截超限指派；停用智能体不能接单；
  * 4. 测试运行是平台内模拟：不新增任务、不落快照。
  *
- * 注意：与既有冒烟测试一样会删除并重建项目根目录下 data/dep.db（本地开发库）。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class AgentManagementSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
 
     @BeforeClass
     public static void startFresh() {
-        deleteDbFiles();
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
     }
 
     @AfterClass
     public static void close() {
         if (ctx != null) {
             ctx.close();
-        }
-    }
-
-    private static void deleteDbFiles() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
         }
     }
 

@@ -199,6 +199,10 @@ public class TaskServiceImpl implements TaskService {
     @Override
     @Transactional
     public TaskStep addStep(Integer taskId, String content) {
+        // 服务入口统一校验父任务存在（Issue #65，对齐 addComment 的 requireTask）：
+        // task_step 无外键约束，不校验会对不存在的任务 ID 写入孤儿留痕，
+        // 且该 ID 日后被分配时旧记录会混入新任务轨迹与成本口径
+        requireTask(taskId);
         TaskStep step = new TaskStep();
         step.setTaskId(taskId);
         step.setContent(content);

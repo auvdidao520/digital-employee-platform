@@ -32,6 +32,10 @@
 
 为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，八张表的结构语义不变（建表脚本需换回 MySQL 方言，见 git 历史中的 sql/schema.sql）。
 
+## 测试
+
+在项目根目录运行 `mvn test`。各冒烟测试类使用 JUnit 独立临时 SQLite 数据库，保留真实 Spring/MyBatis 初始化及重启验证；测试结束后清理临时文件。测试不删除或修改默认 `data/dep.db`，后台定时器禁用，Vika 接入测试只使用 fake client。
+
 ## 运营控制台（Issue #30）
 
 平台管理员账号 **opsadmin / 123456**（演示密码，上线须改）登录后进入运营控制台（左侧分区导航：总览 / 账号管理 / 空间管理 / 运行监控 / 审计日志 / 系统设置），不进入任何个人空间；普通账号访问运营页面与 `/api/ops/*` 接口会被明确拒绝（403）。

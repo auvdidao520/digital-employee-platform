@@ -30,12 +30,16 @@
     <nav class="sess-nav">
       <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
       <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
+    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    
       <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
       <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-      <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>
+      
       <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
       <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
     </nav>
@@ -65,6 +69,7 @@ const ME = "${sessionScope.loginUser.realName}";
 const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
 let currentId = null, currentTask = null, homeMode = true;
+let lastMsgCount = 0;
 
 async function api(path, opts) {
   const r = await fetch(CTX + path, opts);
@@ -142,7 +147,7 @@ async function openTask(id) {
       html += msgHtml("bot", "数字领导 · " + esc(m.time),
         '<div class="bubble" style="padding:0;background:transparent;border:none;box-shadow:none"><div class="dispatch-card">' +
         '<div class="dc-t"><i data-lucide="send"></i>派单确认</div><p>' + esc(m.text) + '</p>' +
-        '<div class="dc-m"><span class="tag t-doing">' + esc(t.assigneeName || "待派单") + '</span>' + badge(t.status) + '</div></div></div>');
+        '<div class="dc-m"><span class="tag t-doing">' + esc(t.assigneeName || "待派单") + '</span><span id="dcStatus">' + badge(t.status) + '</span></div></div></div>');
     } else if (m.kind === "step") {
       html += msgHtml("step", "数字领导 · 进度同步 · " + esc(m.time) + (m.source ? ' · <span class="tag src">来源：' + esc(m.source) + '</span>' : ""),
         '<div class="bubble">' + esc(m.text) + '</div>');
@@ -166,6 +171,7 @@ async function openTask(id) {
       '<div><div class="big">' + p.totalScore + '</div></div>' +
       '<div class="dims">质量 ' + p.qualityScore + ' · 效率 ' + p.efficiencyScore + '<br>业务 ' + p.businessScore + ' · 合规 ' + p.complianceScore + ' · 成本 ' + p.costScore + '</div></div></div>');
   }
+  lastMsgCount = msgs.length;
   flow.innerHTML = html || '<div class="empty">暂无消息</div>';
   icons(flow);
   requestAnimationFrame(() => { document.getElementById("headProgFill").style.width = (STAGE[t.status] || 0) + "%"; });
@@ -204,24 +210,78 @@ async function createTask() {
   await loadSessions(id);
 }
 
+function appendBubble(html) {
+  const flow = document.getElementById("chatFlow");
+  flow.insertAdjacentHTML("beforeend", html);
+  icons(flow);
+  flow.scrollTop = flow.scrollHeight;
+}
+function typingBubble() {
+  appendBubble(msgHtml("bot", "数字领导", '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>'));
+  return document.getElementById("chatFlow").lastElementChild;
+}
+function streamInto(el, text) {
+  return new Promise(done => {
+    const bubble = el.querySelector(".bubble");
+    bubble.textContent = "";
+    let i = 0;
+    const timer = setInterval(() => {
+      i += 2;
+      bubble.textContent = text.slice(0, i);
+      document.getElementById("chatFlow").scrollTop = document.getElementById("chatFlow").scrollHeight;
+      if (i >= text.length) { clearInterval(timer); done(); }
+    }, 16);
+  });
+}
 async function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
   if (!text) return;
   if (homeMode) {
     input.value = "";
-    const nid = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }) });
-    const reason = await api("/api/tasks/" + nid + "/dispatch", { method: "POST" });
-    toast("数字领导已派单：" + reason);
-    await loadSessions(nid);
+    appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+    const typing = typingBubble();
+    try {
+      const nid = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }) });
+      const reason = await api("/api/tasks/" + nid + "/dispatch", { method: "POST" });
+      const reasonText = typeof reason === "string" ? reason
+        : ((reason.employeeName ? "派给" + reason.employeeName + "。" : "") + (reason.reason || ""));
+      await streamInto(typing, "已收到，我来派单。" + reasonText);
+      await loadSessions(nid);
+    } catch (e) {
+      typing.remove();
+      toast(e.message || "派单失败");
+    }
     return;
   }
   if (!currentId) return;
-  await api("/api/tasks/" + currentId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
   input.value = "";
-  openTask(currentId);
+  appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+  try {
+    await api("/api/tasks/" + currentId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
+    openTask(currentId);
+  } catch (e) {
+    toast(e.message || "发送失败");
+    openTask(currentId);
+  }
 }
+/* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */
+setInterval(async () => {
+  if (homeMode || !currentId || !currentTask) return;
+  try {
+    const d = await api("/api/tasks/" + currentId);
+    const count = (d.steps || []).length + (d.comments || []).length;
+    if (count !== lastMsgCount) { openTask(currentId); return; }
+    if (d.task.status !== currentTask.status) {
+      currentTask = d.task;
+      document.getElementById("headBadge").innerHTML = badge(d.task.status);
+      const dc = document.getElementById("dcStatus");
+      if (dc) dc.innerHTML = badge(d.task.status);
+      requestAnimationFrame(() => { document.getElementById("headProgFill").style.width = (STAGE[d.task.status] || 0) + "%"; });
+    }
+  } catch (e) { /* 静默同步失败不打扰用户 */ }
+}, 30000);
 document.getElementById("sendBtn").addEventListener("click", sendComment);
 document.getElementById("composerInput").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(); }

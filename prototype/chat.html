@@ -30,12 +30,16 @@
     <nav class="sess-nav">
       <a href="chat.html" class="active"><i data-lucide="message-square"></i>会话</a>
       <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <div class="nav-group">看板</div>
     <a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
     <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="knowledge.html"><i data-lucide="library"></i>知识库</a>
+    <a href="performance.html"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    
       <a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
       <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
-      <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a>
+      
       <a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a>
       <a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
     </nav>
@@ -203,25 +207,51 @@ function createTask() {
   loadSessions(t.id);
 }
 
-function sendComment() {
+function appendBubble(html) {
+  const flow = document.getElementById("chatFlow");
+  flow.insertAdjacentHTML("beforeend", html);
+  icons(flow);
+  flow.scrollTop = flow.scrollHeight;
+}
+function typingBubble() {
+  appendBubble(msgHtml("bot", "数字领导", '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>'));
+  return document.getElementById("chatFlow").lastElementChild;
+}
+function streamInto(el, text) {
+  return new Promise(done => {
+    const bubble = el.querySelector(".bubble");
+    bubble.textContent = "";
+    let i = 0;
+    const timer = setInterval(() => {
+      i += 2;
+      bubble.textContent = text.slice(0, i);
+      document.getElementById("chatFlow").scrollTop = document.getElementById("chatFlow").scrollHeight;
+      if (i >= text.length) { clearInterval(timer); done(); }
+    }, 16);
+  });
+}
+async function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
   if (!text) return;
   if (homeMode) {
     input.value = "";
+    appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+    const typing = typingBubble();
     const emp = MOCK_EMPLOYEES[0];
     const reason = "Router 派单：技能匹配，派给" + emp.name;
     const nt = { id: 108, title: text.slice(0, 30), content: text, priority: "中", status: "待接单", creator: "主管 auv", assignee: emp.name, assigneeRole: emp.role + "数字员工", deadline: "2026-12-05 18:00", createTime: "2026-11-30 16:00", score: null, subtasks: [], steps: [{ time: "现在", text: reason }], comments: [], deliverable: null };
     MOCK_TASKS.unshift(nt);
-    toast("数字领导已派单：" + reason);
+    await streamInto(typing, "已收到，我来派单。" + reason);
     currentId = nt.id;
     loadSessions(nt.id);
     return;
   }
   if (!currentId) return;
   const t = MOCK_TASKS.find(x => x.id === currentId);
-  t.comments.push({ who: "主管 auv", time: "现在", text: text });
   input.value = "";
+  appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+  t.comments.push({ who: "主管 auv", time: "现在", text: text });
   openTask(currentId);
 }
 document.getElementById("sendBtn").addEventListener("click", sendComment);

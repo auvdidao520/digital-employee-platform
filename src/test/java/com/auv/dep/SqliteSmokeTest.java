@@ -9,10 +9,11 @@ import com.auv.dep.service.TaskService;
 import com.auv.dep.service.UserService;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -26,32 +27,24 @@ import static org.junit.Assert.assertTrue;
  * 3. 任务 102 走「审核通过」后绩效结算真实写入 performance_record；
  * 4. 关闭并重开上下文（模拟重启）后数据仍在且种子未重复导入。
  *
- * 注意：测试会删除并重建项目根目录下 data/dep.db（本地开发库），请勿指向生产数据文件。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class SqliteSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
 
     @BeforeClass
     public static void startFresh() {
-        deleteDbFiles();
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
     }
 
     @AfterClass
     public static void close() {
         if (ctx != null) {
             ctx.close();
-        }
-    }
-
-    private static void deleteDbFiles() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
         }
     }
 
@@ -89,7 +82,7 @@ public class SqliteSmokeTest {
     @Test
     public void restartDoesNotReseed() {
         ctx.close();
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
         TaskService taskService = ctx.getBean(TaskService.class);
         EmployeeService employeeService = ctx.getBean(EmployeeService.class);
         assertEquals("重启后任务数不应因重复灌种子而翻倍", 6, taskService.list(null, null).size());
