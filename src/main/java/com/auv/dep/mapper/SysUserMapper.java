@@ -22,6 +22,9 @@ public interface SysUserMapper {
     /** 重置密码为默认值并置须改密标记（Issue #30） */
     int resetPassword(@Param("id") Integer id, @Param("password") String password);
 
+    /** 只更新密码列（Issue #47 存量明文透明升级用，不动须改密标记） */
+    int updatePassword(@Param("id") Integer id, @Param("password") String password);
+
     int countAll();
 
     int countByAccountType(@Param("accountType") String accountType);

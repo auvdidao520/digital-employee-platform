@@ -53,6 +53,34 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsTables();
         ensureScheduleTables();
         ensureKnowledgeTable();
+        ensurePasswordHashes();
+    }
+
+    /**
+     * 密码哈希存量迁移（Issue #47）：把 sys_user 中仍为明文的 password 行原地升级为
+     * PBKDF2 哈希（原口令不变、仍可登录）。以 PasswordHasher.isHashed 识别格式，
+     * 幂等：全部已哈希时零更新。放在其余补种之后执行，覆盖 ensureOpsAdmin 补种的行。
+     */
+    private void ensurePasswordHashes() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, password FROM sys_user");
+             java.sql.PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE sys_user SET password = ? WHERE id = ?")) {
+            int upgraded = 0;
+            while (rs.next()) {
+                String stored = rs.getString("password");
+                if (stored != null && !com.auv.dep.common.PasswordHasher.isHashed(stored)) {
+                    ps.setString(1, com.auv.dep.common.PasswordHasher.hash(stored));
+                    ps.setInt(2, rs.getInt("id"));
+                    ps.executeUpdate();
+                    upgraded++;
+                }
+            }
+            if (upgraded > 0) {
+                log.info("存量库迁移：已将 {} 个账号的明文密码升级为 PBKDF2 哈希", upgraded);
+            }
+        }
     }
 
     /**
@@ -94,9 +122,12 @@ public class DatabaseInitializer implements InitializingBean {
              ResultSet rs = check.executeQuery()) {
             rs.next();
             if (rs.getInt(1) == 0) {
-                try (java.sql.Statement st = conn.createStatement()) {
-                    st.execute("INSERT INTO sys_user (username, password, real_name, role, account_type, status)"
-                            + " VALUES ('opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用')");
+                try (java.sql.PreparedStatement ins = conn.prepareStatement(
+                        "INSERT INTO sys_user (username, password, real_name, role, account_type, status)"
+                                + " VALUES ('opsadmin', ?, '平台运营', '平台管理员', 'OPS_ADMIN', '启用')")) {
+                    // 补种也走哈希入库（Issue #47），演示口令仍为 123456
+                    ins.setString(1, com.auv.dep.common.PasswordHasher.hash("123456"));
+                    ins.executeUpdate();
                 }
                 log.info("存量库迁移：已补种平台运营管理员账号 opsadmin（演示密码，上线须改）");
             }

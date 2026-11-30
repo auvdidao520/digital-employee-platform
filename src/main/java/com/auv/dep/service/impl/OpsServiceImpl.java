@@ -182,7 +182,9 @@ public class OpsServiceImpl implements OpsService {
         if (target == null) {
             return false;
         }
-        boolean ok = sysUserMapper.resetPassword(accountId, DEFAULT_PASSWORD) > 0;
+        // 入库的是默认口令的哈希（Issue #47），明文只在本机内存中短暂存在
+        boolean ok = sysUserMapper.resetPassword(accountId,
+                com.auv.dep.common.PasswordHasher.hash(DEFAULT_PASSWORD)) > 0;
         if (ok) {
             audit(operator, "重置密码", target.getUsername(), "已重置为默认密码并标记须改密");
         }

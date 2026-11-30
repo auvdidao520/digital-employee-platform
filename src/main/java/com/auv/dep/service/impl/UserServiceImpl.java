@@ -23,8 +23,20 @@ public class UserServiceImpl implements UserService {
             return null;
         }
         SysUser user = sysUserMapper.findByUsername(username.trim());
-        if (user == null || !user.getPassword().equals(password)) {
+        if (user == null) {
             return null;
+        }
+        // 密码校验（Issue #47）：哈希行走 PBKDF2 校验；存量明文行比对成功后透明升级为哈希
+        String stored = user.getPassword();
+        if (com.auv.dep.common.PasswordHasher.isHashed(stored)) {
+            if (!com.auv.dep.common.PasswordHasher.verify(password, stored)) {
+                return null;
+            }
+        } else {
+            if (stored == null || !stored.equals(password)) {
+                return null;
+            }
+            sysUserMapper.updatePassword(user.getId(), com.auv.dep.common.PasswordHasher.hash(password));
         }
         // 停用拦截（Issue #30）：运营停用的账号即使密码正确也不可登录
         if (SysUser.STATUS_DISABLED.equals(user.getStatus())) {
@@ -61,7 +73,7 @@ public class UserServiceImpl implements UserService {
         }
         SysUser user = new SysUser();
         user.setUsername(name);
-        user.setPassword(password);
+        user.setPassword(com.auv.dep.common.PasswordHasher.hash(password)); // 哈希入库（Issue #47）
         user.setRealName(realName == null || realName.trim().isEmpty() ? name : realName.trim());
         user.setRole("主管");
         user.setAccountType(SysUser.TYPE_OWNER);

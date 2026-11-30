@@ -39,6 +39,10 @@
         UPDATE sys_user SET password = #{password}, must_change_pwd = 1 WHERE id = #{id}
     </update>
 
+    <update id="updatePassword">
+        UPDATE sys_user SET password = #{password} WHERE id = #{id}
+    </update>
+
     <select id="countAll" resultType="int">
         SELECT COUNT(*) FROM sys_user
     </select>
