@@ -1,0 +1,75 @@
+# dep-connector-poc — External Connector 0.2 原生工单闭环 PoC
+
+Issue #69 的独立、可丢弃 PoC：验证平台以 External Connector 0.2
+接入 SuperAgent 原生 Router–Worker 工单机制的协议闭环。
+**不改 SSM 业务代码与状态机，不修改 Vika Core，不迁移生产数据。**
+
+先读结论：[FINDINGS.md](FINDINGS.md)（含 event ID → inboundSeq
+取证，反馈 PR #60 Review 第 1 条）。真实实例联调**尚未执行**，
+状态 BLOCKED，清单在 [real-instance-checklist.md](real-instance-checklist.md)；
+fake 回归通过不等于真实联调通过。
+
+## 文件
+
+| 文件 | 作用 |
+|---|---|
+| `connector.mjs` | dep connector 本体：协议 0.2 生命周期、事件发出与同 id 重发、回传落盘与去重、可选 activity 观测确认 |
+| `submit.mjs` | 模拟平台后端投递任务事件（确定性 id，重复运行不产生第二个事件） |
+| `correlate.mjs` | activity 观测关联纯函数（sourceRef+顺序绑定，三档确认口径） |
+| `connector-prompt.md` | 注册到实例时给 Router 的 dep 专属路由规则 |
+| `test/fake-daemon.mjs` | 本地 fake Core：只模拟协议对端行为，不是 SuperAgent |
+| `test/run-regression.mjs` | fake 协议回归（10 场景），`--write-samples` 刷新 samples/ |
+| `samples/` | 各场景的结构化日志样例（合成内容，无真实数据） |
+| `scripts/poll-activity.mjs` | 真实联调时的 activity 只读采集（游标持久化） |
+| `FINDINGS.md` | 取证结论：已验证 / 未验证分栏、可用关联键与不可靠字段 |
+| `real-instance-checklist.md` | 真实联调脚本与待验证清单（BLOCKED） |
+
+## 快速开始（协议层，沙箱可跑）
+
+```bash
+node test/run-regression.mjs            # 跑 fake 协议回归
+node test/run-regression.mjs --write-samples
+```
+
+手工体验（两个终端）：
+
+```bash
+# 终端 1：以 fake Core 的 env 形状启动 connector
+PERSONAL_AGENT_CONNECTOR_CONFIG='{"channel":"dep","instance":"dep","dataDir":"/tmp/dep-demo"}' \
+  node connector.mjs   # 之后从 stdin 喂 REQUEST 行，stdout 只出协议帧
+
+# 终端 2：投递一个任务事件（connector 运行后会发出）
+node submit.mjs --state /tmp/dep-demo/dep-state --task 102 --attempt 1 \
+  --title "给登录页加记住我" --text "任务全文……"
+```
+
+## 配置（connector 环境变量）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PERSONAL_AGENT_CONNECTOR_CONFIG` | — | Core 注入；external connector 的 id 在 `instance` 字段 |
+| `DEP_STATE_DIR` | `<dataDir>/dep-state` 或 `./.dep-state` | 状态目录（state.json / queue.json） |
+| `DEP_POLL_MS` | 200 | 待发队列轮询间隔 |
+| `DEP_REEMIT_MS` | 10000 | 未确认事件同 id 重发间隔（至少一次投递；Core 去重），0 关闭 |
+| `DEP_ACTIVITY_URL` | 空 | 设置后轮询 `/api/activity` 做观测确认（口径见 correlate.mjs） |
+
+状态文件 `state.json` 字段：`events`（信封 + confirmation 三档 +
+inboundSeq + taskId + binding）、`deliveries`（按 idempotency_key
+索引的回传记录，classification 一律 unclassified）、`boundSeqs`、
+`notes`（关联过程中的口径记录）、`activityCursor`。
+
+## 在真实实例上运行
+
+按 real-instance-checklist.md 第 1 节把 dep 注册进本机实例
+`config.json` 的 `externalConnectors` 并重启实例；connector 由
+Core 拉起为子进程，本目录不需要常驻服务。状态目录默认落在实例
+dataDir 下的 `dep-state`。
+
+## 边界（与设计文档一致）
+
+- 协议无入站 ACK：确认 = 观测确认（activity），不是 exactly-once。
+- 是否建单是 Router 的模型决策：connector 侧只能把任务形态与
+  prompt 规则给足，不能协议级保证建单。
+- 回传正文无法按协议字段区分普通回复/提问/中间进展/最终成果：
+  本 PoC 全部记 unclassified，等真实 payload 证据（清单第 4 节）。
+- 旧 Gateway（vikingbot chat）回退通道不在本 PoC 范围内，未启用。
