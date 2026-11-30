@@ -59,6 +59,8 @@
 
 鉴权：Gateway 非本机监听时需配置 `bot.gateway.token`，本系统下发时以请求头 `X-Gateway-Token` 发送（对应配置项 `vika.api-key`）；同机 loopback 且 Gateway 未配 token 时可留空。
 
+> **执行隔离边界（Issue #64 / PR #67 Review 明确）**：平台的个人空间隔离只作用于平台数据（任务、员工、知识、绩效等按 `space_id` 隔离）。**legacy Vika 网关执行不具备空间隔离**：`vika.base-url` 与 `vika.api-key` 是全局共享配置，所有空间的任务都经同一个 Gateway 执行；员工的「Vika 实例标识」只是 chat 的 `user_id` 会话归属字段，不是独立 runtime、没有独立调度与数据隔离。因此 legacy 执行**仅限受控演示 / 单空间场景**，不得声称多个空间主人已拥有互相隔离的执行环境；平台数据隔离不等于执行隔离。执行面的隔离架构由 Issue #70 在 #57 设计框架下后续设计，本节口径在其落地前持续有效。
+
 配置（`src/main/resources/vika.properties`）：
 
 | 配置项 | 默认 | 说明 |

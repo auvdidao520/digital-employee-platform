@@ -63,41 +63,120 @@ public class DatabaseInitializer implements InitializingBean {
             "knowledge_entry", "scheduled_task", "scheduled_task_run"
     };
 
+    /** 跟随父任务归属的子数据表（均带 task_id） */
+    private static final String[] TASK_CHILD_TABLES = {
+            "sub_task", "task_step", "task_comment", "agent_task_context"
+    };
+
+    /** 无创建者信息、整体归种子空间的表（员工与系统/种子数据） */
+    private static final String[] SEED_OWNED_TABLES = {
+            "digital_employee", "agent_config", "score_rule", "knowledge_entry", "scheduled_task"
+    };
+
     /**
-     * 个人空间隔离存量迁移（Issue #64）：为全部业务表补 space_id 列（空间标识 = 空间主人
-     * sys_user.id，#29 定稿一账号一空间），并把存量未归属数据回填给最早的 OWNER 账号
-     * （旧版本为单空间模型，全部业务数据本就属于种子空间）。幂等：列已存在跳过，
-     * space_id 已回填的行不再改动；无任何 OWNER 时跳过回填。
+     * 个人空间隔离存量迁移（Issue #64；归属口径按 PR #67 Review 修订）：
+     * 空间标识 = 空间主人 sys_user.id（#29 定稿一账号一空间）。存量未归属数据不再
+     * 无条件全归最早 OWNER，改为按创建者归属：
+     * 1. task 按 creator_id 归属——creator_id 指向现存 OWNER 的，归该 OWNER 的空间；
+     *    creator_id 为空、指向非 OWNER 或不存在账号的，归种子空间（最早 OWNER，下同）；
+     * 2. 任务子数据（sub_task / task_step / task_comment / agent_task_context）跟随父任务；
+     *    performance_record 有 task_id 的跟随父任务；scheduled_task_run 跟随其定时任务；
+     * 3. 无创建者信息的表（员工、智能体配置、评分规则、知识库、定时任务）为种子/系统
+     *    数据，整体归种子空间；任何仍未归属的孤儿行兜底归种子空间，保证不留未归属数据。
+     * 迁移前先做只读盘点（仅 SELECT，按 creator_id 统计旧 task 分布与各表未归属行数，
+     * 结果打日志留痕）。幂等：全部更新只作用于 space_id IS NULL 的行，重启不改已归属行；
+     * 无任何 OWNER 时跳过回填。
      */
     private void ensureSpaceIsolation() throws Exception {
         for (String table : SPACE_TABLES) {
             ensureColumn(table, "space_id", "INT");
         }
-        Integer seedOwnerId = null;
         try (Connection conn = dataSource.getConnection();
-             java.sql.Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery(
-                     "SELECT MIN(id) FROM sys_user WHERE account_type = 'OWNER'")) {
-            if (rs.next()) {
-                seedOwnerId = rs.getInt(1);
-                if (rs.wasNull()) {
-                    seedOwnerId = null;
+             java.sql.Statement st = conn.createStatement()) {
+            logSpaceInventory(st);
+            Integer seedOwnerId = null;
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT MIN(id) FROM sys_user WHERE account_type = 'OWNER'")) {
+                if (rs.next()) {
+                    seedOwnerId = rs.getInt(1);
+                    if (rs.wasNull()) {
+                        seedOwnerId = null;
+                    }
+                }
+            }
+            if (seedOwnerId == null) {
+                return;
+            }
+            int filled = 0;
+            // 1. task 按 creator_id 归属（仅现存 OWNER 的创建者）
+            filled += st.executeUpdate("UPDATE task SET space_id = creator_id WHERE space_id IS NULL"
+                    + " AND creator_id IN (SELECT id FROM sys_user WHERE account_type = 'OWNER')");
+            // 2. task 其余（无创建者 / 非 OWNER / 账号不存在）归种子空间
+            filled += st.executeUpdate("UPDATE task SET space_id = " + seedOwnerId
+                    + " WHERE space_id IS NULL");
+            // 3. 任务子数据跟随父任务
+            for (String child : TASK_CHILD_TABLES) {
+                filled += st.executeUpdate("UPDATE " + child + " SET space_id ="
+                        + " (SELECT t.space_id FROM task t WHERE t.id = " + child + ".task_id)"
+                        + " WHERE space_id IS NULL AND task_id IN"
+                        + " (SELECT id FROM task WHERE space_id IS NOT NULL)");
+            }
+            // 4. 绩效记录有 task_id 的跟随父任务
+            filled += st.executeUpdate("UPDATE performance_record SET space_id ="
+                    + " (SELECT t.space_id FROM task t WHERE t.id = performance_record.task_id)"
+                    + " WHERE space_id IS NULL AND task_id IS NOT NULL AND task_id IN"
+                    + " (SELECT id FROM task WHERE space_id IS NOT NULL)");
+            // 5. 无创建者信息的表整体归种子空间
+            for (String table : SEED_OWNED_TABLES) {
+                filled += st.executeUpdate("UPDATE " + table + " SET space_id = " + seedOwnerId
+                        + " WHERE space_id IS NULL");
+            }
+            // 6. 定时任务运行记录跟随其定时任务
+            filled += st.executeUpdate("UPDATE scheduled_task_run SET space_id ="
+                    + " (SELECT s.space_id FROM scheduled_task s"
+                    + " WHERE s.id = scheduled_task_run.schedule_id)"
+                    + " WHERE space_id IS NULL AND schedule_id IN"
+                    + " (SELECT id FROM scheduled_task WHERE space_id IS NOT NULL)");
+            // 7. 兜底：孤儿行等任何仍未归属的数据归种子空间，不留未归属
+            for (String table : SPACE_TABLES) {
+                filled += st.executeUpdate("UPDATE " + table + " SET space_id = " + seedOwnerId
+                        + " WHERE space_id IS NULL");
+            }
+            if (filled > 0) {
+                log.info("存量库迁移：已为 {} 行未归属业务数据按创建者口径完成空间归属（种子空间 OWNER #{})",
+                        filled, seedOwnerId);
+            }
+        }
+    }
+
+    /**
+     * 存量迁移前只读盘点（Issue #64 / PR #67 Review）：仅 SELECT，不写任何数据。
+     * 输出旧 task 按 creator_id 的分布与各业务表未归属行数，作为迁移口径与验收的证据留痕。
+     */
+    private void logSpaceInventory(java.sql.Statement st) throws Exception {
+        StringBuilder sb = new StringBuilder("存量空间盘点（只读，迁移前）：");
+        boolean any = false;
+        try (ResultSet rs = st.executeQuery(
+                "SELECT creator_id, COUNT(*) FROM task WHERE space_id IS NULL GROUP BY creator_id")) {
+            while (rs.next()) {
+                int count = rs.getInt(2);
+                int creator = rs.getInt(1);
+                sb.append("\n  task creator_id=").append(rs.wasNull() ? "NULL" : creator)
+                        .append(" -> ").append(count).append(" 条");
+                any = true;
+            }
+        }
+        for (String table : SPACE_TABLES) {
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT COUNT(*) FROM " + table + " WHERE space_id IS NULL")) {
+                if (rs.next() && rs.getInt(1) > 0) {
+                    sb.append("\n  ").append(table).append(" 未归属 ").append(rs.getInt(1)).append(" 行");
+                    any = true;
                 }
             }
         }
-        if (seedOwnerId == null) {
-            return;
-        }
-        int filled = 0;
-        try (Connection conn = dataSource.getConnection();
-             java.sql.Statement st = conn.createStatement()) {
-            for (String table : SPACE_TABLES) {
-                filled += st.executeUpdate(
-                        "UPDATE " + table + " SET space_id = " + seedOwnerId + " WHERE space_id IS NULL");
-            }
-        }
-        if (filled > 0) {
-            log.info("存量库迁移：已为 {} 行未归属业务数据回填种子空间（OWNER #{})", filled, seedOwnerId);
+        if (any) {
+            log.info(sb.toString());
         }
     }
 
