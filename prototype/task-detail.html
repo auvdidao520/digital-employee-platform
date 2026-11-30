@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务详情 · 数字员工平台</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+.timeline{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:18px}
+.timeline div{position:relative;padding:0 0 14px}
+.timeline div::before{content:"";position:absolute;left:-24px;top:4px;width:9px;height:9px;border-radius:50%;background:var(--gold)}
+.timeline .tt{color:var(--muted);font-size:12px;margin-right:8px}
+.check li{list-style:none;padding:5px 0;font-size:14px}
+.check .done{color:var(--muted);text-decoration:line-through}
+.cmt{padding:9px 0;border-bottom:1px solid #efe9da;font-size:14px}
+.cmt b{color:var(--ink)} .cmt span{color:var(--muted);font-size:12px;margin-left:8px}
+.actions{display:flex;gap:10px;margin-top:6px;flex-wrap:wrap}
+.actions button{border:none;padding:9px 18px;border-radius:8px;cursor:pointer;font-size:14px;background:var(--ink);color:#f3ecd9}
+.actions button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.scorebar{display:flex;gap:14px;flex-wrap:wrap}
+.scorebar div{background:#faf6ec;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13px}
+.scorebar b{display:block;font-size:19px;color:var(--ink)}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>数字员工平台</h1><p>协作 · 绩效 · 闭环</p></div>
+  <nav class="nav">
+    <a href="index.html">总览看板</a><a href="tasks.html" class="active">任务协作</a>
+    <a href="performance.html">绩效看板</a><a href="rules.html">规则配置</a><a href="login.html">退出登录</a>
+  </nav>
+  <div class="side-foot">员工原型：OVSA<br>Router 派单 · Worker 执行 · 绩效回流</div>
+</aside>
+<main class="main" id="app"></main>
+<script src="assets/mock.js"></script>
+<script src="assets/mock-tasks.js"></script>
+<script>
+const id = Number(new URLSearchParams(location.search).get("id")) || 101;
+const t = MOCK_TASKS.find(x => x.id === id) || MOCK_TASKS[0];
+const DIMS = [["质量", "quality"], ["效率", "efficiency"], ["业务结果", "business"], ["合规", "compliance"], ["成本", "cost"]];
+const ACT = { "待派发": ["Router 自动派单"], "待接单": ["接单"], "执行中": ["提交审核", "转交"], "待审核": ["审核通过并结算绩效", "打回重做"], "已完成": [] };
+app.innerHTML = `
+  <div class="topbar"><div><h2>${t.title}</h2>
+  <div class="sub"><a class="link" href="tasks.html">← 返回任务列表</a> · 创建于 ${t.createTime} · 截止 ${t.deadline}</div></div>
+  <span class="tag ${STATUS_CLASS[t.status]}" style="font-size:14px;padding:5px 14px">${t.status}</span></div>
+  <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">${t.content}</p>
+  <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：${t.creator} · 优先级：${t.priority} ·
+  负责员工：${t.assignee ? t.assignee + "（" + t.assigneeRole + "）" : "尚未派单"}</p>
+  <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${a.includes("打回") || a.includes("转交") ? "ghost" : ""}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${t.status}」执行「${a}」')">${a}</button>`).join("")}</div></div>
+  <div class="grid2">
+    <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
+      ${t.steps.map(s => `<div><span class="tt">${s.time}</span>${s.text}</div>`).join("") || "暂无记录"}</div>
+      <h3 style="margin-top:16px">协作留言</h3>
+      ${t.comments.map(c => `<div class="cmt"><b>${c.who}</b><span>${c.time}</span><br>${c.text}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
+    </div>
+    <div>
+      <div class="panel"><h3>子任务</h3><ul class="check">
+        ${t.subtasks.map(s => `<li class="${s.done ? "done" : ""}">${s.done ? "☑" : "☐"} ${s.name}</li>`).join("") || '<li style="color:var(--muted)">接单后由 Worker 拆解</li>'}</ul></div>
+      <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">${t.deliverable ?? "尚未提交"}</p></div>
+      ${t.scoreDetail ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3><div class="scorebar">
+        ${DIMS.map(([n, k]) => `<div>${n}<b>${t.scoreDetail[k]}</b></div>`).join("")}
+        <div>综合<b style="color:var(--teal)">${t.score}</b></div></div></div>` : ""}
+    </div>
+  </div>`;
+</script>
+</body>
+</html>

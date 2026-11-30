@@ -1,0 +1,28 @@
+// 任务 Mock：字段与契约 v1 的 /api/tasks 对齐
+const MOCK_TASKS = [
+  { id: 101, title: "双十一客服话术库更新", content: "按今年活动规则更新客服话术库，覆盖售前、售后、退换货三类场景，敏感词逐条复核。", priority: "高", status: "执行中", creator: "主管 auv", assignee: "小惟", assigneeRole: "客服数字员工", deadline: "2026-12-02 18:00", createTime: "2026-11-30 09:12", score: null,
+    subtasks: [ { name: "售前话术更新", done: true }, { name: "售后话术更新", done: true }, { name: "退换货话术更新", done: false }, { name: "敏感词复核", done: false } ],
+    steps: [ { time: "09:12", text: "Router 派单：技能匹配「客服话术」+ 当前负载最低 + 历史绩效 88 分，派给小惟" }, { time: "09:15", text: "小惟接单，拆解为 4 个子任务" }, { time: "10:40", text: "完成售前话术更新（32 条）" }, { time: "13:05", text: "完成售后话术更新（27 条）" } ],
+    comments: [ { who: "主管 auv", time: "11:20", text: "退换货部分注意今年新增的价保规则。" }, { who: "小惟", time: "11:26", text: "收到，已单独标注价保条款，复核时重点看。" } ],
+    deliverable: null },
+  { id: 102, title: "本周运营数据日报汇总", content: "汇总本周各渠道运营数据，生成日报并标注异常波动。", priority: "中", status: "待审核", creator: "主管 auv", assignee: "阿播", assigneeRole: "运营数字员工", deadline: "2026-11-30 20:00", createTime: "2026-11-30 08:00", score: null,
+    subtasks: [ { name: "渠道数据拉取", done: true }, { name: "异常波动标注", done: true }, { name: "日报成文", done: true } ],
+    steps: [ { time: "08:00", text: "Router 派单：技能匹配「数据汇总」，派给阿播" }, { time: "08:03", text: "阿播接单" }, { time: "09:47", text: "提交审核，附日报链接" } ],
+    comments: [ { who: "阿播", time: "09:47", text: "日报已生成，周三转化率波动已标注原因。" } ],
+    deliverable: "运营日报（2026-11-24 至 2026-11-30）.md" },
+  { id: 103, title: "新客首单跟进提醒", content: "对近 7 天注册未下单的新客发送首单提醒并记录反馈。", priority: "中", status: "已完成", creator: "主管 auv", assignee: "小新", assigneeRole: "销售数字员工", deadline: "2026-11-29 18:00", createTime: "2026-11-29 09:00", score: 92,
+    scoreDetail: { quality: 95, efficiency: 90, business: 93, compliance: 96, cost: 84 },
+    subtasks: [ { name: "名单筛选", done: true }, { name: "提醒发送", done: true }, { name: "反馈记录", done: true } ],
+    steps: [ { time: "09:00", text: "Router 派单：技能匹配「客户跟进」，派给小新" }, { time: "09:05", text: "小新接单" }, { time: "15:30", text: "提交审核" }, { time: "16:02", text: "主管审核通过，绩效自动结算：92 分" } ],
+    comments: [ { who: "主管 auv", time: "16:02", text: "转化效果不错，话术沉淀进技能库。" } ],
+    deliverable: "跟进记录表.xlsx（312 人，首单转化 41 人）" },
+  { id: 104, title: "群内常见问题答疑值班", content: "负责客户群工作时段答疑，答不了的问题转人工并留痕。", priority: "低", status: "已完成", creator: "主管 auv", assignee: "小惟", assigneeRole: "客服数字员工", deadline: "2026-11-29 19:00", createTime: "2026-11-29 09:00", score: 88,
+    scoreDetail: { quality: 90, efficiency: 92, business: 85, compliance: 94, cost: 78 },
+    subtasks: [ { name: "上午值班", done: true }, { name: "下午值班", done: true } ],
+    steps: [ { time: "09:00", text: "Router 派单：技能匹配「群答疑」，派给小惟" }, { time: "18:40", text: "提交值班小结" }, { time: "19:05", text: "主管审核通过，绩效自动结算：88 分" } ],
+    comments: [], deliverable: "值班小结：共答疑 47 条，转人工 3 条" },
+  { id: 105, title: "月度对账异常清单核对", content: "核对本月对账异常清单，逐条标注原因并给出处理建议。", priority: "高", status: "待接单", creator: "主管 auv", assignee: "阿算", assigneeRole: "财务数字员工", deadline: "2026-12-03 18:00", createTime: "2026-11-30 14:20", score: null,
+    subtasks: [], steps: [ { time: "14:20", text: "Router 派单：技能匹配「对账核对」+ 绩效分最高，派给阿算" } ], comments: [], deliverable: null },
+  { id: 106, title: "新员工入职制度答疑包", content: "整理入职 30 天高频制度问题，生成答疑包供新人自助查询。", priority: "低", status: "待派发", creator: "主管 auv", assignee: null, assigneeRole: null, deadline: "2026-12-05 18:00", createTime: "2026-11-30 15:10", score: null,
+    subtasks: [], steps: [ { time: "15:10", text: "任务创建，等待 Router 派单" } ], comments: [], deliverable: null }
+];
