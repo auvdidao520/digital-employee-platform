@@ -1,19 +1,20 @@
 # Vika（OpenViking SuperAgent）接入架构设计
 
 > 对应 Issue #57。本文是设计提案，先设计、不含实现代码；设计经确认后再拆独立实现 Issue/PR。
-> 源码基线：上游 `volcengine/OpenViking` 分支 `feat/vika`，commit `96c5e6c9e0efbb2f36176859b633126ce87dba22`（2026-11-30 核对，为该分支当日最新提交；选定依据见 1.3）。用户 fork `auvdidao520/OpenViking` 的 `feat/dingtalk-dws-group@00cb1156` 为对照来源，两者差异见 1.4。
-> 修订记录：初版基线为上述 fork commit；2026-11-30 按用户指示切换为上游基线，正文中受影响处标注「（基线修订）」，差异逐条列于 1.4。核心设计结论（第 0 节）经复核不变。
+> 源码基线（两份并列，均为已核实依据）：上游 `volcengine/OpenViking` 分支 `feat/vika`，commit `96c5e6c9e0efbb2f36176859b633126ce87dba22`（2026-11-30 核对，为该分支当日最新提交；选定依据见 1.3）；用户 fork `auvdidao520/OpenViking` 的 `feat/dingtalk-dws-group@00cb1156ec133c81fb1930ba89e886c7584856fb`（Issue #57 指定基线）。两者差异见 1.4，正文论断以两份基线共同成立者为准，只在单份成立的已标注。
+> **实际部署版本待核实**：用户本机部署的 OVSA 版本与上述两份基线的关系尚未确认，联调第一步先核对（6.1 步骤 1）；在此之前，本文所有结论的适用范围限于上述两份基线源码。
+> 修订记录：初版基线为上述 fork commit；2026-11-30 按用户指示切换为上游基线，正文中受影响处标注「（基线修订）」，差异逐条列于 1.4。核心设计结论（第 0 节）经复核不变。2026-12-01 按 PR #60 两轮 Review（入站确认、回传与终态分离、关联建模、#40 重新评估、基线与门槛）修订第 4、5、6、7、8、9 节，受影响处标注「（Review 修订）」。
 > 文中关于 OVSA 的论断均标注源码路径；核对不到的写「未核实」。**本文不声称已完成真实联调**：真实联调须在用户本机 Vika 上执行（见第 6 节），沙箱内只完成了源码级核对。
 
 ## 0. 结论
 
 0.1. 当前平台接错了对象：`HttpVikaClient` 对接的是旧 vikingbot（`bot/vikingbot/`）的会话式 chat 网关，而不是 SuperAgent daemon（`superagent/packages/daemon/`）的 Router–Worker 工单机制。两者是同一仓库里的两套不同运行时，vikingbot 没有工单、没有 worker 调度。
 
-0.2. 正确接入面只有一条：**External Connector 0.2**。平台侧运行一个 connector 进程，由 SuperAgent Core 拉起为子进程，以 NDJSON over stdio 说协议 0.2；平台业务任务以 EVENT 进入 Core 的 Router（数字领导主会话），由原生 `task_create`/`task_route` 生成工单、原生 worker 执行、结果经 Core outbox 以 `action` 请求回传 connector，再由 connector 转发回平台。daemon 的 HTTP 接口（`http-api.mjs`）是只读观测面，只能用来回读状态与遥测，**不能提交任务**。
+0.2. 接入面在本基线下优先推荐 **External Connector 0.2**（Review 修订：表述收敛为「本基线下优先推荐」——两份已核实基线中 daemon 没有 HTTP 任务提交接口、旧 vikingbot chat 已证为错误对象，故本基线下它是唯一成立的接入面；不宣称其他版本、其他分支或独立仓库不存在其他接口，其他版本须各自核对）。平台侧运行一个 connector 进程，由 SuperAgent Core 拉起为子进程，以 NDJSON over stdio 说协议 0.2；平台业务任务以 EVENT 进入 Core 的 Router（数字领导主会话），由原生 `task_create`/`task_route` 生成工单、原生 worker 执行、结果经 Core outbox 以 `action` 请求回传 connector，再由 connector 转发回平台。daemon 的 HTTP 接口（`http-api.mjs`）是只读观测面，只能用来回读状态与遥测，**不能提交任务**。
 
 0.3. 平台随之瘦身：删除平台自建 Router 的选人职责与平台自建的执行状态推进（同步回收认果），SSM 只做业务任务记录、权限、员工管理、人工验收、绩效评估与可视化。绩效证据改接原生遥测（activity 中的 `task.*` 事件）。
 
-0.4. 有两个前提必须先在本机确认（未核实）：用户实际部署的 OVSA 版本与本基线（上游 `feat/vika`，或其祖先发布 `openviking-superagent@0.5.x-preview`）的关系；部署实例的 `agents[].scheduler` 是否为 `workers`（没有它就没有工单机制，见 3.4）。
+0.4. 有两个前提必须先在本机确认（未核实）：用户实际部署的 OVSA 版本与两份已核实基线（fork `00cb1156`、上游 `feat/vika@96c5e6c9`，或其祖先发布 `openviking-superagent@0.5.x-preview`）的关系；部署实例的 `agents[].scheduler` 是否为 `workers`（没有它就没有工单机制，见 3.4）。另有两项未验证边界列为 #69 PoC 的明确门槛，未过门槛不得进入实现拆分（见 6.3）：事件 ID → inboundSeq 的可观测证据链是否完整（5.3）、回传 payload 能否区分普通回复/提问/中间进展/最终成果（5.4）。
 
 ## 1. 源码基线与上游核对
 
@@ -107,7 +108,7 @@
 3.3. SSM 平台负责（保留并做实）：
 - 业务任务记录：平台任务的标题、内容、发起人、意向岗位、验收与结算状态（平台业务状态机与原生工单状态是两套，映射见 5.4）。
 - 用户与权限：空间主人账号、空间隔离、运营后台（已落地部分不变）。
-- 员工管理：数字员工档案（岗位、技能标签、启停、平台侧容量口径）。**注意**：员工是业务档案维度，不再等同于任何运行时实例（见待确认点 D1）。
+- 员工管理：数字员工档案（岗位、技能标签、启停、平台侧容量口径）。**注意**：员工是业务档案维度，不再等同于任何运行时实例（见待确认点 D1）；岗位标签是业务分类，不是具名 Worker，员工绩效是业务归属口径而非原生 worker 的个人绩效（见 D4）。
 - 人工验收：原生结果回传后进入平台「待审核」，由空间主人验收/打回；打回产生新一轮输入事件（5.4）。
 - 绩效评估：五维模型与 QLExpress 结算保留，证据改接原生遥测（5.5）。
 - 可视化：会话首页、四看板、运营控制台，数据来源改为关联表与遥测落库。
@@ -128,21 +129,25 @@
 - 事件 `subject`：`{ "type": "platform_task", "id": "<平台任务ID>"}`。subject 标识「这件事」，同一平台任务的提交、答复、打回事件共用同一 subject；freshness fence 的作用域对非 chat 事件正是 `(instance, subject.type, subject.id)`。
 - 事件 `reply_route`：`{ "action": "message.reply", "input": { "message_id": "<平台任务ID>:a<尝试序号>"}}`。reply_route 可以挂在非 chat 事件上（`connector-protocol.md` 明示，如 issue.comment 的先例），Core 会在该事件的 instance 上以「input + markdown 正文」调用该 action——这是结果回到 connector 的通道。`message_id` 的值由平台自定，是结果回传时最可靠的关联凭据。
 - 事件内容：`content.title` 放任务标题，`content.text` 放任务全文与平台侧路由事实（如意向岗位，仅作事实陈述）。
+- 建模纪律（Review 修订）：事件 ID、原生实例/工单/round、回传消息 ID 是四类独立对象，逐条登记进关联记录（8.2），不得互相冒充或覆盖。平台「尝试序号」是平台侧的提交计数，**不假定与原生 round 相等**：追问答复是新事件但可在同一 round 续跑（4.3），一次业务输入也未必只产生一个原生工单（Router 可能拆单）——关联记录按实际观测到的一对多关系登记，不做一对一假设。
 
 4.2. 原生 → 平台（回传方向），三路互相校验：
 - 1a. 结果回传：worker 报告经 Router 以 `reply_message` 投递，Core 经 outbox 向 connector 发 `action` REQUEST（`payload.name = message.reply`，`payload.input` 含 4.1 的 reply_route input 与 `idempotency_key`，正文为 worker 草稿原文，Router 不改写）。connector 收到后按 `input.message_id` 解析平台任务与尝试序号，转发平台后端落库。`idempotency_key` 由 Core 按（决策事件 `(instance, event_id)`、目标、规范化 payload）派生，connector 与平台后端都应以它做接收去重；结果为 UNCERTAIN 的投递只在 action 声明 `idempotent: true` 时才会被 Core 以同键重试，平台 connector 应在 manifest 中如实声明（其对平台后端的转发可做成幂等，故可声明 true，此点联调时验证）。
-- 1b. 工单号回读：activity 中 `task.created` 的 metadata 带工单号与触发输入的 inbound seq；平台后端轮询 `/api/activity`（5.6）时按 seq/event 关联出原生工单号 `t<N>`，写入平台任务的关联字段（新增 `vika_task_id`、`vika_event_id`、`vika_round`，见 8.2）。工单号是后续 `/tasks` 人工核查与状态对账的凭据。
-- 1c. 状态对账：以 activity 的 `task.*` 事件为准绳对账（5.5），结果回传（1a）为主通道，activity 为校验与补偿通道。两者冲突时以工单终态事件（`task.ended` / 报告结算）为准，并记录差异留痕（口径待实现 Issue 细化）。
+- RESULT 时机（Review 修订）：connector 收到 action REQUEST 后，**只有在平台后端确认回传内容已持久化成功之后，才回 RESULT 成功**；持久化失败或超时则回错误/不回成功，使该次投递在 Core 侧保持未成功状态、走其既有重投与 UNCERTAIN 语义，平台再以 `idempotency_key` 幂等接住重投。不得先回成功再异步落库——那会把「原生以为已送达、平台其实没收到」做成静默丢单。
+- 回传分类（Review 修订）：同一回传通道承载普通回复、提问（needs_user）、中间进展（progress，含报告在 worker 仍执行时先行投递的情形）与最终成果四类内容。平台按原生报告状态与结构化字段分类；**payload 证据不足以区分时，登记为「未确认」并保留原样，不靠正文文本猜测类别、不推进业务状态**。分类证据是否足够列为 #69 PoC 门槛（6.3）。
+- 1b. 工单号回读：activity 中 `task.created` 的记录带 `inboundSeq`（触发输入的序号）与 metadata 中的工单号（`tasks.mjs` 的 `recordActivity('task.created', { inboundSeq: origin.seq, metadata: { task: id } })`，两份基线一致）；平台后端轮询 `/api/activity`（5.6）时据此把原生工单号 `t<N>` 登记进关联记录（8.2），不写 task 表的「最近值」字段覆盖历史。工单号是后续 `/tasks` 人工核查与状态对账的凭据。事件 ID → inboundSeq 的证据链是否完整，见 5.3 的三态口径与 6.3 的 PoC 门槛。
+- 1c. 状态对账：以 activity 的 `task.*` 事件为准绳对账（5.5），结果回传（1a）为主通道，activity 为校验与补偿通道。两者冲突时以工单终态事件（`task.ended` / 报告结算）为准，并记录差异留痕（口径待实现 Issue 细化）。注意原生终态只说明原生侧的报告结算状态，不等于平台已收到可验收正文——回传与终态的分离口径见 5.4。
 
 4.3. 追问（worker 提问 → 人答复）的关联：
 - worker 以 `needs_user` 报告提问时，工单进入 `waiting`，提问经同一回传通道到达平台（回传正文即问题，关联键同 4.2-1a）。
 - 人答复时，connector 发新 EVENT：新事件 id（如 `dep-task-<ID>-q<序号>`）、同一 subject、同一 conversation 语义（如采用 chat 形态则 `message.parent_id` 指向提问消息的 id——connector 在投递提问时由 Core 返回并自存的 message_id）。
 - 原生侧关联信号强度有明确实现：`tasks.mjs` 的 `candidatesFor()` 对「回复了工单消息的输入」权重最高（replies to its message = 5），其次同 thread（4）、正等待此人（4）；`taskForMessage()` 能由消息 id 反查工单。
 - 答复能否被 Router 正确 `task_route` 为 `owner` 输入仍是 Router 的模型决策，平台能做的是把关联信号给足（同 subject、同 conversation、parent_id 精确指向），不能协议级保证。此点列入联调验收（6.1 第 5 步）。
+- 建模补充（Review 修订）：提交事件与答复事件是两条独立事件记录，分别登记进关联表（8.2）；答复在原生侧可能同 round 续跑、也可能被建成新工单，两种结果都按实际观测登记，平台不预设。迟到到达的旧 round 报告（跨轮迟到回传）按（工单， round）校验归属，只登记不推进当前业务状态（与 7.1 的口径一致）。
 
 4.4. 重复事件处理：
-- 同 `(instance, id)` 的事件重发被 Core 去重，重复事件产生 `message.duplicate` activity，不重复建单；`task_create` 还会拒绝「已被某个 live 工单作为请求持有的输入行」。
-- 平台 connector 因此可以安全地做至少一次投递：本地持久化待发事件，未观测到 `task.created`（或 `connector.event_received`）前以同 id 重发；观测确认手段见 5.3 的 ACK 口径。
+- 同 `(instance, id)` 的事件重发被 Core 在落账层去重：`store.mjs` 的 `ingest()` 按 `(connectorInstance, eventId)` 查既有入站行，重复时直接返回未插入，不重复建单、也不再产生新的 received 活动；`task_create` 还会拒绝「已被某个 live 工单作为请求持有的输入行」。
+- 平台 connector 因此可以安全地做至少一次投递：本地持久化待发事件，按 5.3 的三态口径推进确认，未确认时以同 id 重发。**`message.duplicate` 不是任何一条具体事件的确认信号**（它只含 reason 与 conversationKey，见 5.3），旧版文档把它列为确认手段的表述已删除（Review 修订）。
 
 ## 5. 接入方案评估：External Connector 0.2
 
@@ -157,13 +162,31 @@
 - 限定一：是否生成工单由 Router 决策，不是确定性 API。上游基线的 `workers.md` 规程是「寒暄直接答；其余先查记忆，能答则答，答不了才 task_create，并把记忆线索作为 `leads` 一并给 worker」（基线修订；fork 基线是更简单的「快速问答自答、其余一律建单」）。平台任务（写代码、改文件、跑测试等需动手的活）落在建单侧，但这是模型规程而非协议保证；平台应在 connector 的 `prompt` 文件中写明本来源 `platform_task` 事件一律建单，并把任务全文放在事件内容里供 worker 直接读取（task_create 的规程是 worker 读原始输入，Router 只给标题、≤30 词路由事实与 leads）。
 - 限定二：事件形态有两种可选（chat 形态 vs 非 chat subject 事件），对 Router 决策稳定性的影响不同，须联调对比后定（待确认点 D2）。
 
-5.3. ACK：协议层无 ACK，这是必须如实写清的边界。
+5.3. ACK：协议层无 ACK；入站确认只能走观测口径，且分三态（Review 修订，本节按两份基线源码重写）。
 - 协议消息类型只有 SPEC/REQUEST/RESULT/EVENT/STATUS（`connectors/protocol.mjs` 的 MESSAGE_TYPES），没有 ACK 类型；`connector-protocol.md` 明言：「The generic event contract does not provide an inbound ACK/replay guarantee. Connector cursor durability and Core acknowledgement are separate work」。
 - 个别内置 connector 的 checkpoint 是对它自己 provider 的确认（如 DingTalk Stream 先把事件落 `state.sqlite3` 再确认其回调），不是 Core 对 connector 的确认，不得混淆。
-- 平台口径：提交确认 = 观测确认。connector 发出事件后，平台后端在 `/api/activity` 中观测到对应 `connector.event_received` / `task.created`（或重复时的 `message.duplicate`）即视为已被 Core 接受；超时未观测到则以同 id 重发（去重保证安全，4.4）。这是最终一致口径，不是协议级 exactly-once，报告与 README 须如实表述。
+- 已核实的可观测证据（fork `00cb1156` 与上游 `feat/vika@96c5e6c9` 两份基线一致）：
+  - `connector.event_received`：非 chat 事件首次落账时由 `store.mjs` 的 `ingest()` 记录（chat 形态时 kind 为 `message.received`，字段口径相同；被规则忽略时为 `message.ignored`）。记录带 `inboundSeq`（Core 给这条入站输入赋的序号）、`eventKey = inbound:<seq>:received`、`conversationKey` 与 metadata（source、eventKind 等），**但 metadata 不含平台事件 id 本身**。
+  - `task.created`：由 `tasks.mjs` 记录，带同一编号空间的 `inboundSeq`（触发输入的序号）与 metadata 中的工单号（`recordActivity('task.created', { inboundSeq: origin.seq, metadata: { task: id } })`）。这是「某条入站输入已生成工单」的硬证据，seq 与上一条的 seq 可对上。
+  - `message.duplicate`：由 `harness.mjs` 记录，内容只有 `reason = 'deduplicated'` 与 `conversationKey`，**不含事件 id、不含 seq**，无法归属到任何一条具体事件。把它当作特定事件的确认是错误的，本文旧口径已删除。
+  - 重复事件在 `ingest()` 层直接返回未插入（4.4），不会再产生新的 received 活动——重发之后不会有新的确认信号出现，确认只能来自首次落账的那条活动；若它已滚出观测窗口，按下文缺口处理。
+- 三态区分（平台为每条已发事件维护确认状态，三态之外不设第四种臆测态）：
+  - **尚未确认**：未观测到可归属本事件的 received 活动。这是事件发出后的默认态，也是证据缺失时的保留态。
+  - **已收到事件**：观测到 `connector.event_received`（或 `message.received`），且按 conversationKey（由 subject/conversation 派生）、eventKind、标题/内容摘要与本事件匹配——证明 Core 已落账并赋 seq，但**不证明已建工单**（Router 可能自答或忽略）。同 subject 多条待确认事件并存导致匹配不唯一时，保守处理：保持「尚未确认」。
+  - **已建工单**：观测到 `task.created`，且其 `inboundSeq` 等于本事件在上一步绑定的 seq——事件 → seq → 工单的硬绑定至此完成，工单号登记进关联记录（8.2）。
+- 事件 ID → inboundSeq 证据链的现状：两段式。第一段（事件 → received 活动的 seq）靠匹配绑定，是强关联而非 id 直证（活动 metadata 无事件 id）；第二段（seq → 工单）是源码级硬绑定。第一段的可靠性（conversationKey 派生规则、同 subject 并发事件的可区分性、活动字段在 HTTP 响应中的最终形态）列为 #69 PoC 的明确门槛（6.3），PoC 未过之前，实现不得把「已收到事件」当作强确认使用。
+- 缺失时的处理与不确定状态保留：超时未确认 → 以同 `(instance, id)` 重发（去重保证不重复建单）；重发不改变三态判定口径；「已发出、未确认、且无法判定 Core 是否已收到」的不确定状态一直保留到观测证据到达或经人工核查关闭，禁止超时自动判失败、禁止据此推进业务状态。
+- activity 游标、分页与缺口：平台把 activity 游标（after + epoch）持久化在自己一侧（随平台数据落库，不放内存）；轮询按 limit ≤100 与 nextCursor 翻页直至 hasNewer 为假。activity 的保留期限在所读代码中未确认（5.5）：游标落后于保留窗口（epoch 变化、seq 不连续、应有的 received 活动查不到）时判为**观测缺口**——缺口期相关任务标「对账中」，以 `/tasks` 与工单维度对账补偿，三态不臆测推进；缺口判定与补偿细则列入实现 Issue。
+- 全文口径：至少一次投递 + Core 按 `(instance, id)` 去重 + 平台幂等落库。**不承诺 exactly-once**，报告与 README 须如实表述。
 
 5.4. 状态映射表（原生工单状态/报告状态 → 平台业务状态）：
-平台业务状态机保留（待派发→待接单→执行中→待审核→已完成），按下表由原生侧驱动；新增两个平台状态以承接原生语义（待答复、执行受阻），是否新增待确认（D3）。
+平台业务状态机保留（待派发→待接单→执行中→待审核→已完成），按下表由原生侧驱动；新增平台状态以承接原生语义（待答复、执行受阻、执行失败、已关闭（无需处理）、已停止），是否新增待确认（D3）。
+
+三维分离总则（Review 修订，本表的前提）：**原生终态、回传状态、人工验收是三个独立维度，分别记录、互不冒充。**
+- 原生终态：工单在原生侧的报告结算结果（done/blocked/failed/dropped/stopped），由 activity 的 `task.*` 事件对账得知。它只说明原生侧结束了，**不代表平台已经收到可验收的成果正文**——原生允许中间报告（progress）、在 worker 仍执行时先行投递的报告、多轮报告与未送达重投，done/task.reported 与「平台手里有正文」之间没有协议级等号。
+- 回传状态：每条回传按关联记录登记为 已收到未确认 / 已持久化 / 未确认（分类证据不足，见 4.2-1a）/ 迟到（旧 round，只登记不推进）。
+- 人工验收：空间主人对已持久化成果的验收/打回，是平台自己的状态维度，只由人的动作推进。
+- **进入「待审核」的唯一条件**：与当前业务关联的**最终成果**回传到达且已在平台持久化成功（4.2-1a 的 RESULT 成功即以此为准）。仅观测到原生 done 而回传未到或未持久化时，平台停留在执行中并标「终态待回传」，不进待审核、不触发结算。
 
 | 原生侧 | 含义（源码） | 平台业务状态 | 平台动作 |
 |---|---|---|---|
@@ -172,20 +195,20 @@
 | task `running` | worker 正在某一轮执行 | 执行中 | 记录 turn_started 时间 |
 | 报告 `progress` | worker 中间进展（task_reports，state=progress） | 执行中 | 落 task_step 留痕，不推进状态 |
 | task `waiting`（报告 `needs_user`） | worker 提了一个问题，等人答复，同 round 续跑 | 待答复（新增） | 问题回传展示，答复走 4.3 |
-| task `done`（报告 `done`） | 本轮完成，草稿经 Router 投递 | 待审核 | 产出落库，等人工验收 |
+| task `done`（报告 `done`） | 本轮完成，原生侧报告已结算；成果正文经回传通道另行投递 | 仍为执行中（标「终态待回传」）；**最终成果回传且平台持久化成功后**才进待审核 | 产出落库后等人工验收；迟迟未回传则对账告警，不臆测正文 |
 | task `blocked`（报告 `blocked`） | 缺权限/前置条件，本轮结束；清除障碍的输入会重开一轮 | 执行受阻（新增） | 展示受阻原因，处理后发新事件重开 |
-| task `failed`（报告 `failed`） | 本轮失败结束；后续同工单输入可重开一轮 | 待审核前置的「执行失败」标记（不新增状态，落留痕并置待人工处置） | 由人决定重试（新事件）或关闭 |
-| task `dropped`（报告 `dropped`） | worker 判定无需处理 | 已关闭（无需处理） | 记录理由，不结算或按规则结算待定 |
-| task `stopped` | 被 requester/owner 以 task_stop 停止，不可再 route | 已停止 | 平台侧停止动作的回执对齐 |
+| task `failed`（报告 `failed`） | 本轮失败结束；后续同工单输入可重开一轮 | 执行失败（新增，待人工处置） | 由人决定重试（新事件）或关闭；不自动进待审核、不自动结算 |
+| task `dropped`（报告 `dropped`） | worker 判定无需处理 | 已关闭（无需处理）（新增） | 记录理由，不结算或按规则结算待定 |
+| task `stopped` | 被 requester/owner 以 task_stop 停止，不可再 route | 已停止（新增） | 平台侧停止动作的回执对齐 |
 | 新 round 打开（`task.reopened`） | 已结束工单收到 owner 输入，重开一轮 | 回到执行中，尝试序号 +1 | 对应平台「打回重做」「验收后追加要求」 |
 
-补充事实：round 是原生的「执行尝试」单位——打回与追问答复在原生侧都表现为 round 的推进或同 round 续跑，平台的 attempt 概念应直接对齐 round（见 7.1 对 #38 的评估）。worker 换 runtime 的 handover 不改变工单状态，只产生 `task.runtime_switched` 遥测。
+补充事实：round 是原生的轮次单位——打回与追问答复在原生侧都表现为 round 的推进或同 round 续跑。但平台的「尝试序号」是平台侧提交计数，**不与 round 划等号**（Review 修订，见 4.1 建模纪律）：一次平台尝试可能对应零个、一个或多个工单，一个工单的多个 round 也可能源于同一次平台提交后的追问往返。映射以关联记录的实际观测为准（8.2），7.1 对 #38 的评估按此口径理解。worker 换 runtime 的 handover 不改变工单状态，只产生 `task.runtime_switched` 遥测。
 
 5.5. 结果、Worker 状态与绩效证据的可靠获取方式：
 - 结果正文：只认 4.2-1a 的回传通道（worker 草稿原文）。activity 与 `/tasks` 只作校验，不作正文来源。
 - Worker/工单状态：以 activity 的 `task.*` 事件序列为准（`task.created/turn_started/turn_completed/reported/ended/reopened/handed_back/runtime_switched`）；人工核查可用 `/tasks` 与 `/tasks t<N>`（owner 私聊命令，Core 不经模型直接回答，`task-commands.mjs`）。
 - 绩效遥测（替代现代理口径，回应 #43）：每工单的轮次数（`tasks.turns`，经 activity turn 事件计数）、每轮起止时间（turn_started/turn_completed 的时间戳）、token usage（turn_completed 的 usage 元数据，键口径见 `activity.mjs` COUNT_KEY）、runtime/model（`task.runtime_switched` 与工单记录）、报告状态序列（done/needs_user/blocked/failed 的出现与次数）。执行耗时与人工审核等待自此可分开：执行耗时 = turn 时间段之和，等待 = 报告到达平台至验收动作的平台侧时间。
-- activity 的留存与清理策略（保留多久、是否轮转）未在所读代码中确认；平台应把遥测及时转存自己的库，不依赖 daemon 长期留存。此点联调时观察确认。
+- activity 的留存与清理策略（保留多久、是否轮转）未在所读代码中确认；平台应把遥测及时转存自己的库，不依赖 daemon 长期留存。此点联调时观察确认；游标落后于保留窗口时的缺口判定与对账补偿见 5.3。
 
 5.6. 现有 HTTP 观测接口的能力边界（`http-api.mjs`，单列）：
 - 定位：文件头注释自述「Local-only observation surface… nothing here can reach the inbound pipe or the model」。
@@ -195,7 +218,7 @@
 - 不能做：提交任务、确认事件、停止工单、改任何状态、远程（非同机）访问、推送订阅（只能轮询）。
 - 部署含义：平台后端必须与 daemon 同机部署，或在同机放一个采集转发进程；这是新架构的硬部署约束，须写进报告。
 
-5.7. 方案结论：External Connector 0.2 覆盖事件输入、消息回传、工单关联、观测四项需求；ACK 只有观测确认口径（5.3），建单只有规程+prompt 约束口径（5.2），两点如实标注后，方案成立，作为唯一推荐接入方式。不存在第二候选：daemon 没有任何 HTTP 任务提交接口，旧 vikingbot chat 已证为错误对象（第 2 节）。
+5.7. 方案结论：External Connector 0.2 覆盖事件输入、消息回传、工单关联、观测四项需求；ACK 只有观测确认口径且分三态（5.3），建单只有规程+prompt 约束口径（5.2），回传与终态分离（5.4），三点如实标注后，方案成立，作为**本基线下优先推荐**的接入方式（Review 修订）。本基线下不存在第二候选：两份已核实基线中 daemon 没有任何 HTTP 任务提交接口，旧 vikingbot chat 已证为错误对象（第 2 节）；此判断不延伸到未核对的其他版本。
 
 ## 6. 最小真实联调方案
 
@@ -207,11 +230,17 @@
 - 步骤 3 建单与执行：发一条明确需要动手的任务（如「在任务目录写一个 hello.txt 并说明内容」）。通过标准：activity 出现 `task.created`（记下工单号 `t<N>` 与 inbound seq）；`/tasks` 能看到该工单由 queued→running；worker 在其任务目录产生约定产出。
 - 步骤 4 结果回传：等工单 done。通过标准：connector 收到 `message.reply` 的 action REQUEST，payload.input.message_id 与 4.1 设定值一致、正文为 worker 草稿、`idempotency_key` 存在；connector 落文件即视为平台收到结果（本步不接平台后端，先证通道）。
 - 步骤 5 追问验证：发一条必然需要澄清的任务（如「把上次那个文件改一下」，不给路径），等 worker 提问（工单 waiting，问题经回传到达 connector）。以 4.3 的关联方式发答复事件。通过标准：答复被 route 进同一工单、同一 round 续跑并最终 done；若被建成新工单或无人处理，记录现象，作为 D2（事件形态）的定案依据。
-- 步骤 6 重复事件验证：把步骤 3 的事件以完全相同的 `(instance, id)` 重发一次。通过标准：activity 出现 `message.duplicate` 或工单侧无变化，不产生第二个工单、结果不重复回传。
-- 步骤 7 重启恢复验证：在工单 running 或 waiting 时重启 daemon，再发答复或等其完成。通过标准：工单与待投递报告不丢（SQLite 持久化口径，`scheduler.md` Interplay 节），报告至多投递一次。
+- 步骤 6 重复事件验证：把步骤 3 的事件以完全相同的 `(instance, id)` 重发一次。通过标准：工单侧无变化，不产生第二个工单、结果不重复回传（`message.duplicate` 活动可能出现，但只作旁证，不作本事件的确认，确认口径见 5.3 三态）。
+- 步骤 7 重启恢复验证：在工单 running 或 waiting 时重启 daemon，再发答复或等其完成。通过标准：工单与待投递报告不丢（SQLite 持久化口径，`scheduler.md` Interplay 节）；报告在投递失败或进程重启后**可被重试投递**，接收侧（本步为 connector 落文件，下一步为平台后端）按 `idempotency_key` **幂等落库**——验收的是「可重试的交付 + 平台幂等落库」，最终不丢、不重复记账；**不是传输至多一次**，旧表述已改（Review 修订）。
 - 步骤 8 观测对账：全程轮询 `GET /api/activity?after=<游标>`。通过标准：`task.*` 事件序列与工单实际状态一致，turn_completed 带 usage；记录 activity 单页上限与游标行为，作为平台轮询实现的依据。
 
 6.2. 联调产出：每步的通过/失败与证据（activity 片段、工单号、回传 payload 样本）回填 #57；D2、D5 依据步骤 5、6 的结果定案；之后再拆实现 Issue（第 8 节只是迁移设计，不替代实现拆分）。
+
+6.3. #69 PoC 的明确门槛（Review 修订；未过门槛不得进入实现拆分）：
+- 门槛一（状态关联未验证）：事件 ID → inboundSeq 证据链第一段（5.3）在真实实例上可复现——同 subject 多条事件并发时能逐条绑定 seq，或明确不可绑定并给出降级口径（如串行提交、加严匹配键）。过门槛前，「已收到事件」不得在实现中当作强确认。
+- 门槛二（结果分类未验证）：回传 action 的实际 payload 样本（6.1 步骤 4、5 取得）能逐类核对普通回复/提问/中间进展/最终成果四类的区分证据；不能区分的部分明确列出，平台对这部分保留「未确认」状态（5.4），不以文本猜测补齐。
+- 门槛三（部署版本未核实）：本机实际部署版本与两份已核实基线的关系核实完毕（6.1 步骤 1），含 scheduler 为 workers 的确认。
+- 验证性质分离：本文全部结论属**源码设计验证**；6.1 的执行结果属**运行验收**。两者不得互相替代——源码成立不等于运行已验收，未跑过的步骤不得以「设计如此」声称通过；报告与 README 引用时须注明是哪一类。
 
 ## 7. 对 #38–#43 的影响评估
 
@@ -226,9 +255,10 @@
 - 原「状态门」方案作废。新回流通道自带 Core outbox 幂等键（4.2-1a），平台侧只需：按 `idempotency_key`（及事件 id）接收去重 + 落库短事务（步骤/留言/状态一次提交）。
 - 原验收「同一最终回复只落库一次」「中途异常重试后无重复」保留且更容易达成；「已失效执行尝试不得推进状态」并入 7.1 的 round 校验。
 
-7.3. #40（转交覆盖配置快照、每日计数丢失）——建议：**保留，范围不变**。
-- 这是平台内部数据建模问题（分配记录应追加保存、当前快照与历史分离），与接入架构正交，新架构不消除它。
-- 唯一衔接点：快照中「下发给 Vika 的执行上下文」部分随 7.4 处理；计数与可追溯验收照原 Issue 执行。
+7.3. #40（转交覆盖配置快照、每日计数丢失）——建议：**保留历史审计部分，其余按新边界重新评估**（Review 修订，不再写「范围不变」）。
+- 保留不变的只有历史审计需要：分配记录追加保存、当前快照与历史分配记录分离、转交不抹历史——这是平台内部数据建模问题，与接入架构正交，新架构不消除它。
+- 须重新评估其一（每日额度/并发）：工单槽位与并发由 Vika 原生管（2.2、5.4），平台的每日派单额度与并发上限在原生调度下**不再是执行约束**——拦不住、也驱动不了原生执行。它们的剩余意义是平台侧业务统计与展示口径（如按岗位统计当日任务量）；原验收「A 已用每日额度不因转交而回退」应改写为历史计数可追溯的审计口径，「超限拦截」的执行语义删除还是降级，待确认后改写 #40 验收。
+- 须重新评估其二（配置快照）：快照中的平台内部记录（当时岗位、技能要求、业务参数）保留留痕价值；「下发 Vika 的执行上下文」部分按 7.4 口径只是提示，其快照意义降为提示文本存档，不得声称快照能复现或约束原生执行配置。
 
 7.4. #42（配置声明 vs Runtime 实际生效）——建议：**保留并升格为新架构的正式口径**。
 - 新架构把三类分得更清：平台约束（平台自己的启停/容量/验收规则，平台执行）；给模型的提示（事件内容、connector prompt、任务文本，Router/worker 参考但不强制）；原生设置（worker 的 runtime/model/effort 由 OVSA 侧 `/runtime` 卡片与 worker settings 决定，平台只读展示，不得声称可配）（基线修订）。
@@ -250,16 +280,16 @@
 - 阶段 2（灰度切换）：新任务默认走 connector；存量带 `vika_session_id` 的未完任务继续由旧 `scheduledSync` 回收至结束；两通道的结果落库都带来源标记，对账期保留。
 - 阶段 3（下线）：平台 Router 选人改为意向标注（或整体删除，依 7.5 确认结果）；`HttpVikaClient` 与 `VikaSyncServiceImpl.syncTask()` 标 deprecated 并在一个版本后删除；README 与报告口径切换到第 3、5 节表述。
 
-8.2. 数据迁移：平台任务表新增可空字段 `vika_task_id`（原生工单号）、`vika_event_id`（最近一次提交事件 id）、`vika_round`（原生 round);`vika_session_id` 保留只读至存量任务清空。新增字段可空，旧库平滑升级（沿用现有 DatabaseInitializer 补列机制）。
+8.2. 数据迁移：新增**独立关联表** `task_vika_link`（Review 修订，替代旧版「task 表加三个最近值字段」的方案——最近值覆盖会丢历史，且事件/工单/round 本就不是一对一，见 4.1 建模纪律）。关联表逐条登记、不覆盖，字段至少含：平台任务 id、关联类型（提交/追问答复/打回/补充要求）、事件 id、原生 instance、原生工单号（可空，观测到 `task.created` 后回填）、原生 round（可空，按观测登记）、回传 message_id、回传 `idempotency_key`、确认状态（5.3 三态）、回传状态（5.4）、创建时间。task 表不新增覆盖式字段；页面要展示「当前工单」时从关联表取最新一条派生，不回写。`vika_session_id` 保留只读至存量任务清空。关联表为普通新表，沿用现有 DatabaseInitializer 建表机制，旧库平滑升级。
 
-8.3. 回退：任一阶段把 `vika.mode` 切回 `legacy-chat` 即恢复旧行为，新通道落库数据不影响旧通道读取；connector 进程可独立停用（从实例 `config.json` 移除 `externalConnectors` 并重启实例），平台其余功能（未绑定/未启用 Vika 时的平台内流转）不受影响。
+8.3. 回退（Review 修订：回退开关只影响新任务）：任一阶段把 `vika.mode` 切回 `legacy-chat`，只改变**此后新建任务**的通道选择。**已经投递 connector 的在途任务不得转 legacy-chat 重新执行**——双通道双执行会产生双份产出与状态互相污染；在途任务只能继续由 connector 通道回收至终态，或由人工明确关闭并留痕。新通道落库数据不影响旧通道读取；connector 进程可独立停用（从实例 `config.json` 移除 `externalConnectors` 并重启实例），平台其余功能（未绑定/未启用 Vika 时的平台内流转）不受影响。
 
 ## 9. 待用户确认的设计决策点
 
 - D1 员工模型映射：推荐「单 SuperAgent 实例 + 岗位标签」——一个空间主人对应一个 OVSA 实例（一个 Router 即数字领导），平台员工是业务档案与绩效归属维度，任务的意向岗位随事件内容发出；备选「每员工一个 OVSA 实例」隔离最强但部署与运维成本高、与单机部署现实不符。请确认采用推荐口径，或指定备选。
 - D2 平台任务事件形态：chat 形态（message.created + p2p conversation + message/parent_id 关联）还是非 chat subject 事件（kind 自定义 + reply_route）。前者与 Router 规程贴合度高，后者语义更干净；建议按 6.1 步骤 5 的联调结果定案，请确认「先联调后定案」这一安排。
-- D3 是否新增平台状态「待答复」「执行受阻」：原生 waiting/blocked 在现平台五态里无对应；建议新增（看板与会话页各加一个状态徽标）。请确认。
-- D4 绩效归属口径：执行 worker 在原生侧不具名，绩效只能归属到平台任务的意向岗位/发起通道，而非某个具名 worker。请确认接受这一口径（它决定绩效看板的表述方式）。
+- D3 是否新增平台状态承接原生语义：原生 waiting/blocked/failed/dropped/stopped 在现平台五态里均无对应；建议按 5.4 新增「待答复」「执行受阻」「执行失败」「已关闭（无需处理）」「已停止」（看板与会话页各加状态徽标）。请确认。
+- D4 绩效归属口径：执行 worker 在原生侧不具名、容量与调度由 Vika 管，绩效只能归属到平台任务的意向岗位/发起通道。**岗位标签是业务分类与归属口径，不是具名 Worker 绩效**；平台员工绩效的表述不得暗示在给某个原生 worker 个人打分。请确认接受这一口径（它决定绩效看板的表述方式）。
 - D5 connector 进程形态与 id：建议独立 Node 单文件程序随仓库 `tools/` 分发，id 用 `dep`；备选 Java 可执行 jar（由 Core 以 command 拉起，启动慢但技术栈统一）。请确认形态与 id。
 - D6 #41 的处置：建议随平台 Router 下线关闭（7.5）。请确认。
 - D7 部署同机约束：新架构要求平台后端与 daemon 同机（或同机采集进程），且 `/api/activity` 只能轮询。请确认演示与交付环境接受同机部署。
@@ -270,6 +300,7 @@
 - External Connector 配置与限制：`superagent/docs/external-connector.md`；最小实现样本：`superagent/packages/daemon/test/external-connector-fixture.mjs`。
 - Router 规程、task_create/task_route 语义、报告转述规则：`superagent/packages/daemon/agent/workers.md`。
 - 工单表结构、状态集合、round、handover、关联字段（origin_event/origin_instance/origin_seq）、短编号生成：`superagent/packages/daemon/src/tasks.mjs`。
+- 入站落账与去重（`(connectorInstance, eventId)` 查既有行）、`connector.event_received`/`message.received` 的记录字段（inboundSeq、eventKey、conversationKey、metadata 不含事件 id）：`superagent/packages/daemon/src/store.mjs` 的 `ingest()`；`task.created` 的 inboundSeq 与工单号：`tasks.mjs`；`message.duplicate` 只含 reason 与 conversationKey：`superagent/packages/daemon/src/harness.mjs`。（Review 修订补）
 - scheduler 三模式、workers 前提、activity 事件目录、报告结算语义：`superagent/docs/scheduler.md`。
 - HTTP 观测面端点与限制：`superagent/packages/daemon/src/http-api.mjs`。
 - activity 中 task.* 定义与 token 键口径：`superagent/packages/daemon/src/activity.mjs`。
