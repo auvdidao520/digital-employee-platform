@@ -5,13 +5,13 @@ INSERT INTO sys_user (id, username, password, real_name, role) VALUES
 (1, 'admin', '123456', 'auv', '主管'),
 (2, 'viewer', '123456', '访客', '查看者');
 
--- 数字员工
-INSERT INTO digital_employee (id, name, role_type, skills, status, base_model, total_tasks, avg_score) VALUES
-(1, '小惟', '客服', '客服话术,群答疑,售后咨询', '忙碌', 'doubao-seed-1.6', 26, 88),
-(2, '阿播', '运营', '数据汇总,日报生成,活动运营', '忙碌', 'doubao-seed-1.6', 22, 87),
-(3, '小新', '销售', '客户跟进,线索管理,话术营销', '空闲', 'doubao-seed-1.6', 31, 92),
-(4, '阿算', '财务', '对账核对,财务报表,异常核查', '空闲', 'doubao-seed-1.6', 19, 87),
-(5, '小研', '研发', '文档检索,代码助手,制度答疑', '空闲', 'doubao-seed-1.6', 14, 84);
+-- 数字员工（vika_instance 为绑定的 Vika 实例标识：小研已绑定作演示，其余未绑定走平台内模拟流转）
+INSERT INTO digital_employee (id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score) VALUES
+(1, '小惟', '客服', '客服话术,群答疑,售后咨询', '忙碌', 'doubao-seed-1.6', NULL, 26, 88),
+(2, '阿播', '运营', '数据汇总,日报生成,活动运营', '忙碌', 'doubao-seed-1.6', NULL, 22, 87),
+(3, '小新', '销售', '客户跟进,线索管理,话术营销', '空闲', 'doubao-seed-1.6', NULL, 31, 92),
+(4, '阿算', '财务', '对账核对,财务报表,异常核查', '空闲', 'doubao-seed-1.6', NULL, 19, 87),
+(5, '小研', '研发', '文档检索,代码助手,制度答疑', '空闲', 'doubao-seed-1.6', 'vika-xiaoyan', 14, 84);
 
 -- 任务（101-106，状态与原型一致）
 INSERT INTO task (id, title, content, priority, status, creator_id, assignee_id, required_skill, deliverable, deadline, create_time, finish_time, score) VALUES

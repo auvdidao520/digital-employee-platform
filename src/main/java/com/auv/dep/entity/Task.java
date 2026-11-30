@@ -30,6 +30,8 @@ public class Task {
     private Integer rejectCount;
     /** 转交次数（绩效「合规」维度依据） */
     private Integer transferCount;
+    /** 下发到 Vika 后对应的会话 ID（GET /bot/v1/sessions/{id} 回流对账用）；为空 = 未下发到 Vika（Issue #14） */
+    private String vikaSessionId;
 
     // 展示字段（联表查询填充，非表列）
     private String creatorName;
@@ -66,6 +68,8 @@ public class Task {
     public void setRejectCount(Integer rejectCount) { this.rejectCount = rejectCount; }
     public Integer getTransferCount() { return transferCount; }
     public void setTransferCount(Integer transferCount) { this.transferCount = transferCount; }
+    public String getVikaSessionId() { return vikaSessionId; }
+    public void setVikaSessionId(String vikaSessionId) { this.vikaSessionId = vikaSessionId; }
     public String getCreatorName() { return creatorName; }
     public void setCreatorName(String creatorName) { this.creatorName = creatorName; }
     public String getAssigneeName() { return assigneeName; }

@@ -3,16 +3,16 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.DigitalEmployeeMapper">
     <select id="findAll" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, total_tasks, avg_score, create_time
+        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
         FROM digital_employee ORDER BY id
     </select>
     <select id="findById" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, total_tasks, avg_score, create_time
+        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
         FROM digital_employee WHERE id = #{id}
     </select>
     <insert id="insert" parameterType="DigitalEmployee" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO digital_employee (name, role_type, skills, status, base_model, total_tasks, avg_score)
-        VALUES (#{name}, #{roleType}, #{skills}, #{status}, #{baseModel},
+        INSERT INTO digital_employee (name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score)
+        VALUES (#{name}, #{roleType}, #{skills}, #{status}, #{baseModel}, #{vikaInstance},
                 IFNULL(#{totalTasks}, 0), IFNULL(#{avgScore}, 0))
     </insert>
     <update id="update" parameterType="DigitalEmployee">
@@ -23,6 +23,7 @@
             <if test="skills != null">skills = #{skills},</if>
             <if test="status != null">status = #{status},</if>
             <if test="baseModel != null">base_model = #{baseModel},</if>
+            <if test="vikaInstance != null">vika_instance = #{vikaInstance},</if>
             <if test="totalTasks != null">total_tasks = #{totalTasks},</if>
             <if test="avgScore != null">avg_score = #{avgScore},</if>
         </set>

@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS digital_employee (
     skills      VARCHAR(255),
     status      VARCHAR(20)  DEFAULT '空闲',
     base_model  VARCHAR(100),
+    vika_instance VARCHAR(100),
     total_tasks INT          DEFAULT 0,
     avg_score   DECIMAL(5,1) DEFAULT 0,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP

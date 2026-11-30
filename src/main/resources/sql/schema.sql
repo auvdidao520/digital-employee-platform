@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS digital_employee (
     skills      VARCHAR(255),
     status      VARCHAR(20)  DEFAULT '空闲',
     base_model  VARCHAR(100),
+    vika_instance VARCHAR(100),
     total_tasks INT          DEFAULT 0,
     avg_score   DECIMAL(5,1) DEFAULT 0,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -41,7 +42,8 @@ CREATE TABLE IF NOT EXISTS task (
     finish_time    DATETIME,
     score          DECIMAL(5,1),
     reject_count   INT DEFAULT 0,
-    transfer_count INT DEFAULT 0
+    transfer_count INT DEFAULT 0,
+    vika_session_id VARCHAR(100)
 );
 
 -- 子任务
@@ -58,6 +60,7 @@ CREATE TABLE IF NOT EXISTS task_step (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id   INT NOT NULL,
     content   VARCHAR(500) NOT NULL,
+    source    VARCHAR(20) DEFAULT '平台',
     step_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

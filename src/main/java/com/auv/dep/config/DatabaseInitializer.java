@@ -39,14 +39,41 @@ public class DatabaseInitializer implements InitializingBean {
     public void afterPropertiesSet() throws Exception {
         if (tableExists("sys_user")) {
             log.info("SQLite 数据文件已存在且已初始化，跳过建表与种子导入");
-            return;
+        } else {
+            ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
+            populator.setSqlScriptEncoding("UTF-8");
+            populator.addScript(new ClassPathResource("sql/schema.sql"));
+            populator.addScript(new ClassPathResource("sql/seed.sql"));
+            populator.execute(dataSource);
+            log.info("SQLite 首次启动初始化完成：已建表并导入种子数据");
         }
-        ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
-        populator.setSqlScriptEncoding("UTF-8");
-        populator.addScript(new ClassPathResource("sql/schema.sql"));
-        populator.addScript(new ClassPathResource("sql/seed.sql"));
-        populator.execute(dataSource);
-        log.info("SQLite 首次启动初始化完成：已建表并导入种子数据");
+        ensureColumns();
+    }
+
+    /**
+     * 存量库结构迁移（Issue #14）：新版本新增的列在老数据文件上自动补齐，
+     * 已存在则跳过。新增列：digital_employee.vika_instance、task.vika_session_id、task_step.source。
+     */
+    private void ensureColumns() throws Exception {
+        ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
+        ensureColumn("task", "vika_session_id", "VARCHAR(100)");
+        ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
+    }
+
+    private void ensureColumn(String table, String column, String ddlType) throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            DatabaseMetaData meta = conn.getMetaData();
+            boolean exists = false;
+            try (ResultSet rs = meta.getColumns(null, null, table, column)) {
+                exists = rs.next();
+            }
+            if (!exists) {
+                try (java.sql.Statement st = conn.createStatement()) {
+                    st.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + ddlType);
+                }
+                log.info("存量库迁移：已为 {} 补列 {}", table, column);
+            }
+        }
     }
 
     private boolean tableExists(String table) throws Exception {
