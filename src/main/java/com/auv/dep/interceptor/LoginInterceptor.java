@@ -1,22 +1,67 @@
 package com.auv.dep.interceptor;
 
+import com.auv.dep.entity.SysUser;
+import com.auv.dep.mapper.SysUserMapper;
+
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 
-/** 登录拦截：session 中无 loginUser 时跳转登录页（/login 与静态资源已在 spring-mvc.xml 放行） */
+/**
+ * 登录拦截：session 中无 loginUser 时跳转登录页（/login 与静态资源已在 spring-mvc.xml 放行）。
+ *
+ * 会话时效复查（Issue #48）：仅凭 session 属性存在不足以证明账号仍有效——按请求以
+ * loginUser.id 复查账号：账号不存在、已被停用、或 pwd_version 与登录时快照不一致
+ * （期间发生过停用/启用/重置密码）时，立即销毁会话并跳登录页，使运营的停用与
+ * 重置动作对既有会话立即止血。登录时由 LoginController 把 pwd_version 快照写入
+ * session 的 {@link #PWD_VERSION_ATTR}；无快照的老会话一律视为失效，强制重登一次。
+ */
 public class LoginInterceptor implements HandlerInterceptor {
+
+    /** session 中保存登录时 pwd_version 快照的属性名 */
+    public static final String PWD_VERSION_ATTR = "loginPwdVersion";
+
+    private SysUserMapper sysUserMapper;
+
+    public void setSysUserMapper(SysUserMapper sysUserMapper) {
+        this.sysUserMapper = sysUserMapper;
+    }
+
+    // 供测试断言接线使用
+    public SysUserMapper getSysUserMapper() {
+        return sysUserMapper;
+    }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
         HttpSession session = request.getSession(false);
-        if (session != null && session.getAttribute("loginUser") != null) {
-            return true;
+        Object loginUser = session == null ? null : session.getAttribute("loginUser");
+        if (loginUser == null) {
+            response.sendRedirect(request.getContextPath() + "/login");
+            return false;
         }
-        response.sendRedirect(request.getContextPath() + "/login");
-        return false;
+        if (!sessionStillValid(session, (SysUser) loginUser)) {
+            session.invalidate();
+            response.sendRedirect(request.getContextPath() + "/login");
+            return false;
+        }
+        return true;
+    }
+
+    private boolean sessionStillValid(HttpSession session, SysUser loginUser) {
+        if (sysUserMapper == null || loginUser.getId() == null) {
+            return false; // 未接线时失败关闭，不放行无法复查的会话
+        }
+        SysUser fresh = sysUserMapper.findById(loginUser.getId());
+        if (fresh == null || SysUser.STATUS_DISABLED.equals(fresh.getStatus())) {
+            return false;
+        }
+        Object snapshot = session.getAttribute(PWD_VERSION_ATTR);
+        int sessionVersion = snapshot instanceof Integer ? (Integer) snapshot : -1;
+        int currentVersion = fresh.getPwdVersion() == null ? 0 : fresh.getPwdVersion();
+        return sessionVersion == currentVersion;
     }
 }

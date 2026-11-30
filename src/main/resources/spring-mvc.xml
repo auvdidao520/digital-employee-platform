@@ -32,7 +32,10 @@
             <mvc:exclude-mapping path="/login"/>
             <mvc:exclude-mapping path="/register"/>
             <mvc:exclude-mapping path="/assets/**"/>
-            <bean class="com.auv.dep.interceptor.LoginInterceptor"/>
+            <!-- sysUserMapper 在根上下文（spring.xml）定义，子上下文按名引用父上下文 bean -->
+            <bean class="com.auv.dep.interceptor.LoginInterceptor">
+                <property name="sysUserMapper" ref="sysUserMapper"/>
+            </bean>
         </mvc:interceptor>
         <!-- 运营拦截器：/ops 分区页与 /api/ops/** 仅平台运营管理员可达（Issue #30），声明在登录拦截之后 -->
         <mvc:interceptor>
