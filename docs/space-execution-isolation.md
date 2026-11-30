@@ -3,6 +3,7 @@
 > 对应 Issue #70。本文只做设计，不含生产实现代码；实施 PR 的拆分建议在第 9 节，待 #57/#60 设计确认与 #64 归属边界（PR #67）落定后再拆，本任务不拆实现 Issue。
 > 源码基线（与 #60 同）：上游 `volcengine/OpenViking` 分支 `feat/vika`，commit `96c5e6c9e0efbb2f36176859b633126ce87dba22`；用户 fork `auvdidao520/OpenViking` 的 `feat/dingtalk-dws-group@00cb1156ec133c81fb1930ba89e886c7584856fb`。本次已逐文件核对隔离相关源码（见第 2 节与附录索引）：身份核心文件 `ov-connection.mjs`、`ov-isolation.mjs` 在两份基线间逐字节一致；`config.mjs`、`ecosystem.config.cjs`、`config.example.json` 内容有差异，但每实例独立 `dataDir`/`workspace`/`ovConfig`/`port`、每 dataDir 独立 SQLite 与锁、每实例独立进程映射等隔离语义在两份基线中均成立（fork 侧已抽验对应行）。
 > 凡论断均指回源码路径；核对不到的写「未核实」。**本文不声称任何真实实例验证**：双空间隔离测试计划在第 8 节，其中标注为「必须真实实例验证」的条目目前全部未验证（与 #69 的 BLOCKED 状态一致）。
+> 第二轮 CR（review 6116716686）修订要点：4.2(b) 身份自证按证据分项——account 未经服务端权威证据确认前只是配置声明、不拼入已认证身份，未确认即 fail closed 不置 `active`；account 独占约束落在 (`service_key`, `ov_account`) 粒度；部署证明补实例代际/有效期/挑战 nonce/可信签发者/撤销五要素；独立容器/OS 账号只作必要部署条件、不等同已验证安全隔离；「唯一出口」绝对化表述改「正常工具路径」；第 10 节补 E1–E6 的确认依据（与 CR 推荐来源区分）。
 
 ## 0. 结论
 
@@ -10,7 +11,7 @@
 
 0.2. 推荐「一空间一实例」而非「多空间共用一个实例」：OVSA 的实例在源码层面就是为独立运行设计的——每实例独立进程、独立状态库、独立工作区、独立 OV 身份（第 2 节）；而单个实例内部**没有**按「空间/租户」再分区的机制：实例只有一个 Router 主会话、一个 OV 用户身份、一本工单账。让多个 OWNER 共用一个实例，等于让他们共用一个数字领导、一个记忆主体和一本工单账，平台侧再怎么按 space_id 过滤展示，执行与记忆层面的串扰都无法排除。**岗位标签是平台业务分类，不是具名 Worker；不要求、也不建议每个员工一个实例**——实例的粒度是空间，不是员工。（本项即 E1，已于 2026-12-01 经用户正式确认；#60 的 D1 与 E1 同题，随 E1 一并确认，见第 10 节。）
 
-0.3. 隔离的强度须如实表述，并分两层口径（E3 已确认）：**结构隔离**指独立进程、目录、状态库、身份带来的逻辑分开；**安全隔离**指即使某一实例或其 Worker 被攻破，也无法触及另一空间的数据。同机同 OS 账号部署只有结构隔离，不是安全隔离：同一 OS 账号下运行的所有实例，其 dataDir 与 ovConfig 文件对该 OS 账号都可读，任一实例的 Worker 按文件系统权限仍可访问其他实例的 dataDir/workspace（残余风险，课程演示口径下须显式写入报告，不得表述为多租户安全隔离）。正式多用户口径：每实例独立容器或独立 OS 账号，才构成安全隔离。OV 服务端对不同 OV 用户之间的访问控制强度，本次未核实（第 2.6、8 节），是本契约最关键的未验证项。
+0.3. 隔离的强度须如实表述，并分两层口径（E3 已确认）：**结构隔离**指独立进程、目录、状态库、身份带来的逻辑分开；**安全隔离**指即使某一实例或其 Worker 被攻破，也无法触及另一空间的数据。同机同 OS 账号部署只有结构隔离，不是安全隔离：同一 OS 账号下运行的所有实例，其 dataDir 与 ovConfig 文件对该 OS 账号都可读，任一实例的 Worker 按文件系统权限仍可访问其他实例的 dataDir/workspace（残余风险，课程演示口径下须显式写入报告，不得表述为多租户安全隔离）。正式多用户口径：每实例独立容器或独立 OS 账号，是安全隔离的**必要部署条件，不是已验证的安全隔离结论**——部署分离本身不证明隔离效果，是否达成安全隔离须经第 8 节相应测试（T8、T15 等）在该目标部署上实际验证通过后方可表述；未验证前只能表述为「部署形态满足、隔离效果未验证」。OV 服务端对不同 OV 用户之间的访问控制强度，本次未核实（第 2.6、8 节），是本契约最关键的未验证项。
 
 0.4. 旧 Gateway（现 `HttpVikaClient` 全局 base-url/token + 员工 `vika_instance` 当 user_id）在本契约下**不构成任何空间的执行隔离证明**：它只有一个全局通道、一个 agent loop、一个 workspace（#60 第 2.1–2.3 节）。E4 已确认其口径为**默认关闭**：只允许两种存在形态——受控演示环境（独立演示环境显式启用），或被单独显式授权的单个空间；**种子空间不默认视为授权**；其余空间对旧 Gateway 一律关闭（见第 7 节）。已投递到旧 Gateway 的任务不得静默跨环境重执行（第 7.3 节）。
 
@@ -38,10 +39,10 @@
 2.4. OpenViking 身份隔离（源码事实）：
 - 每实例一份独立 `ovConfig` 文件（JSON），`superagent/packages/daemon/src/ov-connection.mjs` 的 `readOVConfig`/`OVConnection` 据此建连：字段为 `url`、`api_key`（发 `X-API-Key` 头）、`account`、`user`、`agent`（分别发 `X-OpenViking-Account`/`X-OpenViking-User`/`X-OpenViking-Agent` 头）。该文件在两基线逐字节一致。
 - daemon 以**实例的 OV 用户**身份与 OV 对话：`superagent/packages/daemon/src/ov-tools.mjs` 文件头注释明示「It speaks as the instance's OV user … one connection, built from the instance's ovConfig」；`openviking_*` 工具的记忆读写都走这一条连接，记忆根是该 OV 用户自己的树（`viking://user/<id>/…` 与 `~/` 拼写）；`add_resource` 无目标时落进**实例的私有 inbox**，注释特意区分于「account 共享的 `viking://resources/` 根」。
-- worker runtime 自带的 OpenViking 插件被 daemon 主动关停（`superagent/packages/daemon/src/ov-isolation.mjs`，两基线逐字节一致）：runtime 进程不能绕过 daemon、以进程身份另开一条 OV 通道——记忆访问的唯一出口是 daemon 的实例身份连接。
+- worker runtime 自带的 OpenViking 插件被 daemon 主动关停（`superagent/packages/daemon/src/ov-isolation.mjs`，两基线逐字节一致）：runtime 进程不能经工具层绕过 daemon、以进程身份另开一条 OV 通道——记忆访问的**正常工具路径**是 daemon 的实例身份连接。此为工具路径收敛，不是出口封锁证明：同 OS 账号下的进程仍可能凭文件系统与网络权限另行访问（B2、B5），不得表述为「唯一出口」式的绝对封锁。
 - OV 连接对象在 **daemon 内部**提供解析已认证用户的能力：`OVConnection.authenticate()` 调 OV 服务的 `/api/v1/system/status`，**仅返回 `result.user`**（`ov-connection.mjs`）。两条限定必须写明：(a) 该能力不经 daemon 的 HTTP 观测面暴露——`http-api.mjs` 只有 activity/health/ready，平台**无法**经观测 API 取得已认证 account/user，观测面不是身份权威来源；(b) 该接口不返回 account，account 只能来自 ovConfig 的配置声明，而 `user`/`account` 字段都只是提示（注释明示「an API key may authenticate a different user」），不得直接采信。因此绑定身份校验必须走宿主侧校验机制（4.2），由持有凭据的一方（宿主侧校验器）在部署侧完成认证并出示证明，平台只验签证明、不经手凭据。
 
-2.5. 由 2.4 推出的硬约束（设计判断，依据在上）：**OV 记忆的隔离边界 = ovConfig 的身份（account + 认证用户），不是 daemon 实例本身。** 两个实例若误配同一份 ovConfig，它们就是同一个 OV 用户，记忆完全互通，daemon 侧没有任何第二道分区。反之，一个实例也不可能同时持有两个 OV 身份。因此绑定模型必须把「实例 ↔ ovConfig 一对一、且不同空间 ovConfig 的认证用户互不相同」写成可校验的契约项（第 3、8 节），不能只靠部署自觉。
+2.5. 由 2.4 推出的硬约束（设计判断，依据在上）：**OV 记忆的隔离边界 = ovConfig 的身份（account + 认证用户），不是 daemon 实例本身。** 两个实例若误配同一份 ovConfig，它们就是同一个 OV 用户，记忆完全互通，daemon 侧没有任何第二道分区。反之，一个实例也不可能同时持有两个 OV 身份。因此绑定模型必须把「实例 ↔ ovConfig 一对一、不同空间在同一 OV 服务上不共享 account（E2 的独占约束落在 `service_key + account` 粒度，4.1/4.2）、认证用户互不相同，且 account 归属须经服务端权威证据确认（4.2）」写成可校验的契约项（第 3、8 节），不能只靠部署自觉。
 
 2.6. 未核实项（不得在实现或报告中当作已证）：
 - OV **服务端**对不同用户之间的 ACL 强制强度：本次只核对了 SuperAgent 侧（daemon 如何出示身份、401/403 如何映射为错误码，见 `ov-tools.mjs` 的 `toolError`），没有审 OpenViking 服务端实现，也没有真实实例可测。服务端是否严格按认证用户隔离 `user/<id>` 树、同一 account 下不同用户能否互读，均为**未核实**。
@@ -72,8 +73,8 @@
 - `space_id`（主键，= OWNER 的 `sys_user.id`，#67 口径）：一个空间至多一条绑定（一对一是契约，不是默认值）。
 - `instance_id`：目标实例在部署 `config.json` 的 `agents[].id`。
 - `connector_id`：本空间 connector 在该实例内的 external connector id（建议全平台统一用 `dep`——它只需在实例内唯一，跨实例同名不冲突，因为账本按实例分开，2.2）。
-- `ov_account` / `ov_user`：身份三元组中的 account 与**已认证** user（2.4、4.2）——来源是宿主侧校验器的部署证明，不是 ovConfig 提示字段的抄录；只存标识符，不存 api_key。
-- `service_key`：可信服务标识——目标 OV 服务的规范化标识（端点标识 + 部署者签注），与 `ov_account`、`ov_user` 组成身份三元组（4.2）。唯一性按三元组判定，禁止只比裸 `ov_user` 字符串：不同 OV 服务、不同 account 下都可能出现同名 user。
+- `ov_account` / `ov_user`：两者的证据来源不同，必须分开记。`ov_user` 是**已认证** user，来源是校验器以实例凭据取得的服务端认证响应（2.4、4.2b）；`ov_account` 在取得服务端权威证据确认前只是 ovConfig 的**配置声明值**，不是认证事实（2.4）——另设 `account_evidence` 字段记录其确认状态（声明/未确认/已确认）与证据类型，状态不是「已确认」的 account 不得作为已认证身份参与任何判定。两者都只存标识符，不存 api_key。
+- `service_key`：可信服务标识——目标 OV 服务的规范化标识（端点标识 + 部署者签注），与 `ov_account`、`ov_user` 组成身份三元组（4.2）。唯一性判定分两层（4.2）：其一，三元组不得与任何其他 `active` 绑定全等，禁止只比裸 `ov_user` 字符串（不同 OV 服务、不同 account 下都可能出现同名 user）；其二，**account 独占约束落在 (`service_key`, `ov_account`) 粒度**——同一 OV 服务上的一个 account 至多被一个空间的 `active` 绑定占用（E2「一空间一 account」的落点），不因 user 不同而放行共享 account。
 - `data_dir` / `workspace` / `http_port`：部署元数据，供平台同机轮询观测与运维定位；路径本身不是凭据，但按敏感运维信息对待，不进运营展示（第 5 节）。绑定记录的写入与变更只许空间主人与可信部署者；观测与管理地址由可信部署者配置，**禁止用户自填任意地址**（防借观测面探测内网）。
 - `status`：`unbound`（无绑定）/ `active`（已校验启用）/ `suspended`（停用：账号停用或人工冻结）/ `broken`（校验失败：实例不可达、身份不符等）。
 - `verified_at` / `verify_detail`：最近一次绑定校验的时间与结论（校验项见 4.2）。
@@ -82,10 +83,11 @@
 - 前置（宿主侧，空间主人或部署者完成）：在部署 `config.json` 为该空间加一项 `agents[]`（独立 id、port、dataDir、workspace、scheduler=workers、独立 ovConfig 文件、externalConnectors 含本空间 connector），重启该实例生效。
 - 宿主侧校验器（部署者权限、在宿主机执行）逐项核对并生成带签注与时间戳的部署证明，方式与证据强度如下：
   - (a) **配置与路径核对**（证据强度：中——证明部署形态，不证明运行时身份）：读部署 `config.json` 与该实例 ovConfig，核对 `agents[].id`、port、独立 ovConfig 路径、文件权限（0600 口径）；对全部已绑实例的 dataDir/workspace/状态目录解析真实路径（realpath），断言两两不交叠、不互为子目录。
-  - (b) **身份自证**（证据强度：强，限校验时点）：校验器以该实例 ovConfig 的凭据调 OV 的 `/api/v1/system/status` 取 `result.user`（已认证用户，2.4），与 ovConfig 声明的 account、OV 服务的规范化标识组成身份三元组（`service_key`, `ov_account`, `ov_user`）。凭据只在校验器进程内使用，不落平台、不进证明正文（证明只含三元组、实例 id、路径核对结论与签注）。局限：只证明校验时点，漂移靠周期复验与 4.5 的漂移冻结兜底。
+  - (b) **身份自证**（证据强度分项标注，不得合并成一个「强」）：先立通则——**签名只证明「谁在何时作了这项声明」与证明完整性，不能把被签的配置声明值升级为认证事实**。据此分两部分：(b1) **user 部分，强（限校验时点）**：校验器以该实例 ovConfig 的凭据调 OV 的 `/api/v1/system/status` 取 `result.user`——这是服务端对该凭据的认证响应，可作已认证 user 的证据；(b2) **account 部分，无服务端证据（声明）**：该接口不返回 account（2.4），account 只能来自 ovConfig 配置声明，**不得拼入「已认证身份」**。account 必须从**服务端权威证据**确认（例如 OV 服务端返回的账号归属信息，或部署者在 OV 服务端管理面核对归属后以其签发者身份出证并注明证据出处）；当前基线下没有可用的服务端接口证据通道时，account 保持「未确认」，按 4.2 的 fail closed 条件处理，不得以签名、配置抄录或 user 已认证来替代。凭据只在校验器进程内使用，不落平台、不进证明正文（证明只含三元组及 account 的确认状态与证据类型、实例 id、路径核对结论与签注）。局限：只证明校验时点，漂移靠周期复验与 4.5 的漂移冻结兜底。
   - (c) **connector 通道自证**（证据强度：中——证明回传通道归属，不证明 OV 身份）：connector 由 Core 按 external connector 生命周期拉起，其进程归属即实例证据；connector 启动后向平台回连时以绑定专属凭据认证（4.4），平台据此确认「该绑定的回传通道已由该实例拉起」。
   - (d) **观测面**（证据强度：仅存活）：`/health`、`/ready` 可达且端口与记录一致，只证明实例存活，**不携带任何身份信息，不得用作身份证据**。
-- 平台置 `active` 的条件（全部满足，fail closed）：部署证明验签通过且在有效期内；三元组与绑定记录一致；三元组与**其他任何空间的 `active` 绑定都不相同**（2.5 的硬约束在此落成校验项，不比裸 user 字符串）；connector 通过 spec/check/start 生命周期且通道自证完成；该空间当前无另一条 `active` 绑定。激活在单个事务内完成「查冲突 + 置 active」，并对 `space_id` 与三元组分别建唯一约束，防止并发下出现两条 `active` 绑定或同身份双绑。
+- 部署证明的必备要素（防重放与可撤销，缺一不验）：(i) **实例代际**——每条绑定维护代际号，实例重建、ovConfig 更换或绑定重建时递增；证明只对所载代际有效，代际变更后旧证明自动失效；(ii) **有效期**——证明载签发时间与短有效期，过期自动失效，须重新出证；(iii) **挑战 nonce**——平台在发起本次校验时下发一次性 nonce，校验器写入证明，平台验后即焚，同一证明不得跨次重放；(iv) **可信签发者**——签发者即可信部署者预置登记的宿主侧校验器身份，其签名密钥的登记、轮换由部署者负责，平台只接受已登记签发者的证明，未登记签发者的证明一律不验；(v) **撤销**——绑定置 `suspended`/`broken`、签发者密钥轮换或疑似泄露、实例代际变更，任一发生时既有证明立即撤销，恢复前须重新出证。
+- 平台置 `active` 的条件（全部满足，fail closed）：部署证明验签通过、签发者在登记名单内、nonce 与本次挑战一致、代际与有效期有效且未被撤销；已认证 user 与绑定记录一致；**account 已经服务端权威证据确认（4.2b2）——未确认的 account 视为 E2 未满足，绑定不得置 `active`**；冲突检查两层都过：(`service_key`, `ov_account`) 不被其他任何空间的 `active` 绑定占用（account 独占，4.1），且三元组不与任何 `active` 绑定全等（不比裸 user 字符串）；connector 通过 spec/check/start 生命周期且通道自证完成；该空间当前无另一条 `active` 绑定。激活在单个事务内完成「查冲突 + 置 active」，并对 `space_id` 与 (`service_key`, `ov_account`) 分别建唯一约束（约束作用于 `active` 状态范围），防止并发下出现两条 `active` 绑定、同 account 双绑或同身份双绑。
 - 任一项不可确认、证明过期、三元组漂移或绑定冲突：置 `broken` 并留原因，**不启用、不回退到其他通道**；不自动重试启用。
 
 4.3. 凭据边界：
@@ -152,8 +154,8 @@
 |---|---|---|---|
 | B1 | 平台内空间之间（数据） | `space_id` 服务端过滤（#67）；按 ID 跨空间访问与不存在不可区分 | 平台层已实现并有冒烟（PR #67）；本文依赖它 |
 | B2 | connector ↔ 实例 | 每空间一个 connector 进程，只连本空间实例；Core 以子进程拉起、凭据不进 config/args（#60 5.1）；回传以每绑定独立凭据认证（4.4） | **仅结构隔离**：同 OS 账号下 connector 被攻破的影响不保证限于本空间（B5），不得表述为安全边界；runtime 插件关停（2.4）只是收敛 OV 出口，不是禁止任意网络/文件访问的安全沙箱 |
-| B3 | 实例 ↔ 实例 | 独立进程、dataDir、SQLite 账本、workspace、端口、进程环境（2.2、2.3）；绑定校验含各实例 dataDir/workspace/状态目录真实路径不交叠核对（4.2a） | 结构隔离强；同 OS 账号下非硬边界（B5），正式多用户须独立容器/OS 账号才升级为安全隔离（0.3） |
-| B4 | 实例 ↔ OV 记忆 | 每实例一份 ovConfig、一个认证 OV 用户；记忆唯一出口是 daemon 的实例身份连接，runtime 自带 OV 插件被关停（2.4） | 客户端侧成立；**服务端 ACL 强制强度未核实**——本契约最弱一环 |
+| B3 | 实例 ↔ 实例 | 独立进程、dataDir、SQLite 账本、workspace、端口、进程环境（2.2、2.3）；绑定校验含各实例 dataDir/workspace/状态目录真实路径不交叠核对（4.2a） | 结构隔离强；同 OS 账号下非硬边界（B5）；正式多用户的独立容器/OS 账号只是升级安全隔离的必要部署条件，不是已验证结论，须经 T8 等在目标部署实测通过后方可表述为安全隔离达成（0.3） |
+| B4 | 实例 ↔ OV 记忆 | 每实例一份 ovConfig、一个认证 OV 用户；记忆的正常工具路径是 daemon 的实例身份连接，runtime 自带 OV 插件被关停（2.4，工具路径收敛，非出口封锁） | 客户端侧成立；**服务端 ACL 强制强度未核实**——本契约最弱一环 |
 | B5 | 宿主机 OS 域 | 全部实例与平台同机同 OS 账号运行 | **无隔离**：OS 账号可读全部 dataDir 与 ovConfig；本课程部署接受此现实，报告须如实写明，不得表述为多租户安全隔离 |
 | B6 | 运营 ↔ 空间 | 运营只出第 5 节聚合；无内容通道（#30/#63） | 接口白名单口径，随实现逐项加字段 |
 | B7 | 旧 Gateway ↔ 一切空间 | 全局通道、无空间概念（#60 第 2 节） | **不构成隔离**；只许第 7 节受控形态存在 |
@@ -218,11 +220,11 @@
 
 ## 10. 决策点（E1–E6 已确认）
 
-确认来源：用户于 **2026-12-01** 正式确认 E1–E6 全部按推荐值定稿（确认经本 PR 的回评评论留痕）。以下每条标注「已确认（2026-12-01）」，不再是待确认推荐。
+确认依据（与推荐来源严格区分）：E1–E6 的**推荐值**最初由第一轮 CR（review 6116505324）给出，该 CR 本身只是建议，不构成用户确认；**正式确认是用户本人的独立行为**——2026-12-01，用户在与本项目助手的对话中被逐项征询后，明确点选并以文字复述「E1–E6 按推荐值正式确认」。该确认已记入项目长期记录，并经本 PR 的回评评论留痕，可据此复核；本文据此标注「已确认（2026-12-01）」，依据不在 CR，而在用户的上述确认行为本身。
 
 - E1 绑定粒度【已确认（2026-12-01）】：一空间一实例。备选「多空间共用实例 + 平台过滤」已论证不成立（0.2）。**#60 的 D1 与 E1 同题，随 E1 一并确认**；其余 D 点不受影响。
 - E2 OV 账号粒度【已确认（2026-12-01）】：优先一空间一个 OV **account + user**。附带条件：课程环境若只具备同 account 条件，限受控演示，且须先验证服务端 ACL（T15）与 resources 共享面（T16），不得在未验证时表述为记忆安全隔离。
-- E3 部署隔离分层【已确认（2026-12-01）】：课程演示接受同机同 OS 账号部署，按**结构隔离**如实表述并显式写入残余风险（0.3）；正式多用户环境采用独立容器或独立系统账号，方按安全隔离表述。
+- E3 部署隔离分层【已确认（2026-12-01）】：课程演示接受同机同 OS 账号部署，按**结构隔离**如实表述并显式写入残余风险（0.3）；正式多用户环境采用独立容器或独立系统账号作为必要部署条件，安全隔离的表述须以第 8 节相关测试在目标部署实测通过为据（0.3），部署分离本身不等同已验证的安全隔离。
 - E4 旧 Gateway 授权范围【已确认（2026-12-01）】：默认关闭，仅在独立演示环境显式启用（第 7 节）；种子空间不默认视为授权，逐空间单独显式授权。
 - E5 connector 进程粒度【已确认（2026-12-01）】：每空间一个独立 connector 进程（与 Core 的子进程生命周期模型一致）。
 - E6 绑定 provisioning 方式【已确认（2026-12-01）】：实例人工创建，平台负责绑定和校验，不经手运行时凭据（4.2、4.3）；课程阶段不实现自动创建容器/实例的管理系统（第 9 节）。平台自动建实例（代写 config、代建 ovConfig）涉及宿主写权限与凭据经手，与 4.3 冲突，不做。
@@ -235,7 +237,7 @@
 - scheduler 每实例配置与改后重启生效：`superagent/docs/scheduler.md`。
 - OV 连接与身份头、`authenticate()` 调 `/api/v1/system/status` 仅返回 `result.user`、user/account 字段只是提示：`superagent/packages/daemon/src/ov-connection.mjs`（两基线逐字节一致）；观测面无身份端点：`superagent/packages/daemon/src/http-api.mjs`。
 - 以实例 OV 身份对话、私有 inbox 与 account 共享 resources 根之区分、错误码映射：`superagent/packages/daemon/src/ov-tools.mjs`（文件头与 OV_DEFAULT_PARENT 注释、toolError）。
-- runtime 自带 OV 插件关停（记忆唯一出口）：`superagent/packages/daemon/src/ov-isolation.mjs`（两基线逐字节一致）；记忆目录与偏好归属口径：`superagent/packages/daemon/agent/openviking.md`。
+- runtime 自带 OV 插件关停（记忆正常工具路径收敛，非出口封锁）：`superagent/packages/daemon/src/ov-isolation.mjs`（两基线逐字节一致）；记忆目录与偏好归属口径：`superagent/packages/daemon/agent/openviking.md`。
 - ovConfig 连接配置的保存权限口径：`superagent/docs/installation-reference.md`。
 - 观测面 loopback 只读：`superagent/packages/daemon/src/http-api.mjs`（承 #60 5.6）。
 - 平台现状：全局 vika 配置 `src/main/resources/vika.properties`；员工 `vika_instance` 字段（`src/main/java/com/auv/dep/entity/DigitalEmployee.java` 等）；空间口径与运营聚合 `src/main/java/com/auv/dep/service/impl/OpsServiceImpl.java` 及 PR #67。
