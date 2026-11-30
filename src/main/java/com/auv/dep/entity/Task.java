@@ -1,0 +1,75 @@
+package com.auv.dep.entity;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+
+import java.util.Date;
+
+/** 协作任务，对应 task 表 */
+public class Task {
+    private Integer id;
+    private String title;
+    private String content;
+    /** 优先级：高 / 中 / 低 */
+    private String priority;
+    /** 状态：待派发 / 待接单 / 执行中 / 待审核 / 已完成 */
+    private String status;
+    private Integer creatorId;
+    private Integer assigneeId;
+    /** 本任务需要的技能，Router 派单依据之一 */
+    private String requiredSkill;
+    private String deliverable;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date deadline;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date createTime;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date finishTime;
+    /** 验收结算后的综合绩效分，未结算为 null */
+    private Double score;
+    /** 打回次数（绩效「质量」维度依据） */
+    private Integer rejectCount;
+    /** 转交次数（绩效「合规」维度依据） */
+    private Integer transferCount;
+
+    // 展示字段（联表查询填充，非表列）
+    private String creatorName;
+    private String assigneeName;
+    private String assigneeRole;
+
+    public Integer getId() { return id; }
+    public void setId(Integer id) { this.id = id; }
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+    public String getContent() { return content; }
+    public void setContent(String content) { this.content = content; }
+    public String getPriority() { return priority; }
+    public void setPriority(String priority) { this.priority = priority; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public Integer getCreatorId() { return creatorId; }
+    public void setCreatorId(Integer creatorId) { this.creatorId = creatorId; }
+    public Integer getAssigneeId() { return assigneeId; }
+    public void setAssigneeId(Integer assigneeId) { this.assigneeId = assigneeId; }
+    public String getRequiredSkill() { return requiredSkill; }
+    public void setRequiredSkill(String requiredSkill) { this.requiredSkill = requiredSkill; }
+    public String getDeliverable() { return deliverable; }
+    public void setDeliverable(String deliverable) { this.deliverable = deliverable; }
+    public Date getDeadline() { return deadline; }
+    public void setDeadline(Date deadline) { this.deadline = deadline; }
+    public Date getCreateTime() { return createTime; }
+    public void setCreateTime(Date createTime) { this.createTime = createTime; }
+    public Date getFinishTime() { return finishTime; }
+    public void setFinishTime(Date finishTime) { this.finishTime = finishTime; }
+    public Double getScore() { return score; }
+    public void setScore(Double score) { this.score = score; }
+    public Integer getRejectCount() { return rejectCount; }
+    public void setRejectCount(Integer rejectCount) { this.rejectCount = rejectCount; }
+    public Integer getTransferCount() { return transferCount; }
+    public void setTransferCount(Integer transferCount) { this.transferCount = transferCount; }
+    public String getCreatorName() { return creatorName; }
+    public void setCreatorName(String creatorName) { this.creatorName = creatorName; }
+    public String getAssigneeName() { return assigneeName; }
+    public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
+    public String getAssigneeRole() { return assigneeRole; }
+    public void setAssigneeRole(String assigneeRole) { this.assigneeRole = assigneeRole; }
+}

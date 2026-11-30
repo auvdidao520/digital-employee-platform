@@ -1,0 +1,91 @@
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<c:set var="ctx" value="${pageContext.request.contextPath}"/>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务协作 · 数字员工平台</title>
+<link rel="stylesheet" href="${ctx}/assets/style.css">
+<style>.filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.filters button{border:1px solid var(--line);background:var(--card);padding:6px 14px;border-radius:999px;cursor:pointer;font-size:13px}
+.filters button.on{background:var(--ink);color:#f3ecd9}
+.pub{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.pub .field{margin-top:0}.pub input,.pub select,.pub textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:#fff}
+.mini{border:1px solid var(--line);background:var(--card);padding:4px 12px;border-radius:7px;cursor:pointer;font-size:12.5px}
+.mini:hover{background:#faf6ec}</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>数字员工平台</h1><p>协作 · 绩效 · 闭环</p></div>
+  <nav class="nav">
+    <a href="${ctx}/dashboard">总览看板</a><a href="${ctx}/task/list" class="active">任务协作</a>
+    <a href="${ctx}/employee/list">数字员工</a>
+    <a href="${ctx}/performance">绩效看板</a><a href="${ctx}/rules">规则配置</a><a href="${ctx}/logout">退出登录</a>
+  </nav>
+  <div class="side-foot">员工原型：OVSA<br>Router 派单 · Worker 执行 · 绩效回流</div>
+</aside>
+<main class="main">
+  <div class="topbar"><div><h2>任务协作</h2><div class="sub">点任务标题下钻，看 Worker 的完整执行过程</div></div>
+  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="panel"><h3>发布任务</h3>
+    <form class="pub" id="pubForm">
+      <div class="field"><label>标题</label><input id="pTitle" required></div>
+      <div class="field"><label>优先级</label><select id="pPriority"><option>高</option><option selected>中</option><option>低</option></select></div>
+      <div class="field"><label>所需技能</label><input id="pSkill" placeholder="如：客服话术"></div>
+      <div class="field" style="grid-column:span 2"><label>任务说明</label><input id="pContent"></div>
+      <div class="field"><label>截止时间</label><input id="pDeadline" type="datetime-local"></div>
+      <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" type="submit">发布并自动派单</button></div>
+    </form>
+  </div>
+  <div class="filters" id="filters"></div>
+  <div class="panel"><table>
+    <thead><tr><th>任务</th><th>优先级</th><th>负责员工</th><th>状态</th><th>截止</th><th>得分</th><th>操作</th></tr></thead>
+    <tbody id="taskBody"></tbody></table></div>
+</main>
+<script>
+const CTX = "${ctx}";
+const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
+const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
+let cur = "全部", tasks = [];
+function renderFilters() {
+  filters.innerHTML = STATUSES.map(s =>
+    `<button class="\${s === cur ? "on" : ""}" onclick="cur='\${s}';renderFilters();render()">\${s}</button>`).join("");
+}
+function render() {
+  const rows = tasks.filter(t => cur === "全部" || t.status === cur);
+  taskBody.innerHTML = rows.map(t =>
+    `<tr><td><a class="link" href="${ctx}/task/detail/\${t.id}">\${t.title}</a></td><td>\${t.priority}</td>` +
+    `<td>\${t.assigneeName ?? "待 Router 派单"}</td><td><span class="tag \${STATUS_CLASS[t.status]}">\${t.status}</span></td>` +
+    `<td>\${t.deadline ?? "—"}</td><td>\${t.score ?? "—"}</td>` +
+    `<td>\${t.status === "待派发" ? `<button class="mini" onclick="dispatch(\${t.id})">Router 派单</button>` : ""}</td></tr>`).join("") ||
+    `<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
+}
+function load() {
+  fetch(CTX + "/api/tasks").then(r => r.json()).then(res => { tasks = res.data; render(); });
+}
+function dispatch(id) {
+  fetch(CTX + "/api/tasks/" + id + "/dispatch", { method: "POST" })
+    .then(r => r.json()).then(res => {
+      if (res.code !== 0) { alert(res.msg); return; }
+      alert(res.data.reason); load();
+    });
+}
+pubForm.onsubmit = ev => {
+  ev.preventDefault();
+  const body = { title: pTitle.value, content: pContent.value, priority: pPriority.value,
+                 requiredSkill: pSkill.value,
+                 deadline: pDeadline.value ? new Date(pDeadline.value).toISOString() : null };
+  fetch(CTX + "/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) }).then(r => r.json()).then(res => {
+      if (res.code !== 0) { alert(res.msg); return; }
+      // 发布后立即 Router 自动派单，演示完整链路
+      fetch(CTX + "/api/tasks/" + res.data.id + "/dispatch", { method: "POST" })
+        .then(r => r.json()).then(d => { if (d.code === 0) alert(d.data.reason); pubForm.reset(); load(); });
+    });
+};
+renderFilters(); load();
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<c:set var="ctx" value="${pageContext.request.contextPath}"/>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 数字员工协作与绩效平台</title>
+<link rel="stylesheet" href="${ctx}/assets/style.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="brand">DIGITAL EMPLOYEE PLATFORM</div>
+  <h1>数字员工任务协作<br>与绩效评估平台</h1>
+  <form method="post" action="${ctx}/login">
+    <div class="field"><label>账号</label><input name="username" required placeholder="请输入账号"></div>
+    <div class="field"><label>密码</label><input name="password" type="password" required placeholder="请输入密码"></div>
+    <c:if test="${not empty error}">
+      <p style="color:var(--red);font-size:13px;margin-top:12px;text-align:center">${error}</p>
+    </c:if>
+    <button class="btn" type="submit">登 录</button>
+  </form>
+  <div class="login-tip">默认账号 admin / 123456（种子数据，可在 sys_user 表修改）</div>
+</div>
+</body>
+</html>

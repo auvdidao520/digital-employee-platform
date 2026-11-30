@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.TaskMapper">
+    <sql id="cols">
+        t.id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
+        t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
+        t.score, t.reject_count, t.transfer_count,
+        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role
+    </sql>
+    <sql id="joins">
+        FROM task t
+        LEFT JOIN sys_user u ON u.id = t.creator_id
+        LEFT JOIN digital_employee e ON e.id = t.assignee_id
+    </sql>
+    <select id="findList" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        <where>
+            <if test="status != null and status != ''">AND t.status = #{status}</if>
+            <if test="employeeId != null">AND t.assignee_id = #{employeeId}</if>
+        </where>
+        ORDER BY t.id DESC
+    </select>
+    <select id="findById" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/> WHERE t.id = #{id}
+    </select>
+    <insert id="insert" parameterType="Task" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO task (title, content, priority, status, creator_id, assignee_id,
+                          required_skill, deliverable, deadline, reject_count, transfer_count)
+        VALUES (#{title}, #{content}, #{priority}, #{status}, #{creatorId}, #{assigneeId},
+                #{requiredSkill}, #{deliverable}, #{deadline},
+                IFNULL(#{rejectCount}, 0), IFNULL(#{transferCount}, 0))
+    </insert>
+    <update id="update" parameterType="Task">
+        UPDATE task
+        <set>
+            <if test="title != null">title = #{title},</if>
+            <if test="content != null">content = #{content},</if>
+            <if test="priority != null">priority = #{priority},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="assigneeId != null">assignee_id = #{assigneeId},</if>
+            <if test="requiredSkill != null">required_skill = #{requiredSkill},</if>
+            <if test="deliverable != null">deliverable = #{deliverable},</if>
+            <if test="deadline != null">deadline = #{deadline},</if>
+            <if test="finishTime != null">finish_time = #{finishTime},</if>
+            <if test="score != null">score = #{score},</if>
+            <if test="rejectCount != null">reject_count = #{rejectCount},</if>
+            <if test="transferCount != null">transfer_count = #{transferCount},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+    <select id="countAll" resultType="int">SELECT COUNT(*) FROM task</select>
+    <select id="countByStatus" resultType="int">
+        SELECT COUNT(*) FROM task WHERE status = #{status}
+    </select>
+    <select id="countGroupByStatus" resultType="java.util.HashMap">
+        SELECT status AS status, COUNT(*) AS cnt FROM task GROUP BY status
+    </select>
+    <select id="findRecent" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        ORDER BY t.create_time DESC, t.id DESC LIMIT #{limit}
+    </select>
+</mapper>
