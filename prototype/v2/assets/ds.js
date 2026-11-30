@@ -1,11 +1,33 @@
 /* 设计系统 v2 共享助手（Issue #71 原型）
-   安全渲染：所有数据经 h() 以 textContent 写入，禁止把数据插值进 innerHTML。
+   安全渲染范围（不夸大）：h() 的安全承诺只限两点——数据文本一律以文本节点
+   （textContent）写入，不进 innerHTML；属性只接受可信静态属性，事件属性与
+   URL 属性按下述规则收紧。其余属性仍按调用方传入原样设置，调用方不得把
+   用户可控数据放进属性。
    本文件与全部 v2 原型页的数据均为模拟数据，不接真实接口。 */
 (function () {
   "use strict";
 
-  /* h(tag, attrs, ...children)：DOM 构建器。children 为字符串时走 textContent；
-     attrs 支持 class、text、onclick、dataset、style 对象与任意属性。 */
+  /* URL 属性允许范围：相对路径/查询/# 片段，或 https:// 绝对地址。
+     其余一律拒绝：javascript:/data:/http: 等协议、// 协议相对地址、
+     以及用空白/控制字符混淆的协议名。 */
+  var URL_ATTRS = { href: 1, src: 1, action: 1, formaction: 1, poster: 1, cite: 1, background: 1, "xlink:href": 1 };
+  function isSafeUrl(v) {
+    var s = String(v).replace(/[\t\r\n]/g, "").replace(/^[\u0000-\u0020]+/, "");
+    if (!s) return false;
+    if (s.charAt(0) === "#") return true;
+    if (s.indexOf("//") === 0) return false;
+    var m = /^([a-zA-Z][a-zA-Z0-9+.\-]*):/.exec(s);
+    if (m) return m[1].toLowerCase() === "https";
+    return true;
+  }
+  function rejectAttr(k, v) {
+    if (window.console && console.warn) console.warn("[ds] 已拒绝不安全属性", k, "=", v);
+  }
+
+  /* h(tag, attrs, ...children)：DOM 构建器。children 为字符串时走文本节点；
+     attrs 支持 class、text、dataset 与可信静态属性。事件属性（on*）只接受
+     函数（走 addEventListener），字符串等非函数值一律拒绝，不落 setAttribute；
+     URL 属性（href/src 等）只接受 isSafeUrl 允许的范围，其余拒绝。 */
   function h(tag, attrs) {
     var el = document.createElement(tag);
     attrs = attrs || {};
@@ -15,8 +37,12 @@
       if (k === "class") el.className = v;
       else if (k === "text") el.textContent = v;
       else if (k === "html") { /* 禁止：原型内不提供 HTML 注入通道 */ }
-      else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), v);
+      else if (k.indexOf("on") === 0) {
+        if (typeof v === "function") el.addEventListener(k.slice(2), v);
+        else rejectAttr(k, v);
+      }
       else if (k === "dataset") Object.keys(v).forEach(function (d) { el.dataset[d] = v[d]; });
+      else if (URL_ATTRS[k]) { if (isSafeUrl(v)) el.setAttribute(k, v); else rejectAttr(k, v); }
       else el.setAttribute(k, v);
     });
     for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
@@ -43,16 +69,19 @@
   function agentTag(st) { return h("span", { "class": "tag " + (AGENT_CLASS[st] || "t-pending"), text: st }); }
 
   /* ---------- 来源标签（与状态分开成组，见规范 2c / 2g） ----------
-     platform 平台内执行 / sim 平台模拟 / vika 旧适配同步 / native 原生工单 / none 未接入 */
+     platform 平台内执行 / sim 平台模拟 / vika 旧适配同步 / native 原生工单 / none 未接入
+     未知 kind 一律落 unknown「未知 / 未确认」，不得默认归入 platform，
+     否则会把真实来源不明的记录误标成平台内执行。 */
   var SRC = {
     platform: { cls: "src", icon: "server", label: "平台内执行" },
     sim: { cls: "src src-sim", icon: "flask-conical", label: "平台模拟" },
     vika: { cls: "src src-vika", icon: "refresh-cw", label: "Vika 同步 · 旧适配" },
     native: { cls: "src src-native", icon: "ticket", label: "Vika 原生工单" },
-    none: { cls: "src src-none", icon: "unplug", label: "未接入" }
+    none: { cls: "src src-none", icon: "unplug", label: "未接入" },
+    unknown: { cls: "src src-unknown", icon: "circle-help", label: "未知 / 未确认" }
   };
   function srcTag(kind, extra) {
-    var s = SRC[kind] || SRC.platform;
+    var s = SRC[kind] || SRC.unknown;
     return h("span", { "class": s.cls }, icon(s.icon), extra ? s.label + " " + extra : s.label);
   }
 

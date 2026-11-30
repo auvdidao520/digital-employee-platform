@@ -102,6 +102,7 @@ a.link:hover{color:var(--accent)}
 .src-vika{background:var(--indigo-bg);border-color:transparent;color:var(--indigo-ink)}
 .src-native{border-color:rgba(0,113,227,.45);color:var(--accent);background:var(--surface)}
 .src-none{border-style:dashed;color:var(--faint)}
+.src-unknown{border-style:dashed;color:var(--muted);background:var(--surface-muted)}
 
 /* ---------- 头像（统一基础类） ---------- */
 .avatar{border-radius:50%;background:var(--accent-soft);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;flex:none}
