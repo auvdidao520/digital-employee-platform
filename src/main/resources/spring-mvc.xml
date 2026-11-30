@@ -32,7 +32,10 @@
             <mvc:exclude-mapping path="/login"/>
             <mvc:exclude-mapping path="/register"/>
             <mvc:exclude-mapping path="/assets/**"/>
-            <bean class="com.auv.dep.interceptor.LoginInterceptor"/>
+            <!-- sysUserMapper 在根上下文（spring.xml）定义，子上下文按名引用父上下文 bean -->
+            <bean class="com.auv.dep.interceptor.LoginInterceptor">
+                <property name="sysUserMapper" ref="sysUserMapper"/>
+            </bean>
         </mvc:interceptor>
         <!-- 运营拦截器：/ops 分区页与 /api/ops/** 仅平台运营管理员可达（Issue #30），声明在登录拦截之后 -->
         <mvc:interceptor>
@@ -40,6 +43,19 @@
             <mvc:mapping path="/ops/**"/>
             <mvc:mapping path="/api/ops/**"/>
             <bean class="com.auv.dep.interceptor.OpsInterceptor"/>
+        </mvc:interceptor>
+        <!-- 业务面拦截器（Issue #63）：运营管理员不得进入业务面，与运营拦截器互为镜像。
+             覆盖全部路径并排除运营面与登录/注册/退出/静态资源，新增业务路由自动纳入隔离 -->
+        <mvc:interceptor>
+            <mvc:mapping path="/**"/>
+            <mvc:exclude-mapping path="/login"/>
+            <mvc:exclude-mapping path="/register"/>
+            <mvc:exclude-mapping path="/logout"/>
+            <mvc:exclude-mapping path="/ops"/>
+            <mvc:exclude-mapping path="/ops/**"/>
+            <mvc:exclude-mapping path="/api/ops/**"/>
+            <mvc:exclude-mapping path="/assets/**"/>
+            <bean class="com.auv.dep.interceptor.BusinessAccessInterceptor"/>
         </mvc:interceptor>
     </mvc:interceptors>
 </beans>
