@@ -4,10 +4,11 @@ import com.auv.dep.entity.KnowledgeEntry;
 import com.auv.dep.service.KnowledgeService;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -18,23 +19,19 @@ import static org.junit.Assert.fail;
 /**
  * 知识库冒烟（总纲 #32 PR-C）：种子口径、分类筛选与关键词搜索、手动新增、
  * 已完成任务沉淀（来源字段齐全）、未完成任务沉淀被拒绝。
- * 注意：会删除并重建项目根目录下 data/dep.db（与既有冒烟测试一致）。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class KnowledgeSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
     private static KnowledgeService knowledgeService;
 
     @BeforeClass
     public static void startFresh() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
-        }
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
         knowledgeService = ctx.getBean(KnowledgeService.class);
     }
 

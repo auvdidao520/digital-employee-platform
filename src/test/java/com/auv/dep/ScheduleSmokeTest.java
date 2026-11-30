@@ -7,10 +7,11 @@ import com.auv.dep.service.ScheduleService;
 import com.auv.dep.service.TaskService;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
@@ -25,9 +26,12 @@ import static org.junit.Assert.fail;
 /**
  * 定时任务冒烟（总纲 #32 PR-B）：真实 Spring + MyBatis + SQLite 链路——
  * 预设归一与下次执行计算、非法 cron 拦截、到期触发走既有派单链路并留执行历史、停用不触发。
- * 注意：会删除并重建项目根目录下 data/dep.db（与既有冒烟测试一致）。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class ScheduleSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
     private static ScheduleService scheduleService;
@@ -36,14 +40,7 @@ public class ScheduleSmokeTest {
 
     @BeforeClass
     public static void startFresh() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
-        }
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
         scheduleService = ctx.getBean(ScheduleService.class);
         taskService = ctx.getBean(TaskService.class);
         scheduleMapper = ctx.getBean(ScheduledTaskMapper.class);
