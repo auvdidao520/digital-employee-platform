@@ -64,9 +64,13 @@
   </section>
 </div>
 <div class="toast" id="toast"></div>
+<%-- 服务端值只经隐藏 DOM 节点传递，脚本以 textContent 读取真实字符串：
+     fn:escapeXml 是 HTML 上下文转义，不能当 JavaScript 字符串编码使用（CR #75-2） --%>
+<span id="bootCtx" hidden>${fn:escapeXml(ctx)}</span>
+<span id="bootMe" hidden>${fn:escapeXml(sessionScope.loginUser.realName)}</span>
 <script>
-const CTX = "${ctx}";
-const ME = "${fn:escapeXml(sessionScope.loginUser.realName)}";
+const CTX = document.getElementById("bootCtx").textContent;
+const ME = document.getElementById("bootMe").textContent;
 const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
 let currentId = null, currentTask = null, homeMode = true;

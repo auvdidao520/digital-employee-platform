@@ -56,6 +56,7 @@
 const CTX = "${ctx}";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let curCategory = "", curKeyword = "";
+// 转义边界：srcLine 是可信构建器（用户字段在内部逐个 esc），调用处禁止再整体 esc（CR #75-2）
 function srcLine(e) {
   if (e.sourceType === "任务沉淀") return "任务沉淀" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "") + (e.sourceTaskTitle ? " · 任务「" + esc(e.sourceTaskTitle) + "」" : "");
   if (e.sourceType === "Vika 回流") return "来源 Vika" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "");
@@ -82,7 +83,7 @@ function load() {
       <div class="kb-card" onclick="showDetail(\${esc(e.id)})">
         <span class="tag t-doing">\${esc(e.category || "未分类")}</span>
         <h4>\${esc(e.title)}</h4><p>\${esc(e.content || "")}</p>
-        <div class="kb-src">\${esc(srcLine(e))} · 更新于 \${esc(e.updateTime || "")}</div>
+        <div class="kb-src">\${srcLine(e)} · 更新于 \${esc(e.updateTime || "")}</div>
       </div>`).join("") : '<div class="kb-card"><h4>暂无条目</h4><p>换个分类或关键词试试。</p></div>';
     icons(kbGrid); reveal(document);
   });

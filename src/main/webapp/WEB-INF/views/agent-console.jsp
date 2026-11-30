@@ -58,7 +58,7 @@ function load() {
       </div></div>
     <div class="panel rv">
       <div class="agent-head"><span class="agent-avatar" style="width:52px;height:52px;font-size:20px">\${esc(e.name.slice(0, 1))}</span>
-        <div><b style="font-size:17px">\${esc(e.name)}</b><span>\${esc(e.roleType)}智能体 · Vika：\${esc(e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定（平台内流转）")}</span></div>
+        <div><b style="font-size:17px">\${esc(e.name)}</b><span>\${esc(e.roleType)}智能体 · Vika：\${e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定（平台内流转）"}</span></div>
         <span class="tag \${esc(STATUS_TAG[e.agentStatus] || "t-pending")}" style="font-size:13px;padding:5px 14px">\${esc(e.agentStatus)}</span></div>
       <div class="skill-tags">\${(e.skills || "").split(",").filter(Boolean).map(s => `<span class="skill-tag">\${esc(s)}</span>`).join("")}</div>
       <div class="agent-stats">

@@ -52,6 +52,8 @@ function ensureCharts() {
   if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
 }
 let deltas = {};
+// 转义边界：deltaHtml 返回的是可信标记（结构为代码常量、仅插值数字名次差），调用处禁止再 esc，
+// 否则标签会被转义成文字；用户数据（姓名/岗位等）才走 esc（CR #75-2）
 function deltaHtml(id) {
   const d = deltas[id];
   if (d == null) return '<span class="delta flat">—</span>';
@@ -64,7 +66,7 @@ function dimCell(v) {
 }
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
-    `<tr class="\${esc(e.employeeId === selId ? "sel" : "")}" style="cursor:pointer" onclick="pick(\${esc(e.employeeId)})"><td>\${esc(i + 1)}\${esc(deltaHtml(e.employeeId))}</td><td><b>\${esc(e.employeeName)}</b></td><td>\${esc(e.employeeRole)}</td>` +
+    `<tr class="\${esc(e.employeeId === selId ? "sel" : "")}" style="cursor:pointer" onclick="pick(\${esc(e.employeeId)})"><td>\${esc(i + 1)}\${deltaHtml(e.employeeId)}</td><td><b>\${esc(e.employeeName)}</b></td><td>\${esc(e.employeeRole)}</td>` +
     dimCell(e.qualityScore) + dimCell(e.efficiencyScore) + dimCell(e.businessScore) + dimCell(e.complianceScore) + dimCell(e.costScore) +
     `<td><b style="color:var(--accent)">\${esc(e.totalScore)}</b></td></tr>`).join("");
   requestAnimationFrame(() => requestAnimationFrame(() => {

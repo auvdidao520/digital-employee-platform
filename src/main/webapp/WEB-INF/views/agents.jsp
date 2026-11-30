@@ -75,7 +75,7 @@ function load() {
           <div><b>\${esc(e.totalTasks)}</b><span>累计完成</span></div>
           <div><b>\${esc(e.avgScore)}</b><span>平均绩效</span></div>
         </div>
-        <div class="agent-cfgline">Vika：\${esc(e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定")}<br>
+        <div class="agent-cfgline">Vika：\${e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定"}<br>
         工具 \${esc(tools.length)} 个 · 长期记忆 \${esc(c.memoryEnabled ? "开启" : "关闭")} · 并发上限 \${esc(c.concurrencyLimit)} · 每日上限 \${esc(c.dailyTaskLimit)}</div>
         <div class="actions">
           <a class="btn" style="padding:6px 16px;font-size:13px" href="${ctx}/agent/console/\${esc(e.id)}"><i data-lucide="settings-2"></i>控制台</a>
