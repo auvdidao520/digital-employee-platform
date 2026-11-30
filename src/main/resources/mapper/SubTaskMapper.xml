@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.SubTaskMapper">
+    <select id="findByTaskId" resultType="SubTask">
+        SELECT id, task_id, name, done, sort_no FROM sub_task
+        WHERE task_id = #{taskId} ORDER BY sort_no, id
+    </select>
+    <insert id="insert" parameterType="SubTask" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sub_task (task_id, name, done, sort_no)
+        VALUES (#{taskId}, #{name}, #{done}, #{sortNo})
+    </insert>
+</mapper>

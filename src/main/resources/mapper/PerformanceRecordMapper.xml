@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.PerformanceRecordMapper">
+    <insert id="insert" parameterType="PerformanceRecord" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO performance_record (task_id, employee_id, quality_score, efficiency_score,
+                                        business_score, compliance_score, cost_score, total_score)
+        VALUES (#{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
+                #{businessScore}, #{complianceScore}, #{costScore}, #{totalScore})
+    </insert>
+    <select id="findByTaskId" resultType="PerformanceRecord">
+        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+               compliance_score, cost_score, total_score, create_time
+        FROM performance_record WHERE task_id = #{taskId} ORDER BY id DESC LIMIT 1
+    </select>
+    <select id="findRanking" resultType="com.auv.dep.vo.RankingVO">
+        SELECT e.id AS employee_id, e.name AS employee_name, e.role_type AS employee_role,
+               pr.quality_score, pr.efficiency_score, pr.business_score,
+               pr.compliance_score, pr.cost_score, pr.total_score
+        FROM digital_employee e
+        JOIN performance_record pr ON pr.id = (
+            SELECT id FROM performance_record WHERE employee_id = e.id ORDER BY id DESC LIMIT 1)
+        WHERE e.status != '停用'
+        ORDER BY pr.total_score DESC
+    </select>
+    <select id="findByEmployeeId" resultType="PerformanceRecord">
+        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+               compliance_score, cost_score, total_score, create_time
+        FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id
+    </select>
+    <select id="findLatestByEmployeeId" resultType="PerformanceRecord">
+        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+               compliance_score, cost_score, total_score, create_time
+        FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id DESC LIMIT 1
+    </select>
+</mapper>

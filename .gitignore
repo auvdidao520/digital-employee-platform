@@ -1,11 +1,4 @@
 target/
 *.class
-*.jar
-*.war
 .idea/
 *.iml
-.settings/
-.classpath
-.project
-.DS_Store
-logs/

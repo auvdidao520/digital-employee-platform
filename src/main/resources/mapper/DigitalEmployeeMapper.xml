@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.DigitalEmployeeMapper">
+    <select id="findAll" resultType="DigitalEmployee">
+        SELECT id, name, role_type, skills, status, base_model, total_tasks, avg_score, create_time
+        FROM digital_employee ORDER BY id
+    </select>
+    <select id="findById" resultType="DigitalEmployee">
+        SELECT id, name, role_type, skills, status, base_model, total_tasks, avg_score, create_time
+        FROM digital_employee WHERE id = #{id}
+    </select>
+    <insert id="insert" parameterType="DigitalEmployee" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO digital_employee (name, role_type, skills, status, base_model, total_tasks, avg_score)
+        VALUES (#{name}, #{roleType}, #{skills}, #{status}, #{baseModel},
+                IFNULL(#{totalTasks}, 0), IFNULL(#{avgScore}, 0))
+    </insert>
+    <update id="update" parameterType="DigitalEmployee">
+        UPDATE digital_employee
+        <set>
+            <if test="name != null">name = #{name},</if>
+            <if test="roleType != null">role_type = #{roleType},</if>
+            <if test="skills != null">skills = #{skills},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="baseModel != null">base_model = #{baseModel},</if>
+            <if test="totalTasks != null">total_tasks = #{totalTasks},</if>
+            <if test="avgScore != null">avg_score = #{avgScore},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+    <delete id="deleteById">
+        DELETE FROM digital_employee WHERE id = #{id}
+    </delete>
+    <select id="countAll" resultType="int">
+        SELECT COUNT(*) FROM digital_employee WHERE status != '停用'
+    </select>
+    <select id="avgOfAvgScore" resultType="java.lang.Double">
+        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE status != '停用'
+    </select>
+    <select id="countActiveTasks" resultType="int">
+        SELECT COUNT(*) FROM task
+        WHERE assignee_id = #{employeeId} AND status IN ('待接单', '执行中', '待审核')
+    </select>
+    <update id="refreshStats">
+        UPDATE digital_employee e
+        SET e.total_tasks = (SELECT COUNT(*) FROM task t
+                             WHERE t.assignee_id = e.id AND t.status = '已完成'),
+            e.avg_score = (SELECT ROUND(AVG(pr.total_score), 1) FROM performance_record pr
+                           WHERE pr.employee_id = e.id)
+        WHERE e.id = #{employeeId}
+    </update>
+</mapper>

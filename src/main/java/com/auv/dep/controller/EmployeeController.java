@@ -1,0 +1,58 @@
+package com.auv.dep.controller;
+
+import com.auv.dep.common.ApiResult;
+import com.auv.dep.entity.DigitalEmployee;
+import com.auv.dep.service.EmployeeService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseBody;
+
+@Controller
+public class EmployeeController {
+
+    @Autowired
+    private EmployeeService employeeService;
+
+    @GetMapping("/employee/list")
+    public String page() {
+        return "employees";
+    }
+
+    @GetMapping("/api/employees")
+    @ResponseBody
+    public ApiResult list() {
+        return ApiResult.ok(employeeService.list());
+    }
+
+    @GetMapping("/api/employees/{id}")
+    @ResponseBody
+    public ApiResult get(@PathVariable Integer id) {
+        DigitalEmployee employee = employeeService.get(id);
+        return employee == null ? ApiResult.fail("员工不存在：" + id) : ApiResult.ok(employee);
+    }
+
+    @PostMapping("/api/employees")
+    @ResponseBody
+    public ApiResult create(@RequestBody DigitalEmployee employee) {
+        return ApiResult.ok(employeeService.create(employee));
+    }
+
+    @PutMapping("/api/employees/{id}")
+    @ResponseBody
+    public ApiResult update(@PathVariable Integer id, @RequestBody DigitalEmployee employee) {
+        employee.setId(id);
+        return employeeService.update(employee) ? ApiResult.ok() : ApiResult.fail("更新失败");
+    }
+
+    @DeleteMapping("/api/employees/{id}")
+    @ResponseBody
+    public ApiResult delete(@PathVariable Integer id) {
+        return employeeService.delete(id) ? ApiResult.ok() : ApiResult.fail("删除失败");
+    }
+}
