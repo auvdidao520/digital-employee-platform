@@ -18,7 +18,7 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
-    <a href="${ctx}/employee/list"><i data-lucide="users"></i>数字员工</a>
+    <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
@@ -69,6 +69,7 @@ function load() {
       <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${t.content ?? ""}</p>
       <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${t.creatorName ?? "—"} · 优先级：\${t.priority} · 所需技能：\${t.requiredSkill ?? "—"} ·
       负责员工：\${t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单"}</p>
+      \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${t.assigneeName}</b> 执行 · <a class="link" href="${ctx}/agent/console/\${t.assigneeId}">进入智能体控制台</a></p>` : ""}
       <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${stageIdx * 25}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${i <= stageIdx ? "on" : ""}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">
@@ -84,6 +85,10 @@ function load() {
           <div class="actions"><button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/comments',{content:document.getElementById('inComment').value}).then(r=>{if(r.code!==0)alert(r.msg);load()})"><i data-lucide="send"></i>发送留言</button></div>
         </div>
         <div>
+          \${d.agentContext ? `<div class="panel"><h3>智能体执行上下文（配置快照）</h3>
+            <p style="font-size:13.5px;line-height:1.7">派单方式：\${d.agentContext.dispatchMode} · 工具：\${d.agentContext.tools}<br>
+            长期记忆：\${d.agentContext.memoryEnabled ? "开启" : "关闭"} · temperature：\${d.agentContext.temperature} · maxTokens：\${d.agentContext.maxTokens}<br>
+            历史上下文：\${d.agentContext.historyContext}</p></div>` : ""}
           <div class="panel"><h3>子任务</h3><ul class="check">
             \${d.subtasks.map(s => `<li class="\${s.done ? "done" : ""}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${s.name}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
           <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${t.deliverable ?? "尚未提交"}</p></div>

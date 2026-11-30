@@ -19,9 +19,10 @@ public class EmployeeController {
     @Autowired
     private EmployeeService employeeService;
 
+    /** 旧档案页已被智能体管理取代（Issue #24），保留旧路径重定向避免书签失效 */
     @GetMapping("/employee/list")
     public String page() {
-        return "employees";
+        return "redirect:/agent/list";
     }
 
     @GetMapping("/api/employees")

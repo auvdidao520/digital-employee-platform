@@ -26,6 +26,38 @@ CREATE TABLE IF NOT EXISTS digital_employee (
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 智能体运行配置（Issue #24，与 digital_employee 一对一）
+CREATE TABLE IF NOT EXISTS agent_config (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id      INT NOT NULL UNIQUE,
+    system_prompt    TEXT,
+    tools            VARCHAR(1000),
+    memory_enabled   INT          DEFAULT 1,
+    temperature      DECIMAL(3,2) DEFAULT 0.70,
+    max_tokens       INT          DEFAULT 2048,
+    concurrency_limit INT         DEFAULT 2,
+    daily_task_limit INT          DEFAULT 30,
+    update_time      DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 智能体执行上下文快照（Issue #24，任务分配时按当时配置生成，事后改配置不回改）
+CREATE TABLE IF NOT EXISTS agent_task_context (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id          INT NOT NULL UNIQUE,
+    employee_id      INT NOT NULL,
+    system_prompt    TEXT,
+    tools            VARCHAR(1000),
+    memory_enabled   INT,
+    temperature      DECIMAL(3,2),
+    max_tokens       INT,
+    concurrency_limit INT,
+    daily_task_limit INT,
+    dispatch_mode    VARCHAR(20),
+    history_context  TEXT,
+    execution_context TEXT,
+    create_time      DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 -- 协作任务（status：待派发 / 待接单 / 执行中 / 待审核 / 已完成）
 CREATE TABLE IF NOT EXISTS task (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

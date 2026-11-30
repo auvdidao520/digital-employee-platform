@@ -68,4 +68,14 @@
         SELECT <include refid="cols"/> <include refid="joins"/>
         ORDER BY t.create_time DESC, t.id DESC LIMIT #{limit}
     </select>
+    <select id="findByEmployeeId" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        WHERE t.assignee_id = #{employeeId}
+        ORDER BY t.id DESC
+    </select>
+    <select id="findRecentCompletedByEmployeeId" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        WHERE t.assignee_id = #{employeeId} AND t.status = '已完成'
+        ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
+    </select>
 </mapper>

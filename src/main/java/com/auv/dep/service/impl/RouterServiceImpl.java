@@ -6,6 +6,7 @@ import com.auv.dep.entity.TaskStep;
 import com.auv.dep.mapper.DigitalEmployeeMapper;
 import com.auv.dep.mapper.TaskMapper;
 import com.auv.dep.mapper.TaskStepMapper;
+import com.auv.dep.service.AgentService;
 import com.auv.dep.service.RouterService;
 import com.auv.dep.vo.DispatchResultVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,17 +35,21 @@ public class RouterServiceImpl implements RouterService {
     @Autowired
     private TaskStepMapper taskStepMapper;
 
+    @Autowired
+    private AgentService agentService;
+
     @Override
     @Transactional
     public DispatchResultVO dispatch(Task task) {
         List<DigitalEmployee> candidates = new ArrayList<>();
         for (DigitalEmployee e : employeeMapper.findAll()) {
-            if (!"停用".equals(e.getStatus())) {
+            // 智能体容量约束（Issue #24）：已停用、并发已满或今日已达上限的智能体不进候选
+            if (agentService.isAvailable(e, task.getId())) {
                 candidates.add(e);
             }
         }
         if (candidates.isEmpty()) {
-            throw new IllegalStateException("没有可派单的数字员工（全部停用）");
+            throw new IllegalStateException("没有可派单的数字员工（全部停用或已达并发/每日上限）");
         }
 
         DigitalEmployee best = null;
@@ -87,6 +92,9 @@ public class RouterServiceImpl implements RouterService {
         step.setTaskId(task.getId());
         step.setContent(reason);
         taskStepMapper.insert(step);
+
+        // 按得单智能体的当前配置生成执行上下文快照并留痕（Issue #24），后续执行以快照为准
+        agentService.saveContext(agentService.prepareContext(task, best, "Router 自动派单"));
 
         DispatchResultVO result = new DispatchResultVO();
         result.setEmployeeId(best.getId());

@@ -1,12 +1,16 @@
 package com.auv.dep.service.impl;
 
+import com.auv.dep.entity.AgentTaskContext;
+import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.Task;
 import com.auv.dep.entity.TaskComment;
 import com.auv.dep.entity.TaskStep;
+import com.auv.dep.mapper.DigitalEmployeeMapper;
 import com.auv.dep.mapper.SubTaskMapper;
 import com.auv.dep.mapper.TaskCommentMapper;
 import com.auv.dep.mapper.TaskMapper;
 import com.auv.dep.mapper.TaskStepMapper;
+import com.auv.dep.service.AgentService;
 import com.auv.dep.service.PerformanceService;
 import com.auv.dep.service.RouterService;
 import com.auv.dep.service.TaskService;
@@ -44,6 +48,12 @@ public class TaskServiceImpl implements TaskService {
     @Autowired
     private VikaDispatchService vikaDispatchService;
 
+    @Autowired
+    private DigitalEmployeeMapper employeeMapper;
+
+    @Autowired
+    private AgentService agentService;
+
     @Override
     public List<Task> list(String status, Integer employeeId) {
         return taskMapper.findList(status, employeeId);
@@ -61,6 +71,7 @@ public class TaskServiceImpl implements TaskService {
         vo.setSteps(taskStepMapper.findByTaskId(id));
         vo.setComments(taskCommentMapper.findByTaskId(id));
         vo.setPerformance(performanceService.recordOfTask(id));
+        vo.setAgentContext(agentService.contextOfTask(id));
         return vo;
     }
 
@@ -88,6 +99,23 @@ public class TaskServiceImpl implements TaskService {
         // 下发失败由适配层留痕降级，不影响派单结果
         vikaDispatchService.tryDispatch(taskId);
         return result;
+    }
+
+    @Override
+    public Task assign(Integer taskId, Integer employeeId) {
+        Task task = requireTask(taskId);
+        if (!"待派发".equals(task.getStatus())) {
+            throw new IllegalStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
+        }
+        DigitalEmployee employee = employeeMapper.findById(employeeId);
+        if (employee == null) {
+            throw new IllegalArgumentException("智能体不存在：" + employeeId);
+        }
+        // 原子段（独立事务）：容量校验 → 生成配置快照 → 更新负责人/状态 → 落快照与留痕；
+        // 本方法不包事务，提交后再走 Vika 下发，避免 HTTP 长调用占用连接（与 dispatch 同构）
+        agentService.assignAtomically(task, employee);
+        vikaDispatchService.tryDispatch(taskId);
+        return taskMapper.findById(taskId);
     }
 
     @Override
@@ -137,11 +165,18 @@ public class TaskServiceImpl implements TaskService {
                 if (newAssigneeId == null) {
                     throw new IllegalArgumentException("转交必须指定新负责人 newAssigneeId");
                 }
+                DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
+                if (newAssignee == null) {
+                    throw new IllegalArgumentException("智能体不存在：" + newAssigneeId);
+                }
+                // 转交同样受新智能体容量约束，并按其配置换新快照（Issue #24，随本事务一起提交）
+                AgentTaskContext transferCtx = agentService.prepareContext(task, newAssignee, "任务转交");
                 update.setStatus("待接单");
                 update.setAssigneeId(newAssigneeId);
                 update.setTransferCount((task.getTransferCount() == null ? 0 : task.getTransferCount()) + 1);
                 taskMapper.update(update);
-                addStep(taskId, "任务转交，新负责人 ID=" + newAssigneeId);
+                addStep(taskId, "任务转交，新负责人：" + newAssignee.getName());
+                agentService.saveContext(transferCtx);
                 break;
             default:
                 throw new IllegalArgumentException("未知操作：" + action);

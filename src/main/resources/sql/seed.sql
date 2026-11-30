@@ -7,11 +7,19 @@ INSERT INTO sys_user (id, username, password, real_name, role) VALUES
 
 -- 数字员工（vika_instance 为绑定的 Vika 实例标识：小研已绑定作演示，其余未绑定走平台内模拟流转）
 INSERT INTO digital_employee (id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score) VALUES
-(1, '小惟', '客服', '客服话术,群答疑,售后咨询', '忙碌', 'doubao-seed-1.6', NULL, 26, 88),
-(2, '阿播', '运营', '数据汇总,日报生成,活动运营', '忙碌', 'doubao-seed-1.6', NULL, 22, 87),
+(1, '小惟', '客服', '客服话术,群答疑,售后咨询', '空闲', 'doubao-seed-1.6', NULL, 26, 88),
+(2, '阿播', '运营', '数据汇总,日报生成,活动运营', '空闲', 'doubao-seed-1.6', NULL, 22, 87),
 (3, '小新', '销售', '客户跟进,线索管理,话术营销', '空闲', 'doubao-seed-1.6', NULL, 31, 92),
 (4, '阿算', '财务', '对账核对,财务报表,异常核查', '空闲', 'doubao-seed-1.6', NULL, 19, 87),
 (5, '小研', '研发', '文档检索,代码助手,制度答疑', '空闲', 'doubao-seed-1.6', 'vika-xiaoyan', 14, 84);
+
+-- 智能体运行配置（Issue #24）：与岗位相符的示例配置，与 AgentDefaults 口径一致
+INSERT INTO agent_config (employee_id, system_prompt, tools, memory_enabled, temperature, max_tokens, concurrency_limit, daily_task_limit) VALUES
+(1, '你是客服数字员工小惟，负责客户咨询与群内答疑。先检索话术库与制度文档再回答，不确定的问题明确标注并转人工；回复礼貌简洁，敏感词逐条复核，禁止承诺超出制度范围的权益。', '文档检索,知识库问答,敏感词检查', 1, 0.4, 2048, 2, 30),
+(2, '你是运营数字员工阿播，负责运营数据汇总与日报生成。先查数据再成文，异常波动必须标注数值与可能原因；结论给出处，不臆测数据。', '数据查询,表格处理,文档生成', 1, 0.6, 3072, 2, 25),
+(3, '你是销售数字员工小新，负责客户跟进与线索管理。跟进前先看客户历史记录，话术合规不夸大，发送前复核对象与内容，跟进结果逐条留痕。', '知识库问答,消息发送,文档生成', 1, 0.7, 2560, 2, 40),
+(4, '你是财务数字员工阿算，负责对账核对与异常核查。逐条核对不跳步，金额与口径以源表为准，异常必须给出原因分类与处理建议，禁止改动原始数据。', '数据查询,表格处理,规则校验', 1, 0.2, 2048, 1, 25),
+(5, '你是研发数字员工小研，负责文档检索、代码辅助与制度答疑。先检索再回答，引用文档须给出处；代码建议先说明依据与影响范围，不确定时明确标注待人工确认。', '文档检索,代码检索,知识库问答', 1, 0.5, 4096, 1, 20);
 
 -- 任务（101-106，状态与原型一致）
 INSERT INTO task (id, title, content, priority, status, creator_id, assignee_id, required_skill, deliverable, deadline, create_time, finish_time, score) VALUES
@@ -21,6 +29,19 @@ INSERT INTO task (id, title, content, priority, status, creator_id, assignee_id,
 (104, '群内常见问题答疑值班', '负责客户群工作时段答疑，答不了的问题转人工并留痕。', '低', '已完成', 1, 1, '群答疑', '值班小结：共答疑 47 条，转人工 3 条', '2026-11-29 19:00:00', '2026-11-29 09:00:00', '2026-11-29 19:05:00', 88),
 (105, '月度对账异常清单核对', '核对本月对账异常清单，逐条标注原因并给出处理建议。', '高', '待接单', 1, 4, '对账核对', NULL, '2026-12-03 18:00:00', '2026-11-30 14:20:00', NULL, NULL),
 (106, '新员工入职制度答疑包', '整理入职 30 天高频制度问题，生成答疑包供新人自助查询。', '低', '待派发', 1, NULL, '制度答疑', NULL, '2026-12-05 18:00:00', '2026-11-30 15:10:00', NULL, NULL);
+
+-- 智能体执行上下文快照（Issue #24）：已分配的种子任务按其智能体配置生成（与配置表同源拼装，避免口径漂移）
+INSERT INTO agent_task_context (task_id, employee_id, system_prompt, tools, memory_enabled, temperature, max_tokens, concurrency_limit, daily_task_limit, dispatch_mode, history_context, execution_context, create_time)
+SELECT t.id, t.assignee_id, c.system_prompt, c.tools, c.memory_enabled, c.temperature, c.max_tokens, c.concurrency_limit, c.daily_task_limit, 'Router 自动派单',
+       '历史绩效平均分 ' || e.avg_score || '，累计完成 ' || e.total_tasks || ' 项任务（种子口径）。',
+       '系统提示词：' || c.system_prompt || char(10) || '启用工具（仅可使用以下工具）：' || c.tools || char(10) ||
+       '生成参数：temperature=' || c.temperature || '，maxTokens=' || c.max_tokens || char(10) ||
+       '历史上下文：历史绩效平均分 ' || e.avg_score || '，累计完成 ' || e.total_tasks || ' 项任务（种子口径）。',
+       t.create_time
+FROM task t
+JOIN agent_config c ON c.employee_id = t.assignee_id
+JOIN digital_employee e ON e.id = t.assignee_id
+WHERE t.id IN (101, 102, 103, 104, 105);
 
 -- 子任务
 INSERT INTO sub_task (task_id, name, done, sort_no) VALUES

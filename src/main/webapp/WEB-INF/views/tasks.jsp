@@ -18,7 +18,7 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
-    <a href="${ctx}/employee/list"><i data-lucide="users"></i>数字员工</a>
+    <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
@@ -45,7 +45,7 @@
 const CTX = "${ctx}";
 const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
 const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
-let cur = "全部", tasks = [];
+let cur = "全部", tasks = [], agents = [];
 function renderFilters() {
   filters.innerHTML = STATUSES.map(s =>
     `<button class="\${s === cur ? "on" : ""}" onclick="cur='\${s}';renderFilters();render()">\${s}</button>`).join("");
@@ -56,11 +56,30 @@ function render() {
     `<tr><td><a class="link" href="${ctx}/task/detail/\${t.id}">\${t.title}</a></td><td>\${t.priority}</td>` +
     `<td>\${t.assigneeName ?? "待 Router 派单"}</td><td><span class="tag \${STATUS_CLASS[t.status]}">\${t.status}</span></td>` +
     `<td>\${t.deadline ?? "—"}</td><td>\${t.score ?? "—"}</td>` +
-    `<td>\${t.status === "待派发" ? `<button class="mini" onclick="dispatch(\${t.id})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
+    `<td>\${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-\${t.id}">\${agents.map(a => `<option value="\${a.employee.id}">\${a.employee.name}</option>`).join("")}</select>
+      <button class="mini" onclick="assignTask(\${t.id})"><i data-lucide="send"></i>指派</button>
+      <button class="mini" onclick="dispatch(\${t.id})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
     `<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
 }
 function load() {
-  fetch(CTX + "/api/tasks").then(r => r.json()).then(res => { tasks = res.data; render(); reveal(document); });
+  Promise.all([
+    fetch(CTX + "/api/tasks").then(r => r.json()),
+    fetch(CTX + "/api/agents").then(r => r.json())
+  ]).then(([res, agentRes]) => {
+    tasks = res.data;
+    agents = (agentRes.data || []).filter(a => a.employee.agentStatus !== "已停用");
+    render(); reveal(document);
+  });
+}
+function assignTask(id) {
+  const sel = document.getElementById("assignSel-" + id);
+  if (!sel || !sel.value) { alert("暂无可指派的智能体"); return; }
+  fetch(CTX + "/api/tasks/" + id + "/assign", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employeeId: Number(sel.value) }) })
+    .then(r => r.json()).then(res => {
+      if (res.code !== 0) { alert(res.msg); return; }
+      toast("已指派给智能体 " + res.data.assigneeName + "，配置快照已生成"); load();
+    });
 }
 function dispatch(id) {
   fetch(CTX + "/api/tasks/" + id + "/dispatch", { method: "POST" })

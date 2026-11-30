@@ -22,6 +22,12 @@ public class DigitalEmployee {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date createTime;
 
+    // 展示字段（服务层推导，非表列，Issue #24）：状态不靠手填——
+    // 已停用（状态基线为停用）/ 运行中（有进行中任务）/ 空闲（启用且无进行中任务）
+    private String agentStatus;
+    private Integer activeTaskCount;
+    private Integer todayTaskCount;
+
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
     public String getName() { return name; }
@@ -42,4 +48,10 @@ public class DigitalEmployee {
     public void setAvgScore(Double avgScore) { this.avgScore = avgScore; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
+    public String getAgentStatus() { return agentStatus; }
+    public void setAgentStatus(String agentStatus) { this.agentStatus = agentStatus; }
+    public Integer getActiveTaskCount() { return activeTaskCount; }
+    public void setActiveTaskCount(Integer activeTaskCount) { this.activeTaskCount = activeTaskCount; }
+    public Integer getTodayTaskCount() { return todayTaskCount; }
+    public void setTodayTaskCount(Integer todayTaskCount) { this.todayTaskCount = todayTaskCount; }
 }
