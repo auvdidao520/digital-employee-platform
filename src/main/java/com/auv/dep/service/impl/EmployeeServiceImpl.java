@@ -49,6 +49,9 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Override
     @Transactional
     public DigitalEmployee create(DigitalEmployee employee) {
+        // 派生统计不接受外部写入（Issue #50）：新建员工一律从 0 起算，只由结算 refreshStats 刷新
+        employee.setTotalTasks(0);
+        employee.setAvgScore(0.0);
         if (employee.getStatus() == null || "停用".equals(employee.getStatus())) {
             employee.setStatus("空闲");
         }
@@ -61,6 +64,16 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Override
     @Transactional
     public boolean update(DigitalEmployee employee) {
+        // 派生统计不接受外部写入（Issue #50）：服务层显式清掉，Mapper 的 update 也已收口不含这两列
+        employee.setTotalTasks(null);
+        employee.setAvgScore(null);
+        // 只带统计字段的请求在收口后没有任何可写档案字段：直接按「员工存在」返回，
+        // 避免动态 SQL 拼出空 SET 子句（统计伪造仍不落库，验收口径不变）
+        if (employee.getName() == null && employee.getRoleType() == null && employee.getSkills() == null
+                && employee.getStatus() == null && employee.getBaseModel() == null
+                && employee.getVikaInstance() == null) {
+            return employeeMapper.findById(employee.getId()) != null;
+        }
         // 状态收敛为启停基线：只有「停用」有意义，其余值一律归一为启用基线，
         // 展示状态（运行中/空闲/已停用）由 enrich 按任务实时推导，不靠手填（Issue #24）
         if (employee.getStatus() != null && !"停用".equals(employee.getStatus())) {

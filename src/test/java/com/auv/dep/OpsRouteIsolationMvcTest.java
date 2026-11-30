@@ -71,6 +71,10 @@ public class OpsRouteIsolationMvcTest {
     private static MockHttpSession sessionOf(SysUser user) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("loginUser", user);
+        // 与 LoginController 的登录落点保持一致：写入 pwd_version 快照（Issue #48），
+        // 否则会话会被 LoginInterceptor 的按请求复查视为无快照老会话而强制下线
+        session.setAttribute(com.auv.dep.interceptor.LoginInterceptor.PWD_VERSION_ATTR,
+                user.getPwdVersion() == null ? 0 : user.getPwdVersion());
         return session;
     }
 
