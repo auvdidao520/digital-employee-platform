@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>员工工作状态 · 数字员工协作与绩效平台</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/vendor/lucide.min.js"></script>
+<script src="assets/ui.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+<script src="assets/mock.js"></script>
+<script src="assets/mock-tasks.js"></script>
+<script src="assets/mock-perf.js"></script>
+<script src="assets/mock-agents.js"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>数字员工平台</h1></div>
+  <nav class="nav">
+    <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
+    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <a href="employee-board.html" class="active"><i data-lucide="users"></i>员工状态</a>
+    <a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
+    <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a>
+    <a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a>
+    <a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
+  </nav>
+</aside>
+<main class="main">
+  <div class="topbar"><div><h2>员工工作状态</h2></div>
+  <div class="userchip">主管 · auv</div></div>
+  <div class="board-grid" id="boardGrid">
+    <div class="emp-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w80"></div></div>
+    <div class="emp-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w80"></div></div>
+    <div class="emp-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w80"></div></div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const AGENT_TAG = {"运行中":"t-doing","空闲":"t-pending","已停用":"t-off"};
+function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
+
+function load() {
+  const grid = document.getElementById("boardGrid");
+  grid.innerHTML = MOCK_EMPLOYEES.map(e => {
+    const st = agentStatusOf(e);
+    const mine = MOCK_TASKS.filter(t => t.assignee === e.name && ACTIVE_STATUSES.includes(t.status));
+    const doing = mine.filter(t => t.status === "执行中");
+    const shown = (doing.length ? doing : mine).slice(0, 3);
+    const limit = (MOCK_AGENT_CONFIGS[e.id] || {}).concurrencyLimit || 2;
+    const pct = Math.min(100, Math.round(st.active / limit * 100));
+    const today = MOCK_TASKS.filter(t => t.assignee === e.name && (t.createTime || "").indexOf("2026-11-30") === 0).length;
+    const cur = shown.length
+      ? shown.map(t => '<div class="emp-cur"><span class="ct">' + esc(t.title) + '</span>' + badge(t.status) + '</div>').join("")
+      : '<div class="emp-cur none">暂无进行中任务</div>';
+    const skills = (MOCK_SKILLS[e.id] || []).map(s => '<span class="chip">' + esc(s) + '</span>').join("");
+    return '<div class="emp-card rv">' +
+      '<div class="emp-head"><span class="avatar"><i data-lucide="bot"></i></span>' +
+      '<div class="emp-id"><b>' + esc(e.name) + '</b><span>' + esc(e.role) + '</span></div>' +
+      '<span class="tag ' + (AGENT_TAG[st.status] || "t-pending") + '">' + esc(st.status) + '</span></div>' +
+      '<div class="emp-sec">正在做</div>' + cur +
+      '<div class="emp-load"><div class="emp-load-t"><span>负载</span><span>' + st.active + ' / ' + limit + '</span></div>' +
+      '<div class="pbar"><div class="pbar-fill" data-bar="' + pct + '"></div></div></div>' +
+      '<div class="emp-stats"><span>今日分配 <b>' + today + '</b></span><span>累计完成 <b>' + (MOCK_TOTALS[e.id] || 0) + '</b></span><span>平均绩效 <b>' + totalScore(e.dims, DEFAULT_WEIGHTS) + '</b></span></div>' +
+      '<div class="emp-skills">' + skills + '</div></div>';
+  }).join("");
+  icons(grid);
+  animateBars(grid);
+  reveal(grid);
+}
+setTimeout(load, 320);
+</script>
+</body>
+</html>

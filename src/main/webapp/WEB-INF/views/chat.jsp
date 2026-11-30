@@ -30,6 +30,7 @@
     <nav class="sess-nav">
       <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
       <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
       <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
       <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
       <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>
@@ -180,7 +181,7 @@ function showNew() {
   document.getElementById("composer").style.display = "none";
   document.getElementById("chatFlow").innerHTML =
     '<div class="new-sess rv"><h3>向数字领导交代需求</h3>' +
-    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" placeholder="如：本周运营数据日报汇总"></div>' +
+    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" placeholder="如：订单服务代码审查"></div>' +
     '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" placeholder="把要做的事交代清楚，数字领导会拆解并派单"></textarea></div>' +
     '<div class="form-grid">' +
     '<div class="field"><label>所需技能</label><input id="nSkill" placeholder="如：数据汇总"></div>' +

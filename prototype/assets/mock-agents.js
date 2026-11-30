@@ -1,13 +1,13 @@
-// 智能体配置 Mock（Issue #24）：字段与 /api/agents 契约对齐（employee + config 分开存放于 MOCK_EMPLOYEES / 本表）
-const TOOL_CATALOG = ["文档检索", "知识库问答", "数据查询", "表格处理", "文档生成", "消息发送", "代码检索", "规则校验", "敏感词检查"];
+// 智能体配置 Mock（Issue #24）：字段与 /api/agents 契约对齐（预设场景：软件开发 coding，总纲 #32）
+const TOOL_CATALOG = ["代码检索", "代码生成", "静态分析", "单元测试运行", "规则校验", "文档检索", "文档生成", "知识库问答", "消息发送"];
 const MOCK_AGENT_CONFIGS = {
-  1: { systemPrompt: "你是客服数字员工小惟，负责客户咨询与群内答疑。先检索话术库与制度文档再回答，不确定的问题明确标注并转人工；回复礼貌简洁，敏感词逐条复核，禁止承诺超出制度范围的权益。", tools: ["文档检索", "知识库问答", "敏感词检查"], memoryEnabled: true, temperature: 0.4, maxTokens: 2048, concurrencyLimit: 2, dailyTaskLimit: 30, baseModel: "doubao-seed-1.6", vikaInstance: null },
-  2: { systemPrompt: "你是运营数字员工阿播，负责运营数据汇总与日报生成。先查数据再成文，异常波动必须标注数值与可能原因；结论给出处，不臆测数据。", tools: ["数据查询", "表格处理", "文档生成"], memoryEnabled: true, temperature: 0.6, maxTokens: 3072, concurrencyLimit: 2, dailyTaskLimit: 25, baseModel: "doubao-seed-1.6", vikaInstance: null },
-  3: { systemPrompt: "你是销售数字员工小新，负责客户跟进与线索管理。跟进前先看客户历史记录，话术合规不夸大，发送前复核对象与内容，跟进结果逐条留痕。", tools: ["知识库问答", "消息发送", "文档生成"], memoryEnabled: true, temperature: 0.7, maxTokens: 2560, concurrencyLimit: 2, dailyTaskLimit: 40, baseModel: "doubao-seed-1.6", vikaInstance: null },
-  4: { systemPrompt: "你是财务数字员工阿算，负责对账核对与异常核查。逐条核对不跳步，金额与口径以源表为准，异常必须给出原因分类与处理建议，禁止改动原始数据。", tools: ["数据查询", "表格处理", "规则校验"], memoryEnabled: true, temperature: 0.2, maxTokens: 2048, concurrencyLimit: 1, dailyTaskLimit: 25, baseModel: "doubao-seed-1.6", vikaInstance: null },
-  5: { systemPrompt: "你是研发数字员工小研，负责文档检索、代码辅助与制度答疑。先检索再回答，引用文档须给出处；代码建议先说明依据与影响范围，不确定时明确标注待人工确认。", tools: ["文档检索", "代码检索", "知识库问答"], memoryEnabled: true, temperature: 0.5, maxTokens: 4096, concurrencyLimit: 1, dailyTaskLimit: 20, baseModel: "doubao-seed-1.6", vikaInstance: "vika-xiaoyan" }
+  1: { systemPrompt: "你是代码审查数字员工小惟，负责代码审查与质量把关。按 P0-P3 分级提问题，每条给文件与行号、原因与修改建议；重点看并发、幂等与异常处理，不放过空指针与资源泄漏；只提有把握的问题，不确定的标注待确认。", tools: ["代码检索", "静态分析", "规则校验"], memoryEnabled: true, temperature: 0.3, maxTokens: 3072, concurrencyLimit: 2, dailyTaskLimit: 25, baseModel: "doubao-seed-1.6", vikaInstance: null },
+  2: { systemPrompt: "你是代码实现数字员工阿播，负责功能开发与接口实现。先读接口约定与相邻代码再动手，风格与仓库保持一致；交付时附自测结果与影响范围，不顺手改无关代码。", tools: ["代码检索", "代码生成", "文档生成"], memoryEnabled: true, temperature: 0.5, maxTokens: 4096, concurrencyLimit: 2, dailyTaskLimit: 25, baseModel: "doubao-seed-1.6", vikaInstance: null },
+  3: { systemPrompt: "你是 Bug 修复数字员工小新，负责问题定位与缺陷修复。先复现再定位根因，修复后补回归用例并说明影响面；禁止用绕过手段掩盖问题，根因不清时明确标注。", tools: ["代码检索", "代码生成", "单元测试运行"], memoryEnabled: true, temperature: 0.4, maxTokens: 3072, concurrencyLimit: 2, dailyTaskLimit: 30, baseModel: "doubao-seed-1.6", vikaInstance: null },
+  4: { systemPrompt: "你是单元测试数字员工阿算，负责单元测试补全与覆盖率提升。优先覆盖核心分支与边界条件，用例命名表达意图；不改业务代码迎合测试，发现缺陷单独留痕上报。", tools: ["单元测试运行", "代码检索", "静态分析"], memoryEnabled: true, temperature: 0.2, maxTokens: 2048, concurrencyLimit: 1, dailyTaskLimit: 25, baseModel: "doubao-seed-1.6", vikaInstance: null },
+  5: { systemPrompt: "你是技术文档数字员工小研，负责技术文档与接口文档编写。先检索代码与既有文档再成文，示例必须可运行、与实现一致；引用代码给出文件路径，版本变更同步更新文档。", tools: ["文档生成", "代码检索", "知识库问答"], memoryEnabled: true, temperature: 0.5, maxTokens: 4096, concurrencyLimit: 1, dailyTaskLimit: 20, baseModel: "doubao-seed-1.6", vikaInstance: "vika-xiaoyan" }
 };
-const MOCK_SKILLS = { 1: ["客服话术", "群答疑", "售后咨询"], 2: ["数据汇总", "日报生成", "活动运营"], 3: ["客户跟进", "线索管理", "话术营销"], 4: ["对账核对", "财务报表", "异常核查"], 5: ["文档检索", "代码助手", "制度答疑"] };
+const MOCK_SKILLS = { 1: ["代码审查", "静态分析", "规范校验"], 2: ["功能开发", "接口实现", "代码重构"], 3: ["问题定位", "缺陷修复", "回归验证"], 4: ["单元测试", "覆盖率分析", "测试补全"], 5: ["文档编写", "接口文档", "代码检索"] };
 const MOCK_TOTALS = { 1: 26, 2: 22, 3: 31, 4: 19, 5: 14 };
 const ACTIVE_STATUSES = ["待接单", "执行中", "待审核"];
 function agentStatusOf(emp) {
