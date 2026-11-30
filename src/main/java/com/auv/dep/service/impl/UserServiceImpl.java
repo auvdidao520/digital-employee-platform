@@ -56,6 +56,17 @@ public class UserServiceImpl implements UserService {
             return "账号与密码不能为空";
         }
         String name = username.trim();
+        // 服务端字段校验（Issue #46 纵深防线）：账号名走字符白名单，姓名拒绝尖括号等
+        // 可用于构造 HTML 的字符——前端已全站转义，这里保证脏数据不进库
+        if (!name.matches("[A-Za-z0-9_.\\-]{3,50}")) {
+            return "账号须为 3–50 位字母、数字、下划线、点或短横线";
+        }
+        if (realName != null && !realName.trim().isEmpty()) {
+            String rn = realName.trim();
+            if (rn.length() > 50 || rn.chars().anyMatch(ch -> "<>&\"'".indexOf(ch) >= 0)) {
+                return "姓名不合法（长度 ≤50 且不含 < > & 引号）";
+            }
+        }
         if (sysUserMapper.findByUsername(name) != null) {
             return "账号已存在";
         }

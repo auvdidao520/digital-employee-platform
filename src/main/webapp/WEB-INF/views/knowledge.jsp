@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -34,7 +35,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>知识库</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="kb-toolbar" id="kbToolbar">
     <span id="kbChips" style="display:flex;gap:8px;flex-wrap:wrap"></span>
     <label class="kb-search"><i data-lucide="search"></i><input id="kbKeyword" placeholder="搜索标题或正文"></label>
@@ -78,10 +79,10 @@ function load() {
   fetch(CTX + "/api/knowledge?" + q.toString()).then(r => r.json()).then(res => {
     const list = res.data || [];
     kbGrid.innerHTML = list.length ? list.map(e => `
-      <div class="kb-card" onclick="showDetail(\${e.id})">
+      <div class="kb-card" onclick="showDetail(\${esc(e.id)})">
         <span class="tag t-doing">\${esc(e.category || "未分类")}</span>
         <h4>\${esc(e.title)}</h4><p>\${esc(e.content || "")}</p>
-        <div class="kb-src">\${srcLine(e)} · 更新于 \${esc(e.updateTime || "")}</div>
+        <div class="kb-src">\${esc(srcLine(e))} · 更新于 \${esc(e.updateTime || "")}</div>
       </div>`).join("") : '<div class="kb-card"><h4>暂无条目</h4><p>换个分类或关键词试试。</p></div>';
     icons(kbGrid); reveal(document);
   });

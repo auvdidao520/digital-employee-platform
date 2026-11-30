@@ -70,10 +70,10 @@ function load() {
   const list = entries.filter(e => (!curCategory || e.category === curCategory)
     && (!curKeyword || (e.title + e.content).includes(curKeyword)));
   kbGrid.innerHTML = list.length ? list.map(e => `
-      <div class="kb-card" onclick="showDetail(${e.id})">
+      <div class="kb-card" onclick="showDetail(${esc(e.id)})">
         <span class="tag t-doing">${esc(e.category || "未分类")}</span>
         <h4>${esc(e.title)}</h4><p>${esc(e.content || "")}</p>
-        <div class="kb-src">${srcLine(e)} · 更新于 ${esc(e.updateTime || "")}</div>
+        <div class="kb-src">${esc(srcLine(e))} · 更新于 ${esc(e.updateTime || "")}</div>
       </div>`).join("") : '<div class="kb-card"><h4>暂无条目</h4><p>换个分类或关键词试试。</p></div>';
   icons(kbGrid); reveal(document);
 }

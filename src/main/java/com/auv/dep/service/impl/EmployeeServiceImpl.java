@@ -42,9 +42,19 @@ public class EmployeeServiceImpl implements EmployeeService {
         return e;
     }
 
+    /** 短字段纵深校验（Issue #46）：员工名等展示字段拒绝尖括号，防止脏数据进库（前端已全站转义） */
+    private void checkDisplayFields(DigitalEmployee employee) {
+        String name = employee.getName();
+        if (name == null || name.trim().isEmpty() || name.length() > 50
+                || name.chars().anyMatch(ch -> "<>".indexOf(ch) >= 0)) {
+            throw new IllegalArgumentException("员工名不合法（必填、长度 ≤50 且不含尖括号）");
+        }
+    }
+
     @Override
     @Transactional
     public DigitalEmployee create(DigitalEmployee employee) {
+        checkDisplayFields(employee);
         if (employee.getStatus() == null || "停用".equals(employee.getStatus())) {
             employee.setStatus("空闲");
         }
@@ -57,6 +67,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Override
     @Transactional
     public boolean update(DigitalEmployee employee) {
+        checkDisplayFields(employee);
         // 状态收敛为启停基线：只有「停用」有意义，其余值一律归一为启用基线，
         // 展示状态（运行中/空闲/已停用）由 enrich 按任务实时推导，不靠手填（Issue #24）
         if (employee.getStatus() != null && !"停用".equals(employee.getStatus())) {

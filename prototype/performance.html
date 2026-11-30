@@ -66,9 +66,9 @@ function renderRank() {
   const rows = [...MOCK_EMPLOYEES].map(e => ({ ...e, total: totalScore(e.dims, DEFAULT_WEIGHTS) }))
     .sort((a, b) => b.total - a.total);
   rankBody.innerHTML = rows.map((e, i) =>
-    `<tr class="${e.id === sel.id ? "sel" : ""}" style="cursor:pointer" onclick="pick(${e.id})"><td>${i + 1}${deltaHtml(e)}</td><td><b>${e.name}</b></td><td>${e.role}</td>` +
+    `<tr class="${esc(e.id === sel.id ? "sel" : "")}" style="cursor:pointer" onclick="pick(${esc(e.id)})"><td>${esc(i + 1)}${esc(deltaHtml(e))}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.role)}</td>` +
     dimCell(e.dims.quality) + dimCell(e.dims.efficiency) + dimCell(e.dims.business) + dimCell(e.dims.compliance) + dimCell(e.dims.cost) +
-    `<td><b style="color:var(--accent)">${e.total}</b></td></tr>`).join("");
+    `<td><b style="color:var(--accent)">${esc(e.total)}</b></td></tr>`).join("");
   requestAnimationFrame(() => requestAnimationFrame(() => {
     rankBody.querySelectorAll(".dimbar i").forEach(b => { b.style.width = b.dataset.w + "%"; });
   }));

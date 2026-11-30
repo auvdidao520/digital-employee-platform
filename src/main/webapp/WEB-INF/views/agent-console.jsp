@@ -42,7 +42,6 @@ const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行�
 const STATUS_TAG = { "运行中": "t-doing", "空闲": "t-pending", "已停用": "t-off" };
 const TOOL_CATALOG = ["文档检索", "知识库问答", "数据查询", "表格处理", "文档生成", "消息发送", "代码检索", "规则校验", "敏感词检查"];
 const DIMS = [["质量", "qualityScore"], ["效率", "efficiencyScore"], ["业务结果", "businessScore"], ["合规", "complianceScore"], ["成本", "costScore"]];
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function fmt(dt) { return dt ? String(dt).replace("T", " ").slice(0, 16) : "—"; }
 
 function load() {
@@ -59,40 +58,40 @@ function load() {
       </div></div>
     <div class="panel rv">
       <div class="agent-head"><span class="agent-avatar" style="width:52px;height:52px;font-size:20px">\${esc(e.name.slice(0, 1))}</span>
-        <div><b style="font-size:17px">\${esc(e.name)}</b><span>\${esc(e.roleType)}智能体 · Vika：\${e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定（平台内流转）"}</span></div>
-        <span class="tag \${STATUS_TAG[e.agentStatus] || "t-pending"}" style="font-size:13px;padding:5px 14px">\${esc(e.agentStatus)}</span></div>
+        <div><b style="font-size:17px">\${esc(e.name)}</b><span>\${esc(e.roleType)}智能体 · Vika：\${esc(e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定（平台内流转）")}</span></div>
+        <span class="tag \${esc(STATUS_TAG[e.agentStatus] || "t-pending")}" style="font-size:13px;padding:5px 14px">\${esc(e.agentStatus)}</span></div>
       <div class="skill-tags">\${(e.skills || "").split(",").filter(Boolean).map(s => `<span class="skill-tag">\${esc(s)}</span>`).join("")}</div>
       <div class="agent-stats">
-        <div><b>\${e.activeTaskCount}</b><span>当前任务</span></div>
-        <div><b>\${e.todayTaskCount}</b><span>今日已分配</span></div>
-        <div><b>\${e.totalTasks}</b><span>累计完成</span></div>
-        <div><b>\${e.avgScore}</b><span>平均绩效</span></div>
+        <div><b>\${esc(e.activeTaskCount)}</b><span>当前任务</span></div>
+        <div><b>\${esc(e.todayTaskCount)}</b><span>今日已分配</span></div>
+        <div><b>\${esc(e.totalTasks)}</b><span>累计完成</span></div>
+        <div><b>\${esc(e.avgScore)}</b><span>平均绩效</span></div>
       </div>
-      <div class="actions"><button class="ghost" onclick="toggleEnabled(\${e.agentStatus !== "已停用"})"><i data-lucide="power"></i>\${e.agentStatus === "已停用" ? "启用智能体" : "停用智能体"}</button></div>
+      <div class="actions"><button class="ghost" onclick="toggleEnabled(\${esc(e.agentStatus !== "已停用")})"><i data-lucide="power"></i>\${esc(e.agentStatus === "已停用" ? "启用智能体" : "停用智能体")}</button></div>
     </div>
     <div class="grid2">
       <div class="panel rv"><h3>运行配置</h3>
         <div class="field" style="margin-top:0"><label>系统提示词（system prompt）</label>
           <textarea id="cPrompt" rows="5">\${esc(c.systemPrompt || "")}</textarea></div>
         <div class="field"><label>启用工具</label><div class="tool-grid">
-          \${TOOL_CATALOG.map(t => `<label class="tool-item"><input type="checkbox" class="tool-check" value="\${t}" \${enabledTools.includes(t) ? "checked" : ""}>\${t}</label>`).join("")}
+          \${TOOL_CATALOG.map(t => `<label class="tool-item"><input type="checkbox" class="tool-check" value="\${t}" \${esc(enabledTools.includes(t) ? "checked" : "")}>\${t}</label>`).join("")}
         </div></div>
         <div class="field"><label>长期记忆</label>
-          <label class="switch-row"><input type="checkbox" id="cMemory" \${c.memoryEnabled ? "checked" : ""}>开启后，任务执行上下文带入历史绩效与近期任务摘要</label></div>
+          <label class="switch-row"><input type="checkbox" id="cMemory" \${esc(c.memoryEnabled ? "checked" : "")}>开启后，任务执行上下文带入历史绩效与近期任务摘要</label></div>
         <div class="form-grid" style="margin-top:16px">
-          <div class="field"><label>temperature（<span id="tempVal">\${c.temperature}</span>）</label>
-            <input type="range" id="cTemp" min="0" max="2" step="0.1" value="\${c.temperature}" oninput="tempVal.textContent=this.value"></div>
-          <div class="field"><label>max tokens</label><input type="number" id="cTokens" min="128" max="32768" step="128" value="\${c.maxTokens}"></div>
-          <div class="field"><label>并发上限</label><input type="number" id="cConc" min="1" max="20" value="\${c.concurrencyLimit}"></div>
-          <div class="field"><label>每日任务上限</label><input type="number" id="cDaily" min="1" max="500" value="\${c.dailyTaskLimit}"></div>
+          <div class="field"><label>temperature（<span id="tempVal">\${esc(c.temperature)}</span>）</label>
+            <input type="range" id="cTemp" min="0" max="2" step="0.1" value="\${esc(c.temperature)}" oninput="tempVal.textContent=this.value"></div>
+          <div class="field"><label>max tokens</label><input type="number" id="cTokens" min="128" max="32768" step="128" value="\${esc(c.maxTokens)}"></div>
+          <div class="field"><label>并发上限</label><input type="number" id="cConc" min="1" max="20" value="\${esc(c.concurrencyLimit)}"></div>
+          <div class="field"><label>每日任务上限</label><input type="number" id="cDaily" min="1" max="500" value="\${esc(c.dailyTaskLimit)}"></div>
         </div>
         <div class="actions"><button onclick="saveConfig()"><i data-lucide="save"></i>保存配置</button></div>
       </div>
       <div>
         <div class="panel rv"><h3>绩效摘要</h3>
-          \${latest ? DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${latest[k]}"></div></div><b data-count="\${latest[k]}">0</b></div>`).join("") +
-            `<div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${latest.totalScore}"></div></div><b data-count="\${latest.totalScore}" style="color:var(--accent)">0</b></div>
-             <p style="font-size:13px;color:var(--muted);margin-top:8px">历次综合分趋势：\${(p.trend || []).join(" → ") || "—"}</p>`
+          \${latest ? DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${esc(latest[k])}"></div></div><b data-count="\${esc(latest[k])}">0</b></div>`).join("") +
+            `<div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${esc(latest.totalScore)}"></div></div><b data-count="\${esc(latest.totalScore)}" style="color:var(--accent)">0</b></div>
+             <p style="font-size:13px;color:var(--muted);margin-top:8px">历次综合分趋势：\${esc((p.trend || []).join(" → ") || "—")}</p>`
           : '<p style="color:var(--muted)">暂无绩效记录</p>'}
         </div>
         <div class="panel rv"><h3>测试运行 <span class="tag t-review" style="margin-left:6px">平台内模拟</span></h3>
@@ -104,12 +103,12 @@ function load() {
         </div>
       </div>
     </div>
-    <div class="panel rv"><h3>它的任务（\${(d.tasks || []).length}）</h3>
+    <div class="panel rv"><h3>它的任务（\${esc((d.tasks || []).length)}）</h3>
       <table><thead><tr><th>任务</th><th>优先级</th><th>状态</th><th>截止</th><th>得分</th><th>入口</th></tr></thead>
       <tbody>\${(d.tasks || []).map(t => `<tr>
-        <td><a class="link" href="${ctx}/task/detail/\${t.id}">\${esc(t.title)}</a></td><td>\${esc(t.priority)}</td>
-        <td><span class="tag \${STATUS_CLASS[t.status]}">\${esc(t.status)}</span></td><td>\${fmt(t.deadline)}</td><td>\${t.score ?? "—"}</td>
-        <td><a class="tbtn" href="${ctx}/task/detail/\${t.id}"><i data-lucide="file-text"></i>协作记录</a><a class="tbtn" href="${ctx}/chat?task=\${t.id}"><i data-lucide="message-square"></i>会话</a></td></tr>`).join("") ||
+        <td><a class="link" href="${ctx}/task/detail/\${esc(t.id)}">\${esc(t.title)}</a></td><td>\${esc(t.priority)}</td>
+        <td><span class="tag \${esc(STATUS_CLASS[t.status])}">\${esc(t.status)}</span></td><td>\${fmt(t.deadline)}</td><td>\${esc(t.score ?? "—")}</td>
+        <td><a class="tbtn" href="${ctx}/task/detail/\${esc(t.id)}"><i data-lucide="file-text"></i>协作记录</a><a class="tbtn" href="${ctx}/chat?task=\${esc(t.id)}"><i data-lucide="message-square"></i>会话</a></td></tr>`).join("") ||
         '<tr><td colspan="6" style="color:var(--muted)">暂无任务</td></tr>'}</tbody></table>
     </div>`;
     icons(app); animateBars(app); reveal(document);

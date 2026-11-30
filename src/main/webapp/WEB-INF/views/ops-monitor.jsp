@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -28,7 +29,7 @@
 <main class="main">
   <div class="topbar">
     <div><h2>运行监控</h2></div>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <section class="cards">
     <div class="card rv"><div class="label">应用状态</div><div class="num" id="mApp" style="font-size:22px"><div class="skel skel-num"></div></div></div>
@@ -48,8 +49,8 @@ fetch(CTX + "/api/ops/monitor").then(r => r.json()).then(res => {
   mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
   mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
   runBody.innerHTML = m.jobRuns.map(j =>
-    `<tr><td>${j.jobName}</td><td><span class="tag ${j.result === "成功" ? "t-done" : "t-wait"}">${j.result}</span></td>` +
-    `<td>${j.summary ?? "—"}</td><td>${j.runTime ?? "—"}</td></tr>`).join("")
+    `<tr><td>\${esc(j.jobName)}</td><td><span class="tag \${esc(j.result === "成功" ? "t-done" : "t-wait")}">\${esc(j.result)}</span></td>` +
+    `<td>\${esc(j.summary ?? "—")}</td><td>\${esc(j.runTime ?? "—")}</td></tr>`).join("")
     || '<tr><td colspan="4">暂无执行记录</td></tr>';
   reveal(document);
 });

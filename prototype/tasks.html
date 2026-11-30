@@ -43,16 +43,16 @@ const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", 
 let cur = "全部";
 function renderFilters() {
   filters.innerHTML = STATUSES.map(s =>
-    `<button class="${s === cur ? "on" : ""}" onclick="cur='${s}';renderFilters();render()">${s}</button>`).join("");
+    `<button class="${esc(s === cur ? "on" : "")}" onclick="cur='${s}';renderFilters();render()">${s}</button>`).join("");
 }
 function render() {
   const rows = MOCK_TASKS.filter(t => cur === "全部" || t.status === cur);
   taskBody.innerHTML = rows.map(t =>
-    `<tr><td><a class="link" href="task-detail.html?id=${t.id}">${t.title}</a></td><td>${t.priority}</td>` +
-    `<td>${t.assignee ?? "待 Router 派单"}</td><td><span class="tag ${STATUS_CLASS[t.status]}">${t.status}</span></td>` +
-    `<td>${t.deadline}</td><td>${t.score ?? "—"}</td>` +
-    `<td>${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-${t.id}">${MOCK_EMPLOYEES.map(a => `<option value="${a.id}">${a.name}</option>`).join("")}</select>
-      <button class="mini" onclick="assignTask(${t.id})"><i data-lucide="send"></i>指派</button>
+    `<tr><td><a class="link" href="task-detail.html?id=${esc(t.id)}">${esc(t.title)}</a></td><td>${esc(t.priority)}</td>` +
+    `<td>${esc(t.assignee ?? "待 Router 派单")}</td><td><span class="tag ${esc(STATUS_CLASS[t.status])}">${esc(t.status)}</span></td>` +
+    `<td>${esc(t.deadline)}</td><td>${esc(t.score ?? "—")}</td>` +
+    `<td>${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-${esc(t.id)}">${MOCK_EMPLOYEES.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select>
+      <button class="mini" onclick="assignTask(${esc(t.id)})"><i data-lucide="send"></i>指派</button>
       <button class="mini" onclick="alert('原型演示：正式版将调用 Router 自动派单接口')"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
     `<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
 }
@@ -61,7 +61,7 @@ function assignTask(id) {
   const emp = MOCK_EMPLOYEES.find(a => a.id === Number(document.getElementById("assignSel-" + id).value));
   const cfg = MOCK_AGENT_CONFIGS[emp.id];
   t.assignee = emp.name; t.assigneeRole = emp.role + "数字员工"; t.status = "待接单";
-  t.steps.unshift({ time: "现在", text: `智能体配置快照（手动指派）：${emp.name} 按配置执行——工具：${cfg.tools.join(",")}；长期记忆：${cfg.memoryEnabled ? "开启（带入历史绩效与近期任务摘要）" : "关闭（不带历史上下文）"}；temperature=${cfg.temperature}，maxTokens=${cfg.maxTokens}。` });
+  t.steps.unshift({ time: "现在", text: `智能体配置快照（手动指派）：${esc(emp.name)} 按配置执行——工具：${esc(cfg.tools.join(","))}；长期记忆：${esc(cfg.memoryEnabled ? "开启（带入历史绩效与近期任务摘要）" : "关闭（不带历史上下文）")}；temperature=${esc(cfg.temperature)}，maxTokens=${esc(cfg.maxTokens)}。` });
   toast("已指派给智能体 " + emp.name + "，配置快照已生成");
   render();
 }

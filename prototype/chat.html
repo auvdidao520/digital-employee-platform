@@ -67,7 +67,6 @@
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
 let currentId = null, homeMode = true;
 
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 function msgHtml(kind, meta, inner) {
   const av = kind === "worker" ? '<span class="avatar worker"><i data-lucide="briefcase"></i></span>'
