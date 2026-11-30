@@ -7,13 +7,14 @@ import com.auv.dep.service.OpsService;
 import com.auv.dep.service.UserService;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
-import java.io.File;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.InvocationHandler;
@@ -43,22 +44,18 @@ import static org.junit.Assert.assertTrue;
  * 7. 运行监控数据库自检连通；
  * 8. OpsInterceptor：普通账号访问运营接口被拒（403），管理员放行。
  *
- * 注意：与 SqliteSmokeTest 相同，会删除并重建项目根目录下 data/dep.db。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class OpsAdminSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
 
     @BeforeClass
     public static void startFresh() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
-        }
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
     }
 
     @AfterClass
