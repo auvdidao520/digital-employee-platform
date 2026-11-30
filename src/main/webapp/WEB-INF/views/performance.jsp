@@ -6,7 +6,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>绩效看板 · 数字员工平台</title>
+<title>绩效考核 · 数字员工平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
@@ -18,16 +18,21 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a><a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
+    <a href="${ctx}/performance" class="active"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="${ctx}/performance" class="active"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
+    <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
 </aside>
 <main class="main">
-  <div class="topbar"><div><h2>绩效看板</h2></div>
+  <div class="topbar"><div><h2>绩效考核</h2></div>
+  <span class="upd-note" id="updNote"></span>
   <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
   <div class="panel rv"><h3 id="rankTitle">员工排行榜</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>质量</th><th>效率</th><th>业务</th><th>合规</th><th>成本</th><th>综合分</th></tr></thead>
@@ -45,11 +50,44 @@ function ensureCharts() {
   if (!radar) radar = safeChart(document.getElementById("chartRadar"), {});
   if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
 }
+let deltas = {};
+function deltaHtml(id) {
+  const d = deltas[id];
+  if (d == null) return '<span class="delta flat">—</span>';
+  if (d > 0) return '<span class="delta up">▲' + d + "</span>";
+  if (d < 0) return '<span class="delta down">▼' + (-d) + "</span>";
+  return '<span class="delta flat">—</span>';
+}
+function dimCell(v) {
+  return "<td>" + v + '<div class="dimbar"><i data-w="' + v + '"></i></div></td>';
+}
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
-    `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}</td><td><b>\${e.employeeName}</b></td><td>\${e.employeeRole}</td>` +
-    `<td>\${e.qualityScore}</td><td>\${e.efficiencyScore}</td><td>\${e.businessScore}</td><td>\${e.complianceScore}</td><td>\${e.costScore}</td>` +
+    `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}\${deltaHtml(e.employeeId)}</td><td><b>\${e.employeeName}</b></td><td>\${e.employeeRole}</td>` +
+    dimCell(e.qualityScore) + dimCell(e.efficiencyScore) + dimCell(e.businessScore) + dimCell(e.complianceScore) + dimCell(e.costScore) +
     `<td><b style="color:var(--accent)">\${e.totalScore}</b></td></tr>`).join("");
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    rankBody.querySelectorAll(".dimbar i").forEach(b => { b.style.width = b.dataset.w + "%"; });
+  }));
+}
+/** 名次升降：以历次结算综合分（trend）的最新一期与上一期分别排名，差值即升降（数据来自现有绩效记录） */
+function computeDeltas(details) {
+  const cur = [], prev = [];
+  details.forEach(d => {
+    const tr = d.trend || [];
+    if (tr.length >= 1) cur.push({ id: d.employee.id, v: tr[tr.length - 1] });
+    if (tr.length >= 2) prev.push({ id: d.employee.id, v: tr[tr.length - 2] });
+  });
+  const rankOf = (arr, id) => {
+    const s = [...arr].sort((a, b) => b.v - a.v);
+    const i = s.findIndex(x => x.id === id);
+    return i < 0 ? null : i + 1;
+  };
+  deltas = {};
+  cur.forEach(c => {
+    const pr = rankOf(prev, c.id), cr = rankOf(cur, c.id);
+    deltas[c.id] = (pr == null || cr == null) ? null : pr - cr;
+  });
 }
 function pick(id) {
   selId = id; renderRank();
@@ -68,17 +106,30 @@ function pick(id) {
       series: [{ type: "line", smooth: true, color: "#0071e3", name: d.employee.name, data: d.trend }] });
   });
 }
-Promise.all([
-  fetch(CTX + "/api/performance/ranking").then(r => r.json()),
-  fetch(CTX + "/api/rules").then(r => r.json())
-]).then(([rankRes, ruleRes]) => {
-  ranking = rankRes.data;
-  const w = ruleRes.data;
-  rankTitle.textContent = "员工排行榜（当前权重：质量 " + w.weightQuality + " · 效率 " + w.weightEfficiency +
-    " · 业务 " + w.weightBusiness + " · 合规 " + w.weightCompliance + " · 成本 " + w.weightCost + "）";
-  if (ranking.length) pick(ranking[0].employeeId);
-  reveal(document);
-});
+function stamp() {
+  const d = new Date();
+  updNote.textContent = "更新于 " + d.toTimeString().slice(0, 8);
+}
+function loadPerf() {
+  Promise.all([
+    fetch(CTX + "/api/performance/ranking").then(r => r.json()),
+    fetch(CTX + "/api/rules").then(r => r.json())
+  ]).then(([rankRes, ruleRes]) => {
+    ranking = rankRes.data;
+    const w = ruleRes.data;
+    rankTitle.textContent = "员工排行榜（当前权重：质量 " + w.weightQuality + " · 效率 " + w.weightEfficiency +
+      " · 业务 " + w.weightBusiness + " · 合规 " + w.weightCompliance + " · 成本 " + w.weightCost + "）";
+    return Promise.all(ranking.map(e =>
+      fetch(CTX + "/api/performance/employee/" + e.employeeId).then(r => r.json()).then(x => x.data)));
+  }).then(details => {
+    if (details) computeDeltas(details.filter(Boolean));
+    renderRank();
+    if (ranking.length) pick(selId != null ? selId : ranking[0].employeeId);
+    reveal(document); stamp();
+  });
+}
+loadPerf();
+setInterval(loadPerf, 30000);
 </script>
 </body>
 </html>

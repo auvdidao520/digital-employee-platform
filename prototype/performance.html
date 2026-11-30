@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>绩效看板 · 数字员工平台</title>
+<title>绩效考核 · 数字员工平台</title>
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/vendor/lucide.min.js"></script>
 <script src="assets/ui.js"></script>
@@ -15,16 +15,21 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
-    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
+    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
     <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="knowledge.html"><i data-lucide="library"></i>知识库</a><a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="knowledge.html"><i data-lucide="library"></i>知识库</a>
+    <a href="performance.html" class="active"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    <a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="performance.html" class="active"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
+    <a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
 </aside>
 <main class="main">
-  <div class="topbar"><div><h2>绩效看板</h2></div>
+  <div class="topbar"><div><h2>绩效考核</h2></div>
+  <span class="upd-note" id="updNote"></span>
   <div class="userchip">主管 · auv</div></div>
   <div class="panel rv"><h3>员工排行榜（当前权重：质量 35 · 效率 20 · 业务 20 · 合规 15 · 成本 10）</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>质量</th><th>效率</th><th>业务</th><th>合规</th><th>成本</th><th>综合分</th></tr></thead>
@@ -42,13 +47,35 @@ function ensureCharts() {
   if (!radar) radar = safeChart(document.getElementById("chartRadar"), {});
   if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
 }
+function deltaOf(e) {
+  const cur = [...MOCK_EMPLOYEES].map(x => ({ id: x.id, v: x.trend[x.trend.length - 1] })).sort((a, b) => b.v - a.v);
+  const prev = [...MOCK_EMPLOYEES].map(x => ({ id: x.id, v: x.trend[x.trend.length - 2] })).sort((a, b) => b.v - a.v);
+  const cr = cur.findIndex(x => x.id === e.id) + 1, pr = prev.findIndex(x => x.id === e.id) + 1;
+  return pr - cr;
+}
+function deltaHtml(e) {
+  const d = deltaOf(e);
+  if (d > 0) return '<span class="delta up">▲' + d + "</span>";
+  if (d < 0) return '<span class="delta down">▼' + (-d) + "</span>";
+  return '<span class="delta flat">—</span>';
+}
+function dimCell(v) {
+  return "<td>" + v + '<div class="dimbar"><i data-w="' + v + '"></i></div></td>';
+}
 function renderRank() {
   const rows = [...MOCK_EMPLOYEES].map(e => ({ ...e, total: totalScore(e.dims, DEFAULT_WEIGHTS) }))
     .sort((a, b) => b.total - a.total);
   rankBody.innerHTML = rows.map((e, i) =>
-    `<tr class="${e.id === sel.id ? "sel" : ""}" style="cursor:pointer" onclick="pick(${e.id})"><td>${i + 1}</td><td><b>${e.name}</b></td><td>${e.role}</td>` +
-    `<td>${e.dims.quality}</td><td>${e.dims.efficiency}</td><td>${e.dims.business}</td><td>${e.dims.compliance}</td><td>${e.dims.cost}</td>` +
+    `<tr class="${e.id === sel.id ? "sel" : ""}" style="cursor:pointer" onclick="pick(${e.id})"><td>${i + 1}${deltaHtml(e)}</td><td><b>${e.name}</b></td><td>${e.role}</td>` +
+    dimCell(e.dims.quality) + dimCell(e.dims.efficiency) + dimCell(e.dims.business) + dimCell(e.dims.compliance) + dimCell(e.dims.cost) +
     `<td><b style="color:var(--accent)">${e.total}</b></td></tr>`).join("");
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    rankBody.querySelectorAll(".dimbar i").forEach(b => { b.style.width = b.dataset.w + "%"; });
+  }));
+}
+function stamp() {
+  const d = new Date();
+  updNote.textContent = "更新于 " + d.toTimeString().slice(0, 8);
 }
 function pick(id) { sel = MOCK_EMPLOYEES.find(e => e.id === id); renderRank(); draw(); }
 function draw() {
@@ -62,7 +89,11 @@ function draw() {
     yAxis: { type: "value", min: 70, max: 100 },
     series: [{ type: "line", smooth: true, color: "#0071e3", name: sel.name, data: sel.trend }] });
 }
-setTimeout(() => { renderRank(); draw(); document.getElementById("skelRadar").remove(); document.getElementById("skelTrend").remove(); reveal(document); }, 320);
+function loadPerf() {
+  renderRank(); draw(); stamp(); reveal(document);
+}
+setTimeout(() => { loadPerf(); document.getElementById("skelRadar").remove(); document.getElementById("skelTrend").remove(); }, 320);
+setInterval(loadPerf, 30000);
 </script>
 </body>
 </html>
