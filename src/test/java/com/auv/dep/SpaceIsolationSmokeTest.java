@@ -196,6 +196,26 @@ public class SpaceIsolationSmokeTest {
     }
 
     @Test
+    public void taskCreationIgnoresClientAssignmentAndExecutionFields() {
+        int b = newSpace();
+        Task input = newTask("伪造归属及执行字段");
+        input.setSpaceId(SEED_SPACE);
+        input.setCreatorId(SEED_SPACE);
+        input.setAssigneeId(1);
+        input.setDeliverable("未执行的产出");
+        input.setVikaSessionId("untrusted");
+        Task saved = taskService.create(input, b);
+        assertEquals(Integer.valueOf(b), saved.getSpaceId());
+        assertEquals(Integer.valueOf(b), saved.getCreatorId());
+        assertNull(saved.getAssigneeId());
+        assertNull(saved.getDeliverable());
+        assertNull(saved.getVikaSessionId());
+        assertEquals("待派发", saved.getStatus());
+        assertTrue(agentService.console(SEED_SPACE, 1).getTasks().stream()
+                .noneMatch(t -> t.getId().equals(saved.getId())));
+    }
+
+    @Test
     public void crossSpaceKnowledgeBlocked() {
         int b = newSpace();
         assertNull(knowledgeService.get(b, 1));

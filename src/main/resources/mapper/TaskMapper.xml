@@ -11,7 +11,7 @@
     <sql id="joins">
         FROM task t
         LEFT JOIN sys_user u ON u.id = t.creator_id
-        LEFT JOIN digital_employee e ON e.id = t.assignee_id
+        LEFT JOIN digital_employee e ON e.id = t.assignee_id AND e.space_id = t.space_id
     </sql>
     <select id="findList" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
@@ -75,12 +75,12 @@
     </select>
     <select id="findByEmployeeId" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
-        WHERE t.assignee_id = #{employeeId}
+        WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL
         ORDER BY t.id DESC
     </select>
     <select id="findRecentCompletedByEmployeeId" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
-        WHERE t.assignee_id = #{employeeId} AND t.status = '已完成'
+        WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL AND t.status = '已完成'
         ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
     </select>
     <!-- 运营聚合（Issue #30）：只出数量与时间，不出任务内容 -->

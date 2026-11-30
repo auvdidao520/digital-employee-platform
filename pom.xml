@@ -109,6 +109,13 @@
             <version>4.13.2</version>
             <scope>test</scope>
         </dependency>
+        <!-- MockMvc：用真实 spring-mvc.xml 路由与拦截器配置做集成级验证（Issue #63） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <version>${spring.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

@@ -71,7 +71,7 @@ public class TaskController {
     public ApiResult dispatch(@PathVariable Integer id, HttpSession session) {
         try {
             return ApiResult.ok(taskService.dispatch(spaceId(session), id));
-        } catch (IllegalStateException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -134,7 +134,11 @@ public class TaskController {
         if (content == null || content.trim().isEmpty()) {
             return ApiResult.fail("留言内容不能为空");
         }
-        return ApiResult.ok(taskService.addComment(spaceId(session), id, author, content.trim()));
+        try {
+            return ApiResult.ok(taskService.addComment(spaceId(session), id, author, content.trim()));
+        } catch (IllegalArgumentException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     /** 追加执行步骤：body {content} */
@@ -146,7 +150,11 @@ public class TaskController {
         if (content == null || content.trim().isEmpty()) {
             return ApiResult.fail("步骤内容不能为空");
         }
-        return ApiResult.ok(taskService.addStep(spaceId(session), id, content.trim()));
+        try {
+            return ApiResult.ok(taskService.addStep(spaceId(session), id, content.trim()));
+        } catch (IllegalArgumentException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     /** 当前空间标识 = 登录空间主人账号 id（Issue #64：只信服务端会话，不接受前端提交） */

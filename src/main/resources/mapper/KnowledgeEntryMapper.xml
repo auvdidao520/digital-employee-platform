@@ -6,8 +6,8 @@
         SELECT k.id, k.space_id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
                k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
         FROM knowledge_entry k
-        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
-        LEFT JOIN task t ON t.id = k.source_task_id
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id AND e.space_id = k.space_id
+        LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
         <where>
             AND k.space_id = #{spaceId}
             <if test="category != null and category != ''">AND k.category = #{category}</if>
@@ -19,8 +19,8 @@
         SELECT k.id, k.space_id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
                k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
         FROM knowledge_entry k
-        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
-        LEFT JOIN task t ON t.id = k.source_task_id
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id AND e.space_id = k.space_id
+        LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
         WHERE k.id = #{id}
     </select>
     <insert id="insert" parameterType="KnowledgeEntry" useGeneratedKeys="true" keyProperty="id">

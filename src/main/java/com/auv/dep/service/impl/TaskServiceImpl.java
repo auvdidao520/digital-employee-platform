@@ -80,6 +80,10 @@ public class TaskServiceImpl implements TaskService {
     public Task create(Task task, Integer creatorId) {
         task.setCreatorId(creatorId);
         task.setSpaceId(creatorId); // 空间归属随创建人落定，忽略前端提交的任何空间字段（Issue #64）
+        // 创建接口只创建待派发任务，负责人和成果由后续受控流程写入。
+        task.setAssigneeId(null);
+        task.setDeliverable(null);
+        task.setVikaSessionId(null);
         task.setStatus("待派发");
         task.setRejectCount(0);
         task.setTransferCount(0);

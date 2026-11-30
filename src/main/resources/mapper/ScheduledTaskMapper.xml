@@ -6,7 +6,7 @@
         SELECT s.id, s.space_id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
                e.name AS assignee_name
-        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
+        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id AND e.space_id = s.space_id
         WHERE s.space_id = #{spaceId}
         ORDER BY s.id
     </select>
@@ -14,7 +14,7 @@
         SELECT s.id, s.space_id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
                e.name AS assignee_name
-        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
+        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id AND e.space_id = s.space_id
         WHERE s.id = #{id}
     </select>
     <select id="findDue" resultType="ScheduledTask">
