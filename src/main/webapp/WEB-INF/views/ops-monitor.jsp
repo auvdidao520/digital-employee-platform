@@ -1,0 +1,58 @@
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<c:set var="ctx" value="${pageContext.request.contextPath}"/>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运行监控 · 运营控制台</title>
+<link rel="stylesheet" href="${ctx}/assets/style.css">
+<script src="${ctx}/assets/vendor/lucide.min.js"></script>
+<script src="${ctx}/assets/ui.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>运营控制台</h1></div>
+  <nav class="nav">
+    <a href="${ctx}/ops"><i data-lucide="layout-dashboard"></i>总览</a>
+    <a href="${ctx}/ops/accounts"><i data-lucide="users"></i>账号管理</a>
+    <a href="${ctx}/ops/spaces"><i data-lucide="boxes"></i>空间管理</a>
+    <a href="${ctx}/ops/monitor" class="active"><i data-lucide="activity"></i>运行监控</a>
+    <a href="${ctx}/ops/audit"><i data-lucide="scroll-text"></i>审计日志</a>
+    <a href="${ctx}/ops/settings"><i data-lucide="settings"></i>系统设置</a>
+    <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
+  </nav>
+</aside>
+<main class="main">
+  <div class="topbar">
+    <div><h2>运行监控</h2></div>
+    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+  </div>
+  <section class="cards">
+    <div class="card rv"><div class="label">应用状态</div><div class="num" id="mApp" style="font-size:22px"><div class="skel skel-num"></div></div></div>
+    <div class="card rv"><div class="label">数据库状态</div><div class="num" id="mDb" style="font-size:22px"><div class="skel skel-num"></div></div></div>
+    <div class="card rv"><div class="label">Vika 定时同步</div><div class="num" id="mVika" style="font-size:22px"><div class="skel skel-num"></div></div></div>
+    <div class="card rv"><div class="label">检查时间</div><div class="num" id="mTime" style="font-size:16px"><div class="skel skel-num"></div></div></div>
+  </section>
+  <div class="panel rv"><h3>定时任务最近执行</h3>
+    <table><thead><tr><th>任务</th><th>结果</th><th>摘要</th><th>执行时间</th></tr></thead>
+    <tbody id="runBody"><tr><td colspan="4"><div class="skel skel-line"></div><div class="skel skel-line w80"></div></td></tr></tbody></table>
+  </div>
+</main>
+<script>
+const CTX = "${ctx}";
+fetch(CTX + "/api/ops/monitor").then(r => r.json()).then(res => {
+  const m = res.data;
+  mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
+  mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
+  runBody.innerHTML = m.jobRuns.map(j =>
+    `<tr><td>${j.jobName}</td><td><span class="tag ${j.result === "成功" ? "t-done" : "t-wait"}">${j.result}</span></td>` +
+    `<td>${j.summary ?? "—"}</td><td>${j.runTime ?? "—"}</td></tr>`).join("")
+    || '<tr><td colspan="4">暂无执行记录</td></tr>';
+  reveal(document);
+});
+</script>
+</body>
+</html>

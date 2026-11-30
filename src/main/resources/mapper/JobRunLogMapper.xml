@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.JobRunLogMapper">
+    <insert id="insert" parameterType="JobRunLog" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO job_run_log (job_name, result, summary)
+        VALUES (#{jobName}, #{result}, #{summary})
+    </insert>
+
+    <select id="findRecent" resultType="JobRunLog">
+        SELECT id, job_name, result, summary, create_time
+        FROM job_run_log ORDER BY id DESC LIMIT #{limit}
+    </select>
+</mapper>

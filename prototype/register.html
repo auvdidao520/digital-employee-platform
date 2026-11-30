@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注册 · 数字员工协作与绩效平台</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/vendor/lucide.min.js"></script>
+<script src="assets/ui.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="brand">DIGITAL EMPLOYEE PLATFORM</div>
+  <h1>注册新账号</h1>
+  <form onsubmit="location.href='login.html';return false">
+    <div class="field"><label>账号</label><input required placeholder="请输入账号"></div>
+    <div class="field"><label>密码</label><input type="password" required placeholder="请输入密码"></div>
+    <div class="field"><label>姓名</label><input placeholder="请输入姓名（可空）"></div>
+    <button class="btn block" type="submit"><i data-lucide="user-plus"></i>注 册</button>
+  </form>
+  <p style="font-size:13px;margin-top:16px;text-align:center"><a class="link" href="login.html">返回登录</a></p>
+</div>
+</body>
+</html>

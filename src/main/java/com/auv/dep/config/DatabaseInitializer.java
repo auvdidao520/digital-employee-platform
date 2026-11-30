@@ -49,6 +49,56 @@ public class DatabaseInitializer implements InitializingBean {
         }
         ensureColumns();
         ensureAgentTables();
+        ensureOpsAdmin();
+        ensureOpsTables();
+    }
+
+    /**
+     * 运营控制台存量迁移（Issue #30 扩版）：补 sys_user.must_change_pwd 列，
+     * 补建 sys_config / ops_audit_log / job_run_log 三表，并保证开放注册开关有默认行（默认开启）。
+     */
+    private void ensureOpsTables() throws Exception {
+        ensureColumn("sys_user", "must_change_pwd", "INT DEFAULT 0");
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS sys_config ("
+                    + "config_key VARCHAR(50) PRIMARY KEY, config_value VARCHAR(200),"
+                    + "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("CREATE TABLE IF NOT EXISTS ops_audit_log ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, operator VARCHAR(50) NOT NULL,"
+                    + "action VARCHAR(50) NOT NULL, target VARCHAR(100), result VARCHAR(200),"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("CREATE TABLE IF NOT EXISTS job_run_log ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, job_name VARCHAR(100) NOT NULL,"
+                    + "result VARCHAR(20), summary VARCHAR(500),"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("INSERT OR IGNORE INTO sys_config (config_key, config_value)"
+                    + " VALUES ('registration_open', 'true')");
+        }
+    }
+
+    /**
+     * 运营账号存量迁移（Issue #30）：老数据文件补 sys_user 账号类型/状态/最近登录三列后，
+     * 若平台运营管理员账号不存在则补种 opsadmin/123456（演示密码，上线须改）；
+     * 已存在则不动，避免覆盖用户改过的密码。
+     */
+    private void ensureOpsAdmin() throws Exception {
+        ensureColumn("sys_user", "account_type", "VARCHAR(20) DEFAULT 'OWNER'");
+        ensureColumn("sys_user", "status", "VARCHAR(20) DEFAULT '启用'");
+        ensureColumn("sys_user", "last_login_time", "DATETIME");
+        try (Connection conn = dataSource.getConnection();
+             java.sql.PreparedStatement check = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM sys_user WHERE username = 'opsadmin'");
+             ResultSet rs = check.executeQuery()) {
+            rs.next();
+            if (rs.getInt(1) == 0) {
+                try (java.sql.Statement st = conn.createStatement()) {
+                    st.execute("INSERT INTO sys_user (username, password, real_name, role, account_type, status)"
+                            + " VALUES ('opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用')");
+                }
+                log.info("存量库迁移：已补种平台运营管理员账号 opsadmin（演示密码，上线须改）");
+            }
+        }
     }
 
     /**

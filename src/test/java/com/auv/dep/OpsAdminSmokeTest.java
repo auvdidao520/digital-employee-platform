@@ -1,0 +1,287 @@
+package com.auv.dep;
+
+import com.auv.dep.entity.OpsAuditLog;
+import com.auv.dep.entity.SysUser;
+import com.auv.dep.interceptor.OpsInterceptor;
+import com.auv.dep.service.OpsService;
+import com.auv.dep.service.UserService;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.springframework.context.support.ClassPathXmlApplicationContext;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+import java.io.File;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * 运营控制台冒烟测试（Issue #30）：在真实 Spring + MyBatis + SQLite 链路上验证——
+ * 1. 运营管理员 opsadmin 可登录且类型为 OPS_ADMIN，总览聚合数与种子一致；
+ * 2. 运营接口字段白名单：总览/空间/账号只出元数据与聚合，绝不含空间内容与密码字段；
+ * 3. 停用账号后无法登录、启用后恢复，且动作落审计日志；重置密码生效并标记须改密、落审计；
+ * 4. 运营管理员账号不可停用；
+ * 5. 账号搜索（关键词/状态）可用；
+ * 6. 开放注册开关：关闭后注册被拒、开启后可注册，改设置落审计；
+ * 7. 运行监控数据库自检连通；
+ * 8. OpsInterceptor：普通账号访问运营接口被拒（403），管理员放行。
+ *
+ * 注意：与 SqliteSmokeTest 相同，会删除并重建项目根目录下 data/dep.db。
+ */
+public class OpsAdminSmokeTest {
+
+    private static ClassPathXmlApplicationContext ctx;
+
+    @BeforeClass
+    public static void startFresh() {
+        String[] suffixes = {"", "-journal", "-wal", "-shm"};
+        for (String s : suffixes) {
+            File f = new File("data/dep.db" + s);
+            if (f.exists() && !f.delete()) {
+                throw new IllegalStateException("无法删除旧数据文件：" + f);
+            }
+        }
+        ctx = new ClassPathXmlApplicationContext("spring.xml");
+    }
+
+    @AfterClass
+    public static void close() {
+        if (ctx != null) {
+            ctx.close();
+        }
+    }
+
+    private OpsService ops() {
+        return ctx.getBean(OpsService.class);
+    }
+
+    private UserService users() {
+        return ctx.getBean(UserService.class);
+    }
+
+    private Integer accountId(String username) {
+        for (Map<String, Object> a : ops().accounts(null, null)) {
+            if (username.equals(a.get("username"))) {
+                return (Integer) a.get("id");
+            }
+        }
+        return null;
+    }
+
+    private boolean auditHas(String action, String target) {
+        for (OpsAuditLog log : ops().auditLogs()) {
+            if (action.equals(log.getAction()) && target.equals(log.getTarget())
+                    && "opsadmin".equals(log.getOperator())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void opsAdminLoginAndOverview() {
+        SysUser ops = users().login("opsadmin", "123456");
+        assertNotNull("种子运营管理员 opsadmin 应能登录", ops);
+        assertEquals(SysUser.TYPE_OPS_ADMIN, ops.getAccountType());
+
+        Map<String, Object> ov = ops().overview();
+        assertTrue("注册用户至少为种子 3 个", (Integer) ov.get("userCount") >= 3);
+        assertTrue("个人空间至少为种子 2 个", (Integer) ov.get("spaceCount") >= 2);
+        assertEquals(5, ov.get("employeeCount"));
+        assertEquals(6, ov.get("taskCount"));
+        assertTrue("opsadmin 刚登录，今日活跃至少 1", (Integer) ov.get("dailyActive") >= 1);
+        Set<String> allowed = new HashSet<>(Arrays.asList(
+                "userCount", "spaceCount", "dailyActive", "employeeCount", "taskCount", "serverStatus", "taskTrend"));
+        assertTrue("总览字段必须在白名单内，实际：" + ov.keySet(), allowed.containsAll(ov.keySet()));
+    }
+
+    @Test
+    public void spacesAggregateOnly() {
+        List<Map<String, Object>> spaces = ops().spaces();
+        assertTrue("种子两个 OWNER 账号即两个空间（注册后更多）", spaces.size() >= 2);
+        Map<String, Object> seed = spaces.get(0);
+        assertEquals("admin", seed.get("ownerUsername"));
+        assertEquals(5, seed.get("employeeCount"));
+        assertEquals(6, seed.get("taskCount"));
+        assertNotNull("种子空间最近活跃应有值", seed.get("lastActiveTime"));
+        Set<String> allowed = new HashSet<>(Arrays.asList(
+                "ownerId", "ownerUsername", "ownerName", "accountStatus", "employeeCount", "taskCount", "lastActiveTime"));
+        for (Map<String, Object> s : spaces) {
+            assertTrue("空间字段必须在白名单内，实际：" + s.keySet(), allowed.containsAll(s.keySet()));
+        }
+    }
+
+    @Test
+    public void accountsNoPasswordAndSearch() {
+        List<Map<String, Object>> all = ops().accounts(null, null);
+        assertTrue("账号至少为种子 3 个", all.size() >= 3);
+        Set<String> allowed = new HashSet<>(Arrays.asList(
+                "id", "username", "realName", "role", "accountType", "status",
+                "mustChangePwd", "lastLoginTime", "createTime"));
+        for (Map<String, Object> a : all) {
+            assertTrue("账号字段必须在白名单内（无密码/内容），实际：" + a.keySet(),
+                    allowed.containsAll(a.keySet()));
+            assertFalse(a.containsKey("password"));
+        }
+        List<Map<String, Object>> found = ops().accounts("view", null);
+        assertEquals("按账号关键词搜索应只命中 viewer", 1, found.size());
+        assertEquals("viewer", found.get(0).get("username"));
+        assertEquals("按姓名搜索应命中平台运营", 1, ops().accounts("平台运营", null).size());
+    }
+
+    @Test
+    public void disableEnableWithAudit() {
+        Integer viewerId = accountId("viewer");
+        assertNotNull(viewerId);
+        assertTrue(ops().setAccountStatus(viewerId, false, "opsadmin"));
+        assertNull("被停用账号即使密码正确也不可登录", users().login("viewer", "123456"));
+        assertTrue(users().isDisabled("viewer"));
+        assertEquals("按停用状态筛选应命中 viewer", 1, ops().accounts(null, "停用").size());
+        assertTrue("停用动作应落审计日志", auditHas("停用账号", "viewer"));
+
+        assertTrue(ops().setAccountStatus(viewerId, true, "opsadmin"));
+        assertNotNull("恢复启用后可登录", users().login("viewer", "123456"));
+        assertTrue("启用动作应落审计日志", auditHas("启用账号", "viewer"));
+    }
+
+    @Test
+    public void resetPasswordWithAuditAndFlag() {
+        Integer viewerId = accountId("viewer");
+        assertTrue(ops().resetPassword(viewerId, "opsadmin"));
+        assertNotNull("重置后可用默认密码登录", users().login("viewer", "123456"));
+        Map<String, Object> viewer = ops().accounts("viewer", null).get(0);
+        assertEquals("重置后应标记须改密", Boolean.TRUE, viewer.get("mustChangePwd"));
+        assertTrue("重置密码应落审计日志", auditHas("重置密码", "viewer"));
+    }
+
+    @Test
+    public void opsAdminCannotBeDisabled() {
+        Integer opsId = accountId("opsadmin");
+        assertFalse("运营管理员账号不可停用", ops().setAccountStatus(opsId, false, "opsadmin"));
+        assertNotNull(users().login("opsadmin", "123456"));
+    }
+
+    @Test
+    public void registrationSwitch() {
+        assertNull("默认开放注册应成功", users().register("newuser", "abc123", "新人"));
+        assertNotNull("注册后可登录", users().login("newuser", "abc123"));
+        assertNotNull("重复注册应被拒", users().register("newuser", "abc123", "新人"));
+
+        ops().setRegistrationOpen(false, "opsadmin");
+        String err = users().register("another", "abc123", "另一人");
+        assertNotNull("注册关闭后应被拒", err);
+        assertTrue("拒绝原因应说明注册已关闭，实际：" + err, err.contains("注册已关闭"));
+        assertTrue("改设置应落审计日志", auditHas("修改系统设置", "开放注册开关"));
+
+        ops().setRegistrationOpen(true, "opsadmin");
+        assertNull("重新开启后可注册", users().register("another", "abc123", "另一人"));
+    }
+
+    @Test
+    public void monitorHealth() {
+        Map<String, Object> m = ops().monitor();
+        assertEquals("运行中", m.get("serverStatus"));
+        assertEquals("数据库自检应连通", "连通", m.get("dbStatus"));
+        assertNotNull("定时任务执行记录列表不应为 null", m.get("jobRuns"));
+    }
+
+    @Test
+    public void interceptorRejectsNonAdmin() throws Exception {
+        SysUser normal = new SysUser();
+        normal.setUsername("admin");
+        normal.setAccountType(SysUser.TYPE_OWNER);
+        AtomicInteger status = new AtomicInteger(-1);
+        AtomicReference<String> redirect = new AtomicReference<>();
+        assertFalse("普通账号访问运营接口应被拦截",
+                preHandle(normal, "/api/ops/overview", status, redirect));
+        assertEquals("应返回 403", 403, status.get());
+
+        status.set(-1);
+        assertFalse("普通账号访问运营页面应被拦截",
+                preHandle(normal, "/ops/accounts", status, redirect));
+        assertEquals("页面应重定向回会话首页", "/chat", redirect.get());
+
+        SysUser opsAdmin = new SysUser();
+        opsAdmin.setUsername("opsadmin");
+        opsAdmin.setAccountType(SysUser.TYPE_OPS_ADMIN);
+        assertTrue("运营管理员应放行", preHandle(opsAdmin, "/api/ops/overview", status, redirect));
+        assertTrue(OpsInterceptor.isOpsAdmin(opsAdmin));
+        assertFalse(OpsInterceptor.isOpsAdmin(normal));
+        assertFalse(OpsInterceptor.isOpsAdmin(null));
+    }
+
+    /** 用动态代理拼最小的 request/session/response 桩，直接驱动拦截器断言行为 */
+    private boolean preHandle(SysUser loginUser, String uri,
+                              AtomicInteger status, AtomicReference<String> redirect) throws Exception {
+        InvocationHandler sessionHandler = (proxy, method, args) -> {
+            if ("getAttribute".equals(method.getName())) {
+                return loginUser;
+            }
+            return defaultValue(method.getReturnType());
+        };
+        HttpSession session = (HttpSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{HttpSession.class}, sessionHandler);
+        InvocationHandler requestHandler = (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "getSession":
+                    return session;
+                case "getRequestURI":
+                    return "/dep" + uri;
+                case "getContextPath":
+                    return "";
+                default:
+                    return defaultValue(method.getReturnType());
+            }
+        };
+        HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, requestHandler);
+        StringWriter body = new StringWriter();
+        InvocationHandler responseHandler = (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "setStatus":
+                    status.set((Integer) args[0]);
+                    return null;
+                case "sendRedirect":
+                    redirect.set((String) args[0]);
+                    return null;
+                case "getWriter":
+                    return new PrintWriter(body);
+                default:
+                    return defaultValue(method.getReturnType());
+            }
+        };
+        HttpServletResponse response = (HttpServletResponse) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{HttpServletResponse.class}, responseHandler);
+        return new OpsInterceptor().preHandle(request, response, null);
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (!type.isPrimitive()) {
+            return null;
+        }
+        if (type == boolean.class) {
+            return false;
+        }
+        if (type == char.class) {
+            return '\0';
+        }
+        return 0;
+    }
+}

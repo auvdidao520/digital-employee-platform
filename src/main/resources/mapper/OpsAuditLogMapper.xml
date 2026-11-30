@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.OpsAuditLogMapper">
+    <insert id="insert" parameterType="OpsAuditLog" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ops_audit_log (operator, action, target, result)
+        VALUES (#{operator}, #{action}, #{target}, #{result})
+    </insert>
+
+    <select id="findRecent" resultType="OpsAuditLog">
+        SELECT id, operator, action, target, result, create_time
+        FROM ops_audit_log ORDER BY id DESC LIMIT #{limit}
+    </select>
+</mapper>

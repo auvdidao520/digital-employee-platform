@@ -4,13 +4,29 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 
 import java.util.Date;
 
-/** 系统用户（主管 / 查看者），对应 sys_user 表 */
+/** 系统用户，对应 sys_user 表。账号类型（Issue #30）：OWNER 空间主人 / OPS_ADMIN 平台运营管理员 */
 public class SysUser {
+
+    /** 账号类型：空间主人（产品内唯一用户类） */
+    public static final String TYPE_OWNER = "OWNER";
+    /** 账号类型：平台运营管理员（产品外运营面，看量不看内容） */
+    public static final String TYPE_OPS_ADMIN = "OPS_ADMIN";
+    /** 账号状态：启用 */
+    public static final String STATUS_ENABLED = "启用";
+    /** 账号状态：停用（不可登录） */
+    public static final String STATUS_DISABLED = "停用";
+
     private Integer id;
     private String username;
     private String password;
     private String realName;
     private String role;
+    private String accountType;
+    private String status;
+    /** 须改密标记（运营重置密码后置 1，Issue #30） */
+    private Integer mustChangePwd;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date lastLoginTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date createTime;
 
@@ -24,6 +40,14 @@ public class SysUser {
     public void setRealName(String realName) { this.realName = realName; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
+    public String getAccountType() { return accountType; }
+    public void setAccountType(String accountType) { this.accountType = accountType; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public Integer getMustChangePwd() { return mustChangePwd; }
+    public void setMustChangePwd(Integer mustChangePwd) { this.mustChangePwd = mustChangePwd; }
+    public Date getLastLoginTime() { return lastLoginTime; }
+    public void setLastLoginTime(Date lastLoginTime) { this.lastLoginTime = lastLoginTime; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
 }

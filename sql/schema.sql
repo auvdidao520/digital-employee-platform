@@ -2,14 +2,18 @@
 -- 应用启动时由 DatabaseInitializer 自动执行（空库才执行），一般无需手工运行；
 -- 如需手工初始化：sqlite3 data/dep.db < sql/schema.sql 后再导入 seed.sql
 
--- 系统用户（登录账号）
+-- 系统用户（登录账号；account_type：OWNER 空间主人 / OPS_ADMIN 平台运营管理员，Issue #30）
 CREATE TABLE IF NOT EXISTS sys_user (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    username    VARCHAR(50)  NOT NULL UNIQUE,
-    password    VARCHAR(100) NOT NULL,
-    real_name   VARCHAR(50),
-    role        VARCHAR(20),
-    create_time DATETIME DEFAULT CURRENT_TIMESTAMP
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    username        VARCHAR(50)  NOT NULL UNIQUE,
+    password        VARCHAR(100) NOT NULL,
+    real_name       VARCHAR(50),
+    role            VARCHAR(20),
+    account_type    VARCHAR(20)  DEFAULT 'OWNER',
+    status          VARCHAR(20)  DEFAULT '启用',
+    must_change_pwd INT          DEFAULT 0,
+    last_login_time DATETIME,
+    create_time     DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 数字员工（Worker，原型为 OVSA 实例）
@@ -95,4 +99,30 @@ CREATE TABLE IF NOT EXISTS score_rule (
     weight_cost        INT NOT NULL DEFAULT 10,
     formula            VARCHAR(500) NOT NULL,
     update_time        DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 系统配置（键值，Issue #30 系统设置：当前仅 registration_open 开放注册开关）
+CREATE TABLE IF NOT EXISTS sys_config (
+    config_key   VARCHAR(50) PRIMARY KEY,
+    config_value VARCHAR(200),
+    update_time  DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 运营审计日志（Issue #30：只记录平台管理员的运营动作，普通用户侧不产生）
+CREATE TABLE IF NOT EXISTS ops_audit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    operator    VARCHAR(50) NOT NULL,
+    action      VARCHAR(50) NOT NULL,
+    target      VARCHAR(100),
+    result      VARCHAR(200),
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 定时任务执行记录（Issue #30 运行监控：由各定时任务真实写入，无记录即无数据，不编造）
+CREATE TABLE IF NOT EXISTS job_run_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_name    VARCHAR(100) NOT NULL,
+    result      VARCHAR(20),
+    summary     VARCHAR(500),
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );

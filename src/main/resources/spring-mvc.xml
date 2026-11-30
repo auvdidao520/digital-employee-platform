@@ -30,8 +30,16 @@
         <mvc:interceptor>
             <mvc:mapping path="/**"/>
             <mvc:exclude-mapping path="/login"/>
+            <mvc:exclude-mapping path="/register"/>
             <mvc:exclude-mapping path="/assets/**"/>
             <bean class="com.auv.dep.interceptor.LoginInterceptor"/>
+        </mvc:interceptor>
+        <!-- 运营拦截器：/ops 分区页与 /api/ops/** 仅平台运营管理员可达（Issue #30），声明在登录拦截之后 -->
+        <mvc:interceptor>
+            <mvc:mapping path="/ops"/>
+            <mvc:mapping path="/ops/**"/>
+            <mvc:mapping path="/api/ops/**"/>
+            <bean class="com.auv.dep.interceptor.OpsInterceptor"/>
         </mvc:interceptor>
     </mvc:interceptors>
 </beans>
