@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>规则配置 · 数字员工平台</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+.rule-row{display:grid;grid-template-columns:110px 1fr 60px;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid #efe9da;font-size:14.5px}
+.rule-row input[type=range]{width:100%;accent-color:var(--teal)}
+.rule-row output{font-weight:700;color:var(--ink);text-align:right}
+.formula{background:#0e2a23;color:#d9e8dc;border-radius:10px;padding:14px 16px;font-family:ui-monospace,Menlo,monospace;font-size:13.5px;line-height:1.7;overflow-x:auto}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>数字员工平台</h1><p>协作 · 绩效 · 闭环</p></div>
+  <nav class="nav">
+    <a href="index.html">总览看板</a><a href="tasks.html">任务协作</a>
+    <a href="performance.html">绩效看板</a><a href="rules.html" class="active">规则配置</a><a href="login.html">退出登录</a>
+  </nav>
+  <div class="side-foot">员工原型：OVSA<br>Router 派单 · Worker 执行 · 绩效回流</div>
+</aside>
+<main class="main">
+  <div class="topbar"><div><h2>规则配置</h2><div class="sub">拖动权重，下方排行榜即时按新权重重算（正式版保存到 score_rule 表，结算时由 QLExpress 执行公式）</div></div>
+  <div class="userchip">主管 · auv</div></div>
+  <div class="grid2">
+    <div class="panel"><h3>五维权重</h3><div id="sliders"></div>
+      <p style="font-size:12.5px;color:var(--muted);margin-top:12px">权重之和不必等于 100，计算时自动归一化。历史绩效记录不回改，新规则只影响之后的结算。</p></div>
+    <div class="panel"><h3>评分公式（QLExpress 表达式示意）</h3>
+      <div class="formula">total = (quality*wq + efficiency*we + business*wb<br>&nbsp;&nbsp;+ compliance*wc + cost*wo) / (wq+we+wb+wc+wo)</div>
+      <p style="font-size:12.5px;color:var(--muted);margin-top:12px">维度原始分由任务记录自动生成：质量看审核结果与打回次数，效率看实际耗时与预估耗时之比，合规看越权与异常记录，口径借鉴 DeepEval 的工具调用正确率等指标。</p></div>
+  </div>
+  <div class="panel"><h3>按当前权重重算的排行榜</h3>
+    <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>综合分</th><th>较默认权重变化</th></tr></thead>
+    <tbody id="rankBody"></tbody></table></div>
+</main>
+<script src="assets/mock-perf.js"></script>
+<script>
+const NAMES = { quality: "质量", efficiency: "效率", business: "业务结果", compliance: "合规", cost: "成本效益" };
+const w = { ...DEFAULT_WEIGHTS };
+const base = {}; MOCK_EMPLOYEES.forEach(e => base[e.id] = totalScore(e.dims, DEFAULT_WEIGHTS));
+sliders.innerHTML = Object.keys(w).map(k =>
+  `<div class="rule-row"><span>${NAMES[k]}</span><input type="range" min="0" max="60" value="${w[k]}" oninput="w.${k}=+this.value;this.nextElementSibling.value=this.value;render()"><output>${w[k]}</output></div>`).join("");
+function render() {
+  const rows = [...MOCK_EMPLOYEES].map(e => ({ ...e, total: totalScore(e.dims, w) })).sort((a, b) => b.total - a.total);
+  rankBody.innerHTML = rows.map((e, i) => {
+    const d = Math.round((e.total - base[e.id]) * 10) / 10;
+    return `<tr><td>${i + 1}</td><td><b>${e.name}</b></td><td>${e.role}</td><td><b style="color:var(--teal)">${e.total}</b></td>` +
+      `<td style="color:${d > 0 ? "var(--teal)" : d < 0 ? "var(--red)" : "var(--muted)"}">${d > 0 ? "+" : ""}${d}</td></tr>`;
+  }).join("");
+}
+render();
+</script>
+</body>
+</html>
