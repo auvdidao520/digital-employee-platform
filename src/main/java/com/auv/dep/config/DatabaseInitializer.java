@@ -51,6 +51,7 @@ public class DatabaseInitializer implements InitializingBean {
         ensureAgentTables();
         ensureOpsAdmin();
         ensureOpsTables();
+        ensureScheduleTables();
     }
 
     /**
@@ -165,6 +166,23 @@ public class DatabaseInitializer implements InitializingBean {
             if (filled > 0) {
                 log.info("存量库迁移：已为 {} 名员工回填智能体默认配置", filled);
             }
+        }
+    }
+
+
+    /** 定时任务存量迁移（总纲 #32 PR-B）：老数据文件补建 scheduled_task / scheduled_task_run 两表 */
+    private void ensureScheduleTables() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS scheduled_task ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(100) NOT NULL,"
+                    + "cron_expr VARCHAR(100) NOT NULL, preset VARCHAR(20) DEFAULT 'CUSTOM',"
+                    + "task_title VARCHAR(200) NOT NULL, task_content TEXT, required_skill VARCHAR(100),"
+                    + "assignee_id INT, enabled INT DEFAULT 1, last_run_at DATETIME, next_run_at DATETIME,"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            st.execute("CREATE TABLE IF NOT EXISTS scheduled_task_run ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, schedule_id INT NOT NULL, task_id INT,"
+                    + "run_time DATETIME DEFAULT CURRENT_TIMESTAMP, result VARCHAR(500))");
         }
     }
 

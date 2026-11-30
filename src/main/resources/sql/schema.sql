@@ -160,3 +160,26 @@ CREATE TABLE IF NOT EXISTS job_run_log (
     summary     VARCHAR(500),
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 定时任务（总纲 #32 PR-B）
+CREATE TABLE IF NOT EXISTS scheduled_task (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          VARCHAR(100) NOT NULL,
+    cron_expr     VARCHAR(100) NOT NULL,
+    preset        VARCHAR(20)  DEFAULT 'CUSTOM',
+    task_title    VARCHAR(200) NOT NULL,
+    task_content  TEXT,
+    required_skill VARCHAR(100),
+    assignee_id   INT,
+    enabled       INT          DEFAULT 1,
+    last_run_at   DATETIME,
+    next_run_at   DATETIME,
+    create_time   DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS scheduled_task_run (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id INT NOT NULL,
+    task_id     INT,
+    run_time    DATETIME DEFAULT CURRENT_TIMESTAMP,
+    result      VARCHAR(500)
+);
