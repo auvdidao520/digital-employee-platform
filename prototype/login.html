@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="assets/style.css">
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="assets/ui.js"></script>
 </head>
 <body>
 <div class="login-wrap">
@@ -13,9 +15,9 @@
   <form onsubmit="location.href='index.html';return false">
     <div class="field"><label>账号</label><input required placeholder="请输入账号"></div>
     <div class="field"><label>密码</label><input type="password" required placeholder="请输入密码"></div>
-    <button class="btn" type="submit">登 录</button>
+    <button class="btn block" type="submit"><i data-lucide="log-in"></i>登 录</button>
   </form>
-  <div class="login-tip">原型阶段任意输入即可进入 · 正式版由后端校验</div>
+  
 </div>
 </body>
 </html>

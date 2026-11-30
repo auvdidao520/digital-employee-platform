@@ -1,0 +1,74 @@
+// 轻量 UI 助手（Issue #16）：Lucide 图标渲染 / toast / 数字滚动 / 进度条动画 / 入场淡入。
+// 全部原生 JS 实现，不引框架；动效时长克制在 150–400ms，服务于状态感知。
+(function () {
+  // Lucide：首屏渲染 + 监听动态 DOM（fetch 渲染后自动补图标）；CDN 不可达时静默降级为纯文字
+  function icons() { if (window.lucide) lucide.createIcons(); }
+  var iconPending = false;
+  function scheduleIcons() {
+    if (iconPending) return;
+    iconPending = true;
+    requestAnimationFrame(function () { iconPending = false; icons(); });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    icons();
+    if (document.body) {
+      new MutationObserver(scheduleIcons).observe(document.body, { childList: true, subtree: true });
+    }
+  });
+
+  // toast：轻量成功反馈，2.6s 后自动淡出（状态流转/派单成功用，不打断操作）
+  window.toast = function (msg) {
+    var wrap = document.querySelector(".toast-wrap");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.className = "toast-wrap";
+      document.body.appendChild(wrap);
+    }
+    var t = document.createElement("div");
+    t.className = "toast";
+    t.innerHTML = '<i data-lucide="check"></i><span></span>';
+    t.querySelector("span").textContent = msg;
+    wrap.appendChild(t);
+    icons();
+    setTimeout(function () {
+      t.classList.add("hide");
+      setTimeout(function () { t.remove(); }, 320);
+    }, 2600);
+  };
+
+  // countUp：数字滚动（统计卡/分数），650ms 内以 ease-out 收敛到目标值，保留原小数位
+  window.countUp = function (el, target, suffix) {
+    if (!el) return;
+    suffix = suffix || "";
+    var end = parseFloat(target);
+    if (isNaN(end)) { el.textContent = target; return; }
+    var dec = (String(target).split(".")[1] || "").length;
+    var t0 = null, dur = 650;
+    function step(ts) {
+      if (!t0) t0 = ts;
+      var p = Math.min((ts - t0) / dur, 1);
+      var e = 1 - Math.pow(1 - p, 3);
+      el.textContent = (end * e).toFixed(dec) + suffix;
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  };
+
+  // animateBars：把 [data-bar] 的进度条宽推到目标百分比（CSS transition 负责过渡），
+  // 同时把 [data-count] 的数字滚动到目标值
+  window.animateBars = function (scope) {
+    (scope || document).querySelectorAll("[data-bar]").forEach(function (f) {
+      requestAnimationFrame(function () { f.style.width = f.getAttribute("data-bar") + "%"; });
+    });
+    (scope || document).querySelectorAll("[data-count]").forEach(function (n) {
+      countUp(n, n.getAttribute("data-count"));
+    });
+  };
+
+  // reveal：数据到达后让 .rv 元素依次淡入（间隔递增但封顶，避免拖沓）
+  window.reveal = function (scope) {
+    (scope || document).querySelectorAll(".rv:not(.on)").forEach(function (el, i) {
+      setTimeout(function () { el.classList.add("on"); }, Math.min(i * 60, 240));
+    });
+  };
+})();
