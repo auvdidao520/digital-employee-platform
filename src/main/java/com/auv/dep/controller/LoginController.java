@@ -32,7 +32,7 @@ public class LoginController {
             return "login";
         }
         session.setAttribute("loginUser", user);
-        return "redirect:/dashboard";
+        return "redirect:/chat";
     }
 
     @GetMapping("/logout")
