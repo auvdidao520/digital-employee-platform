@@ -68,85 +68,384 @@ public class DatabaseInitializer implements InitializingBean {
             "sub_task", "task_step", "task_comment", "agent_task_context"
     };
 
-    /** 无创建者信息、整体归种子空间的表（员工与系统/种子数据） */
-    private static final String[] SEED_OWNED_TABLES = {
-            "digital_employee", "agent_config", "score_rule", "knowledge_entry", "scheduled_task"
-    };
+    /**
+     * 隔离空间保留标识（Issue #64 / PR #67 第二轮 CR）：不对应任何 sys_user，
+     * 归到此标识的数据对全部真实空间不可见（各业务查询与运营聚合都按真实
+     * OWNER 的 space_id 过滤），处于「待人工认领」状态。认领路径：核对
+     * space_attribution_log 清单后由运维按行 UPDATE space_id 并补记清单，
+     * 本期不提供认领 UI。
+     */
+    static final int QUARANTINE_SPACE_ID = 0;
+
+    /** 空间迁移版本标记（存 sys_config）：2 = 已执行证据归属 + 隔离口径的迁移 */
+    private static final String SPACE_MIGRATION_VERSION_KEY = "space_migration_version";
+    private static final int SPACE_MIGRATION_VERSION = 2;
 
     /**
-     * 个人空间隔离存量迁移（Issue #64；归属口径按 PR #67 Review 修订）：
-     * 空间标识 = 空间主人 sys_user.id（#29 定稿一账号一空间）。存量未归属数据不再
-     * 无条件全归最早 OWNER，改为按创建者归属：
-     * 1. task 按 creator_id 归属——creator_id 指向现存 OWNER 的，归该 OWNER 的空间；
-     *    creator_id 为空、指向非 OWNER 或不存在账号的，归种子空间（最早 OWNER，下同）；
-     * 2. 任务子数据（sub_task / task_step / task_comment / agent_task_context）跟随父任务；
-     *    performance_record 有 task_id 的跟随父任务；scheduled_task_run 跟随其定时任务；
-     * 3. 无创建者信息的表（员工、智能体配置、评分规则、知识库、定时任务）为种子/系统
-     *    数据，整体归种子空间；任何仍未归属的孤儿行兜底归种子空间，保证不留未归属数据。
-     * 迁移前先做只读盘点（仅 SELECT，按 creator_id 统计旧 task 分布与各表未归属行数，
-     * 结果打日志留痕）。幂等：全部更新只作用于 space_id IS NULL 的行，重启不改已归属行；
-     * 无任何 OWNER 时跳过回填。
+     * 种子指纹：现行 seed.sql 中带显式主键的种子行 id 集合。无创建者信息的表
+     * 只有命中指纹的行才算「有证据的种子数据」归种子空间，指纹外一律隔离——
+     * 旧共享库里其他用户创建的员工/知识/定时任务与种子行同表共存，不能靠表名
+     * 推定归属（PR #67 第二轮 CR）。
+     */
+    private static final String SEED_EMPLOYEE_IDS = "1,2,3,4,5";
+    private static final String SEED_KNOWLEDGE_IDS = "1,2,3,4,5";
+    private static final String SEED_SCHEDULE_IDS = "1,2";
+    private static final int SEED_SCORE_RULE_ID = 1;
+
+    /**
+     * 个人空间隔离存量迁移（Issue #64；口径经 PR #67 两轮 Review 修订）：
+     * 空间标识 = 空间主人 sys_user.id（#29 定稿一账号一空间）。核心原则：
+     * 只有有证据的数据才归某个真实空间，无证据的一律进隔离空间
+     * （{@link #QUARANTINE_SPACE_ID}，对全部空间不可见、待人工认领），
+     * 不再把未知归属兜底给种子空间——旧共享库可能混有其他注册用户的数据，
+     * 误归种子空间等于向种子主人披露他人旧数据。
+     *
+     * 证据规则（按顺序应用）：
+     * 1. task 按 creator_id：指向现存 OWNER 的归该 OWNER 空间（basis=creator）；
+     *    creator 为空、非 OWNER 或账号不存在的无证据 → 隔离（basis=quarantine）；
+     * 2. 任务子数据与有 task 的绩效记录跟随父任务（basis=parent_task），
+     *    父任务不存在的孤儿行 → 隔离；无 task 的绩效记录无证据 → 隔离；
+     * 3. 无创建者信息的表按种子指纹认定：digital_employee / knowledge_entry /
+     *    scheduled_task 命中 seed.sql 显式 id 集合、score_rule 命中种子 id 的，
+     *    才归种子空间（basis=seed_fingerprint），指纹外 → 隔离；
+     *    agent_config 跟随其员工（basis=parent_employee），scheduled_task_run
+     *    跟随其定时任务（basis=parent_schedule），父不存在 → 隔离。
+     *
+     * 存量复核：旧版迁移（v1）曾把未知归属全赋种子空间，不能默默当作正确。
+     * sys_config 的 space_migration_version 小于 2 时，除处理未归属行外，
+     * 还按同一证据规则复核已归属行：task 及其子数据、绩效按证据重算；
+     * 指纹表里「在种子空间但不命中指纹」的行转隔离（basis=legacy_recheck）；
+     * 已归属其他 OWNER 的指纹表行不动（v1 从未产生那种赋值，只会是应用
+     * 按会话正常写入的新数据）。复核口径偏保守：隔离可经认领恢复，
+     * 错误披露不可逆。
+     *
+     * 安全措施：迁移前只读盘点留痕；确有行将被改动时先把数据库文件备份为
+     * .pre-space-v2.bak（只备一次，备份失败即中止迁移）；全部归属更新与
+     * space_attribution_log 归属清单在单个事务内执行，任一步失败整体回滚，
+     * 提交前断言无 space_id IS NULL 残留。幂等：版本号达 2 后只处理新出现的
+     * 未归属行，不再复核已归属行。
      */
     private void ensureSpaceIsolation() throws Exception {
         for (String table : SPACE_TABLES) {
             ensureColumn(table, "space_id", "INT");
         }
-        try (Connection conn = dataSource.getConnection();
-             java.sql.Statement st = conn.createStatement()) {
-            logSpaceInventory(st);
-            Integer seedOwnerId = null;
-            try (ResultSet rs = st.executeQuery(
-                    "SELECT MIN(id) FROM sys_user WHERE account_type = 'OWNER'")) {
-                if (rs.next()) {
-                    seedOwnerId = rs.getInt(1);
-                    if (rs.wasNull()) {
-                        seedOwnerId = null;
+        ensureAttributionLogTable();
+        try (Connection conn = dataSource.getConnection()) {
+            boolean oldAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (java.sql.Statement st = conn.createStatement()) {
+                logSpaceInventory(st);
+                Integer seedOwnerId = null;
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT MIN(id) FROM sys_user WHERE account_type = 'OWNER'")) {
+                    if (rs.next()) {
+                        seedOwnerId = rs.getInt(1);
+                        if (rs.wasNull()) {
+                            seedOwnerId = null;
+                        }
                     }
                 }
-            }
-            if (seedOwnerId == null) {
-                return;
-            }
-            int filled = 0;
-            // 1. task 按 creator_id 归属（仅现存 OWNER 的创建者）
-            filled += st.executeUpdate("UPDATE task SET space_id = creator_id WHERE space_id IS NULL"
-                    + " AND creator_id IN (SELECT id FROM sys_user WHERE account_type = 'OWNER')");
-            // 2. task 其余（无创建者 / 非 OWNER / 账号不存在）归种子空间
-            filled += st.executeUpdate("UPDATE task SET space_id = " + seedOwnerId
-                    + " WHERE space_id IS NULL");
-            // 3. 任务子数据跟随父任务
-            for (String child : TASK_CHILD_TABLES) {
-                filled += st.executeUpdate("UPDATE " + child + " SET space_id ="
-                        + " (SELECT t.space_id FROM task t WHERE t.id = " + child + ".task_id)"
-                        + " WHERE space_id IS NULL AND task_id IN"
-                        + " (SELECT id FROM task WHERE space_id IS NOT NULL)");
-            }
-            // 4. 绩效记录有 task_id 的跟随父任务
-            filled += st.executeUpdate("UPDATE performance_record SET space_id ="
-                    + " (SELECT t.space_id FROM task t WHERE t.id = performance_record.task_id)"
-                    + " WHERE space_id IS NULL AND task_id IS NOT NULL AND task_id IN"
-                    + " (SELECT id FROM task WHERE space_id IS NOT NULL)");
-            // 5. 无创建者信息的表整体归种子空间
-            for (String table : SEED_OWNED_TABLES) {
-                filled += st.executeUpdate("UPDATE " + table + " SET space_id = " + seedOwnerId
-                        + " WHERE space_id IS NULL");
-            }
-            // 6. 定时任务运行记录跟随其定时任务
-            filled += st.executeUpdate("UPDATE scheduled_task_run SET space_id ="
-                    + " (SELECT s.space_id FROM scheduled_task s"
-                    + " WHERE s.id = scheduled_task_run.schedule_id)"
-                    + " WHERE space_id IS NULL AND schedule_id IN"
-                    + " (SELECT id FROM scheduled_task WHERE space_id IS NOT NULL)");
-            // 7. 兜底：孤儿行等任何仍未归属的数据归种子空间，不留未归属
-            for (String table : SPACE_TABLES) {
-                filled += st.executeUpdate("UPDATE " + table + " SET space_id = " + seedOwnerId
-                        + " WHERE space_id IS NULL");
-            }
-            if (filled > 0) {
-                log.info("存量库迁移：已为 {} 行未归属业务数据按创建者口径完成空间归属（种子空间 OWNER #{})",
-                        filled, seedOwnerId);
+                if (seedOwnerId == null) {
+                    conn.commit();
+                    return;
+                }
+                boolean recheck = readSpaceMigrationVersion(st) < SPACE_MIGRATION_VERSION;
+                if (countUnattributed(st) > 0 || recheck) {
+                    backupDatabaseFileOnce();
+                }
+                int changed = 0;
+                changed += attributeTasksByCreator(conn, recheck);
+                changed += attributeTaskChildren(conn, recheck);
+                changed += attributePerformanceRecords(conn, recheck);
+                changed += attributeFingerprintTables(conn, seedOwnerId, recheck);
+                changed += attributeAgentConfigs(conn, recheck);
+                changed += attributeScheduleRuns(conn, recheck);
+                int remaining = countUnattributed(st);
+                if (remaining > 0) {
+                    throw new IllegalStateException(
+                            "空间迁移后仍有 " + remaining + " 行未归属，整体回滚");
+                }
+                st.execute("INSERT OR REPLACE INTO sys_config (config_key, config_value)"
+                        + " VALUES ('" + SPACE_MIGRATION_VERSION_KEY + "', '"
+                        + SPACE_MIGRATION_VERSION + "')");
+                conn.commit();
+                if (changed > 0) {
+                    log.info("存量库空间迁移完成：共归属/复核 {} 行（证据归属与隔离清单见"
+                            + " space_attribution_log，种子空间 OWNER #{}，隔离空间 #{})",
+                            changed, seedOwnerId, QUARANTINE_SPACE_ID);
+                }
+            } catch (Exception e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(oldAutoCommit);
             }
         }
+    }
+
+    /** task 按 creator_id 归属：现存 OWNER 创建者是唯一可认定证据，其余隔离 */
+    private int attributeTasksByCreator(Connection conn, boolean recheck) throws Exception {
+        int changed = 0;
+        java.util.List<Integer> ownerIds = new java.util.ArrayList<>();
+        try (java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT id FROM sys_user WHERE account_type = 'OWNER'")) {
+            while (rs.next()) {
+                ownerIds.add(rs.getInt(1));
+            }
+        }
+        for (Integer ownerId : ownerIds) {
+            changed += applyAttribution(conn, "task",
+                    "SELECT id, space_id FROM task WHERE creator_id = " + ownerId
+                            + " AND (space_id IS NULL"
+                            + (recheck ? " OR space_id <> " + ownerId : "") + ")",
+                    ownerId, "creator");
+        }
+        String ownerList = ownerIds.isEmpty() ? "NULL" : joinIds(ownerIds);
+        changed += applyAttribution(conn, "task",
+                "SELECT id, space_id FROM task WHERE (creator_id IS NULL OR creator_id NOT IN ("
+                        + ownerList + ")) AND (space_id IS NULL"
+                        + (recheck ? " OR space_id <> " + QUARANTINE_SPACE_ID : "") + ")",
+                QUARANTINE_SPACE_ID, "quarantine");
+        return changed;
+    }
+
+    /** 任务子数据跟随父任务；父任务不存在的孤儿行隔离 */
+    private int attributeTaskChildren(Connection conn, boolean recheck) throws Exception {
+        int changed = 0;
+        for (String child : TASK_CHILD_TABLES) {
+            changed += followParent(conn, child, "task", "task_id", "parent_task", recheck);
+            changed += applyAttribution(conn, child,
+                    "SELECT id, space_id FROM " + child + " WHERE task_id NOT IN"
+                            + " (SELECT id FROM task) AND (space_id IS NULL"
+                            + (recheck ? " OR space_id <> " + QUARANTINE_SPACE_ID : "") + ")",
+                    QUARANTINE_SPACE_ID, "quarantine");
+        }
+        return changed;
+    }
+
+    /** 绩效记录：有父任务的跟随父任务；无 task 或父任务不存在的无证据，隔离 */
+    private int attributePerformanceRecords(Connection conn, boolean recheck) throws Exception {
+        int changed = followParent(conn, "performance_record", "task", "task_id",
+                "parent_task", recheck);
+        changed += applyAttribution(conn, "performance_record",
+                "SELECT id, space_id FROM performance_record WHERE (task_id IS NULL"
+                        + " OR task_id NOT IN (SELECT id FROM task)) AND (space_id IS NULL"
+                        + (recheck ? " OR space_id <> " + QUARANTINE_SPACE_ID : "") + ")",
+                QUARANTINE_SPACE_ID, "quarantine");
+        return changed;
+    }
+
+    /**
+     * 无创建者信息的表按种子指纹归属：命中指纹才归种子空间，其余未归属行隔离；
+     * 复核时种子空间内不命中指纹的行转隔离（旧版迁移的兜底赋值不可信）。
+     */
+    private int attributeFingerprintTables(Connection conn, int seedOwnerId,
+                                           boolean recheck) throws Exception {
+        int changed = 0;
+        changed += fingerprintTable(conn, "digital_employee", "id IN (" + SEED_EMPLOYEE_IDS + ")",
+                seedOwnerId, recheck);
+        changed += fingerprintTable(conn, "knowledge_entry", "id IN (" + SEED_KNOWLEDGE_IDS + ")",
+                seedOwnerId, recheck);
+        changed += fingerprintTable(conn, "scheduled_task", "id IN (" + SEED_SCHEDULE_IDS + ")",
+                seedOwnerId, recheck);
+        changed += fingerprintTable(conn, "score_rule", "id = " + SEED_SCORE_RULE_ID,
+                seedOwnerId, recheck);
+        return changed;
+    }
+
+    private int fingerprintTable(Connection conn, String table, String fingerprint,
+                                 int seedOwnerId, boolean recheck) throws Exception {
+        int changed = 0;
+        changed += applyAttribution(conn, table,
+                "SELECT id, space_id FROM " + table + " WHERE " + fingerprint
+                        + " AND (space_id IS NULL"
+                        + (recheck ? " OR space_id <> " + seedOwnerId : "") + ")",
+                seedOwnerId, "seed_fingerprint");
+        changed += applyAttribution(conn, table,
+                "SELECT id, space_id FROM " + table + " WHERE NOT (" + fingerprint + ")"
+                        + " AND (space_id IS NULL"
+                        + (recheck ? " OR space_id = " + seedOwnerId : "") + ")",
+                QUARANTINE_SPACE_ID, recheck ? "legacy_recheck" : "quarantine");
+        return changed;
+    }
+
+    /** 智能体配置跟随其员工的空间；员工不存在的配置行隔离 */
+    private int attributeAgentConfigs(Connection conn, boolean recheck) throws Exception {
+        int changed = followParent(conn, "agent_config", "digital_employee", "employee_id",
+                "parent_employee", recheck);
+        changed += applyAttribution(conn, "agent_config",
+                "SELECT id, space_id FROM agent_config WHERE employee_id NOT IN"
+                        + " (SELECT id FROM digital_employee) AND (space_id IS NULL"
+                        + (recheck ? " OR space_id <> " + QUARANTINE_SPACE_ID : "") + ")",
+                QUARANTINE_SPACE_ID, "quarantine");
+        return changed;
+    }
+
+    /** 定时任务运行记录跟随其定时任务；定时任务不存在的隔离 */
+    private int attributeScheduleRuns(Connection conn, boolean recheck) throws Exception {
+        int changed = followParent(conn, "scheduled_task_run", "scheduled_task", "schedule_id",
+                "parent_schedule", recheck);
+        changed += applyAttribution(conn, "scheduled_task_run",
+                "SELECT id, space_id FROM scheduled_task_run WHERE schedule_id NOT IN"
+                        + " (SELECT id FROM scheduled_task) AND (space_id IS NULL"
+                        + (recheck ? " OR space_id <> " + QUARANTINE_SPACE_ID : "") + ")",
+                QUARANTINE_SPACE_ID, "quarantine");
+        return changed;
+    }
+
+    /** 子表按父表当前 space_id 跟随归属（按目标空间分组逐组应用并记清单） */
+    private int followParent(Connection conn, String child, String parent, String fkColumn,
+                             String basis, boolean recheck) throws Exception {
+        java.util.Map<Integer, java.util.List<Integer>> idsByTarget = new java.util.HashMap<>();
+        java.util.Map<Integer, java.util.List<Integer>> fromByTarget = new java.util.HashMap<>();
+        try (java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT c.id, c.space_id, p.space_id FROM " + child + " c"
+                             + " JOIN " + parent + " p ON p.id = c." + fkColumn
+                             + " WHERE p.space_id IS NOT NULL AND (c.space_id IS NULL"
+                             + (recheck ? " OR c.space_id <> p.space_id" : "") + ")")) {
+            while (rs.next()) {
+                int target = rs.getInt(3);
+                idsByTarget.computeIfAbsent(target, k -> new java.util.ArrayList<>())
+                        .add(rs.getInt(1));
+                int from = rs.getInt(2);
+                fromByTarget.computeIfAbsent(target, k -> new java.util.ArrayList<>())
+                        .add(rs.wasNull() ? null : from);
+            }
+        }
+        int changed = 0;
+        for (java.util.Map.Entry<Integer, java.util.List<Integer>> e : idsByTarget.entrySet()) {
+            changed += applyAttributionByIds(conn, child, e.getValue(),
+                    fromByTarget.get(e.getKey()), e.getKey(), basis);
+        }
+        return changed;
+    }
+
+    /**
+     * 把 selectSql（返回 id, space_id 两列）选中的行改归 toSpace，
+     * 并逐行写入归属清单 space_attribution_log（from/to/basis）。
+     */
+    private int applyAttribution(Connection conn, String table, String selectSql,
+                                 int toSpace, String basis) throws Exception {
+        java.util.List<Integer> ids = new java.util.ArrayList<>();
+        java.util.List<Integer> froms = new java.util.ArrayList<>();
+        try (java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(selectSql)) {
+            while (rs.next()) {
+                ids.add(rs.getInt(1));
+                int from = rs.getInt(2);
+                froms.add(rs.wasNull() ? null : from);
+            }
+        }
+        return applyAttributionByIds(conn, table, ids, froms, toSpace, basis);
+    }
+
+    private int applyAttributionByIds(Connection conn, String table,
+                                      java.util.List<Integer> ids,
+                                      java.util.List<Integer> froms,
+                                      int toSpace, String basis) throws Exception {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        try (java.sql.Statement st = conn.createStatement()) {
+            st.executeUpdate("UPDATE " + table + " SET space_id = " + toSpace
+                    + " WHERE id IN (" + joinIds(ids) + ")");
+        }
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO space_attribution_log (table_name, row_id, from_space_id,"
+                        + " to_space_id, basis) VALUES (?, ?, ?, ?, ?)")) {
+            for (int i = 0; i < ids.size(); i++) {
+                ps.setString(1, table);
+                ps.setInt(2, ids.get(i));
+                if (froms.get(i) == null) {
+                    ps.setNull(3, java.sql.Types.INTEGER);
+                } else {
+                    ps.setInt(3, froms.get(i));
+                }
+                ps.setInt(4, toSpace);
+                ps.setString(5, basis);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+        return ids.size();
+    }
+
+    private int countUnattributed(java.sql.Statement st) throws Exception {
+        int total = 0;
+        for (String table : SPACE_TABLES) {
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT COUNT(*) FROM " + table + " WHERE space_id IS NULL")) {
+                if (rs.next()) {
+                    total += rs.getInt(1);
+                }
+            }
+        }
+        return total;
+    }
+
+    private int readSpaceMigrationVersion(java.sql.Statement st) {
+        try (ResultSet rs = st.executeQuery(
+                "SELECT config_value FROM sys_config WHERE config_key = '"
+                        + SPACE_MIGRATION_VERSION_KEY + "'")) {
+            if (rs.next() && rs.getString(1) != null) {
+                return Integer.parseInt(rs.getString(1).trim());
+            }
+        } catch (Exception ignored) {
+            // sys_config 不存在或值不可解析：按未迁移处理，走完整证据归属 + 复核
+        }
+        return 0;
+    }
+
+    /**
+     * 迁移前备份（PR #67 第二轮 CR）：把当前数据库文件复制为同目录
+     * .pre-space-v2.bak；只备一次，已有备份不覆盖（保留最早的迁移前状态）。
+     * 备份失败抛异常中止迁移，避免无备份动存量归属。
+     */
+    private void backupDatabaseFileOnce() throws Exception {
+        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:sqlite:")) {
+            throw new IllegalStateException("无法从 jdbcUrl 解析 SQLite 文件路径，空间迁移中止");
+        }
+        String path = jdbcUrl.substring("jdbc:sqlite:".length());
+        if (":memory:".equals(path)) {
+            log.warn("空间迁移：内存数据库无文件可备份，跳过备份");
+            return;
+        }
+        java.io.File db = new java.io.File(path);
+        java.io.File backup = new java.io.File(path + ".pre-space-v2.bak");
+        if (!db.exists()) {
+            return;
+        }
+        if (backup.exists()) {
+            log.info("空间迁移：备份已存在，沿用 {}", backup.getAbsolutePath());
+            return;
+        }
+        java.nio.file.Files.copy(db.toPath(), backup.toPath());
+        log.info("空间迁移：已备份迁移前数据库到 {}", backup.getAbsolutePath());
+    }
+
+    /** 归属清单表（PR #67 第二轮 CR）：每次迁移的逐行归属决定留痕，供审计与人工认领核对 */
+    private void ensureAttributionLogTable() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS space_attribution_log ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, table_name VARCHAR(50) NOT NULL,"
+                    + "row_id INT NOT NULL, from_space_id INT, to_space_id INT NOT NULL,"
+                    + "basis VARCHAR(30) NOT NULL,"
+                    + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+        }
+    }
+
+    private static String joinIds(java.util.List<Integer> ids) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(ids.get(i));
+        }
+        return sb.toString();
     }
 
     /**

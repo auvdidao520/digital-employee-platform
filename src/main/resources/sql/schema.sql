@@ -152,6 +152,17 @@ CREATE TABLE IF NOT EXISTS sys_config (
     update_time  DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 空间归属清单（Issue #64 / PR #67 第二轮 CR）：存量迁移逐行归属决定留痕（表/行/原归属/新归属/依据），供审计与隔离数据人工认领核对
+CREATE TABLE IF NOT EXISTS space_attribution_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    table_name    VARCHAR(50) NOT NULL,
+    row_id        INT NOT NULL,
+    from_space_id INT,
+    to_space_id   INT NOT NULL,
+    basis         VARCHAR(30) NOT NULL,
+    create_time   DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 -- 运营审计日志（Issue #30：只记录平台管理员的运营动作，普通用户侧不产生）
 CREATE TABLE IF NOT EXISTS ops_audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

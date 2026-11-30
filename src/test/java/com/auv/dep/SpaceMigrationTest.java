@@ -26,11 +26,15 @@ import static org.junit.Assert.assertTrue;
  * 多种 creator_id（种子 OWNER、另外两个已注册 OWNER、无创建者、创建者不存在、
  * 创建者为运营账号），并带任务子数据、绩效、知识、定时等关联数据。
  * 先做只读盘点断言分布（迁移口径的证据），再经真实启动流程（SmokeTestContext 打开
- * 应用上下文，DatabaseInitializer 执行迁移）验证：
- * 1. task 按 creator_id 归属：有明确 OWNER 创建者的归创建者空间，其余归种子空间；
- * 2. 子数据跟随父任务，绩效跟随任务，定时运行记录跟随定时任务，孤儿行兜底归种子空间；
- * 3. 记录一条不丢，迁移后无任何未归属行；
- * 4. 重启再跑迁移结果不变（幂等）。
+ * 应用上下文，DatabaseInitializer 执行迁移）验证（口径经 PR #67 第二轮 CR 修订）：
+ * 1. task 按 creator_id 归属：有明确 OWNER 创建者的归创建者空间；
+ *    无创建者、创建者不存在或非 OWNER 的无证据 → 进隔离空间（space_id=0），不归种子；
+ * 2. 子数据跟随父任务，绩效跟随任务，定时运行记录跟随定时任务；
+ *    孤儿行与无 task 的绩效无证据 → 隔离；
+ * 3. 无创建者信息的表按种子指纹归属：命中 seed 显式 id 的归种子空间，指纹外 → 隔离；
+ * 4. 迁移前生成 .pre-space-v2.bak 备份，逐行归属决定写入 space_attribution_log 清单；
+ * 5. 隔离数据对种子主人与另一 OWNER 的服务层查询均不可见；
+ * 6. 记录一条不丢，迁移后无任何未归属行；重启再跑迁移结果不变（幂等）。
  */
 public class SpaceMigrationTest {
 
@@ -100,9 +104,9 @@ public class SpaceMigrationTest {
         assertEquals(Integer.valueOf(1), spaceOf("task", 101)); // 种子 OWNER 创建
         assertEquals(Integer.valueOf(2), spaceOf("task", 102)); // OWNER alice 创建 → 归 alice 空间
         assertEquals(Integer.valueOf(3), spaceOf("task", 103)); // OWNER bob 创建 → 归 bob 空间
-        assertEquals(Integer.valueOf(1), spaceOf("task", 104)); // 无创建者 → 种子空间
-        assertEquals(Integer.valueOf(1), spaceOf("task", 105)); // 创建者账号不存在 → 种子空间
-        assertEquals(Integer.valueOf(1), spaceOf("task", 106)); // 创建者是运营账号（非 OWNER）→ 种子空间
+        assertEquals(Integer.valueOf(0), spaceOf("task", 104)); // 无创建者 → 无证据，隔离
+        assertEquals(Integer.valueOf(0), spaceOf("task", 105)); // 创建者账号不存在 → 隔离
+        assertEquals(Integer.valueOf(0), spaceOf("task", 106)); // 创建者是运营账号（非 OWNER）→ 隔离
     }
 
     @Test
@@ -112,22 +116,79 @@ public class SpaceMigrationTest {
         assertEquals(Integer.valueOf(2), spaceOf("task_step", 1));
         assertEquals(Integer.valueOf(2), spaceOf("task_step", 2));
         assertEquals(Integer.valueOf(3), spaceOf("task_step", 3));
-        assertEquals(Integer.valueOf(1), spaceOf("task_step", 4)); // 孤儿步骤（父任务不存在）兜底归种子空间
+        assertEquals(Integer.valueOf(0), spaceOf("task_step", 4)); // 孤儿步骤（父任务不存在）→ 隔离
         assertEquals(Integer.valueOf(2), spaceOf("task_comment", 1));
         assertEquals(Integer.valueOf(2), spaceOf("agent_task_context", 1));
         assertEquals(Integer.valueOf(2), spaceOf("performance_record", 1)); // 跟随任务 102
         assertEquals(Integer.valueOf(3), spaceOf("performance_record", 3)); // 跟随任务 103
-        assertEquals(Integer.valueOf(1), spaceOf("performance_record", 2)); // 无 task_id → 种子空间
+        assertEquals(Integer.valueOf(0), spaceOf("performance_record", 2)); // 无 task_id → 无证据，隔离
     }
 
     @Test
-    public void seedOwnedTablesGoToSeedSpace() throws Exception {
+    public void fingerprintTablesSplitBetweenSeedAndQuarantine() throws Exception {
+        // 命中种子指纹（seed.sql 显式 id）→ 种子空间
         assertEquals(Integer.valueOf(1), spaceOf("digital_employee", 1));
-        assertEquals(Integer.valueOf(1), spaceOf("agent_config", 1));
         assertEquals(Integer.valueOf(1), spaceOf("score_rule", 1));
         assertEquals(Integer.valueOf(1), spaceOf("knowledge_entry", 1));
         assertEquals(Integer.valueOf(1), spaceOf("scheduled_task", 1));
         assertEquals(Integer.valueOf(1), spaceOf("scheduled_task_run", 1)); // 跟随其定时任务
+        // 指纹外（旧共享库里其他用户可能创建的行）→ 隔离，不归种子
+        assertEquals(Integer.valueOf(0), spaceOf("digital_employee", 9));
+        assertEquals(Integer.valueOf(0), spaceOf("knowledge_entry", 9));
+        assertEquals(Integer.valueOf(0), spaceOf("scheduled_task", 9));
+        assertEquals(Integer.valueOf(0), spaceOf("scheduled_task_run", 2)); // 跟随被隔离的定时任务 9
+        // 智能体配置跟随员工：员工 1 的配置归种子，员工 9 的配置随员工隔离
+        assertEquals(Integer.valueOf(1), spaceOf("agent_config", 1));
+        assertEquals(Integer.valueOf(0), spaceOf("agent_config", 2));
+    }
+
+    @Test
+    public void backupAndAttributionLogProduced() throws Exception {
+        assertTrue("迁移前应生成数据库备份",
+                new File(dbFile.getAbsolutePath() + ".pre-space-v2.bak").exists());
+        DataSource ds = ctx.getBean(DataSource.class);
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            assertTrue("归属清单应记录 creator 依据",
+                    count(st, "SELECT COUNT(*) FROM space_attribution_log"
+                            + " WHERE basis = 'creator' AND table_name = 'task'") >= 3);
+            assertTrue("归属清单应记录隔离决定",
+                    count(st, "SELECT COUNT(*) FROM space_attribution_log"
+                            + " WHERE to_space_id = 0") >= 8);
+            assertTrue("归属清单应记录种子指纹依据",
+                    count(st, "SELECT COUNT(*) FROM space_attribution_log"
+                            + " WHERE basis = 'seed_fingerprint'") >= 4);
+            assertEquals("迁移版本号应落为 2", 2,
+                    count(st, "SELECT CAST(config_value AS INT) FROM sys_config"
+                            + " WHERE config_key = 'space_migration_version'"));
+        }
+    }
+
+    @Test
+    public void quarantinedDataInvisibleToAllOwners() {
+        com.auv.dep.service.TaskService taskService =
+                ctx.getBean(com.auv.dep.service.TaskService.class);
+        com.auv.dep.service.EmployeeService employeeService =
+                ctx.getBean(com.auv.dep.service.EmployeeService.class);
+        com.auv.dep.service.KnowledgeService knowledgeService =
+                ctx.getBean(com.auv.dep.service.KnowledgeService.class);
+        for (int spaceId : new int[]{1, 2, 3}) {
+            assertTrue("空间 " + spaceId + " 不应看到被隔离的无创建者任务 104",
+                    taskService.list(spaceId, null, null).stream()
+                            .noneMatch(t -> t.getId() == 104));
+            assertTrue("空间 " + spaceId + " 不应看到被隔离的员工 9",
+                    employeeService.list(spaceId).stream()
+                            .noneMatch(e -> e.getId() == 9));
+            assertTrue("空间 " + spaceId + " 不应看到被隔离的知识条目 9",
+                    knowledgeService.list(spaceId, null, null).stream()
+                            .noneMatch(k -> k.getId() == 9));
+        }
+        // 跨空间关联不泄漏：绩效记录 1 随任务 102 归 alice 空间、其员工 1 归种子空间，
+        // alice 的排行榜不得因此带出种子空间员工的姓名/岗位
+        com.auv.dep.service.PerformanceService performanceService =
+                ctx.getBean(com.auv.dep.service.PerformanceService.class);
+        assertTrue("alice 空间排行榜不应出现种子空间员工",
+                performanceService.ranking(2).stream()
+                        .noneMatch(r -> Integer.valueOf(1).equals(r.getEmployeeId())));
     }
 
     @Test
@@ -151,7 +212,7 @@ public class SpaceMigrationTest {
         ctx = SmokeTestContext.open(databaseDir.getRoot());
         assertEquals(Integer.valueOf(2), spaceOf("task", 102));
         assertEquals(Integer.valueOf(3), spaceOf("task", 103));
-        assertEquals(Integer.valueOf(1), spaceOf("task", 104));
+        assertEquals(Integer.valueOf(0), spaceOf("task", 104)); // 隔离归属重启后保持
         assertEquals(Integer.valueOf(2), spaceOf("task_step", 1));
         assertTrue("重启后归属不应变化", spaceOf("task", 102) == 2);
         assertFalse("不应出现新的未归属行", hasUnattributed());
@@ -250,9 +311,11 @@ public class SpaceMigrationTest {
                     + " (2, 'alice', 'pw123456', '爱丽丝', '成员', 'OWNER', '启用'),"
                     + " (3, 'bob', 'pw123456', '鲍勃', '成员', 'OWNER', '启用'),"
                     + " (4, 'opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用')",
-            "INSERT INTO digital_employee (id, name, role_type, skills, status)"
-                    + " VALUES (1, '小新', '编码', 'Java', '空闲')",
-            "INSERT INTO agent_config (id, employee_id, system_prompt) VALUES (1, 1, '种子配置')",
+            "INSERT INTO digital_employee (id, name, role_type, skills, status) VALUES"
+                    + " (1, '小新', '编码', 'Java', '空闲'),"
+                    + " (9, '他人旧员工', '编码', 'Python', '空闲')",
+            "INSERT INTO agent_config (id, employee_id, system_prompt) VALUES"
+                    + " (1, 1, '种子配置'), (2, 9, '他人旧配置')",
             "INSERT INTO task (id, title, status, creator_id, assignee_id) VALUES"
                     + " (101, '种子主人创建的任务', '已完成', 1, 1),"
                     + " (102, '爱丽丝创建的任务', '执行中', 2, 1),"
@@ -270,11 +333,13 @@ public class SpaceMigrationTest {
             "INSERT INTO performance_record (id, task_id, employee_id, total_score) VALUES"
                     + " (1, 102, 1, 90), (2, NULL, 1, 80), (3, 103, 1, 70)",
             "INSERT INTO score_rule (id, formula) VALUES (1, 'quality*0.35+efficiency*0.20')",
-            "INSERT INTO knowledge_entry (id, title, category, content)"
-                    + " VALUES (1, '种子知识条目', '编码规范', '种子内容')",
-            "INSERT INTO scheduled_task (id, name, cron_expr, task_title)"
-                    + " VALUES (1, '种子定时任务', '0 0 9 * * *', '定时生成标题')",
-            "INSERT INTO scheduled_task_run (id, schedule_id, task_id, result)"
-                    + " VALUES (1, 1, 102, '已生成任务')"
+            "INSERT INTO knowledge_entry (id, title, category, content) VALUES"
+                    + " (1, '种子知识条目', '编码规范', '种子内容'),"
+                    + " (9, '他人旧知识条目', '复盘经验', '他人内容')",
+            "INSERT INTO scheduled_task (id, name, cron_expr, task_title) VALUES"
+                    + " (1, '种子定时任务', '0 0 9 * * *', '定时生成标题'),"
+                    + " (9, '他人旧定时任务', '0 0 10 * * *', '他人定时标题')",
+            "INSERT INTO scheduled_task_run (id, schedule_id, task_id, result) VALUES"
+                    + " (1, 1, 102, '已生成任务'), (2, 9, NULL, '他人执行记录')"
     };
 }

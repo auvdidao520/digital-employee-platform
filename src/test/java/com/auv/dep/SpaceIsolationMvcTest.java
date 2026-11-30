@@ -81,6 +81,10 @@ public class SpaceIsolationMvcTest {
     private static MockHttpSession sessionOf(SysUser user) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("loginUser", user);
+        // 与真实登录契约一致（Issue #48 / PR #78）：登录时把 pwd_version 快照写入
+        // session，LoginInterceptor 逐请求复查；无快照的老会话会被强制重登
+        session.setAttribute(com.auv.dep.interceptor.LoginInterceptor.PWD_VERSION_ATTR,
+                user.getPwdVersion() == null ? 0 : user.getPwdVersion());
         return session;
     }
 

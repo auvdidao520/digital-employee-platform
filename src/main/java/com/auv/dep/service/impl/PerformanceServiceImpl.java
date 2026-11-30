@@ -76,9 +76,17 @@ public class PerformanceServiceImpl implements PerformanceService {
             return vo;
         }
         vo.setEmployee(employee);
-        vo.setLatest(performanceRecordMapper.findLatestByEmployeeId(employeeId));
-        List<Double> trend = new ArrayList<>();
+        // 绩效记录按空间过滤（Issue #64）：同一员工在旧共享库时代可能留有随其他
+        // 空间任务归属的记录，只取本空间记录，避免把他人空间的绩效带进本空间视图
+        List<PerformanceRecord> ownRecords = new ArrayList<>();
         for (PerformanceRecord r : performanceRecordMapper.findByEmployeeId(employeeId)) {
+            if (spaceId.equals(r.getSpaceId())) {
+                ownRecords.add(r);
+            }
+        }
+        vo.setLatest(ownRecords.isEmpty() ? null : ownRecords.get(ownRecords.size() - 1));
+        List<Double> trend = new ArrayList<>();
+        for (PerformanceRecord r : ownRecords) {
             trend.add(r.getTotalScore());
         }
         vo.setTrend(trend);
