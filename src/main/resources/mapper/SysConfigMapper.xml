@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.auv.dep.mapper.SysConfigMapper">
+    <select id="getValue" resultType="string">
+        SELECT config_value FROM sys_config WHERE config_key = #{key}
+    </select>
+
+    <insert id="setValue">
+        INSERT INTO sys_config (config_key, config_value, update_time)
+        VALUES (#{key}, #{value}, CURRENT_TIMESTAMP)
+        ON CONFLICT(config_key) DO UPDATE SET config_value = excluded.config_value,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+</mapper>

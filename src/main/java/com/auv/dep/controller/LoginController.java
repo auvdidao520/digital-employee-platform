@@ -28,11 +28,14 @@ public class LoginController {
                           HttpSession session, Model model) {
         SysUser user = userService.login(username, password);
         if (user == null) {
-            model.addAttribute("error", "账号或密码不正确");
+            model.addAttribute("error", userService.isDisabled(username)
+                    ? "账号已停用，请联系平台运营" : "账号或密码不正确");
             return "login";
         }
         session.setAttribute("loginUser", user);
-        return "redirect:/chat";
+        // 运营管理员落地运营后台，不进入任何个人空间（Issue #30）
+        return SysUser.TYPE_OPS_ADMIN.equals(user.getAccountType())
+                ? "redirect:/ops" : "redirect:/chat";
     }
 
     @GetMapping("/logout")

@@ -22,8 +22,12 @@
     <c:if test="${not empty error}">
       <p style="color:var(--red);font-size:13px;margin-top:12px;text-align:center">${error}</p>
     </c:if>
+    <c:if test="${not empty msg}">
+      <p style="color:var(--blue);font-size:13px;margin-top:12px;text-align:center">${msg}</p>
+    </c:if>
     <button class="btn block" type="submit"><i data-lucide="log-in"></i>登 录</button>
   </form>
+  <p style="font-size:13px;margin-top:16px;text-align:center"><a class="link" href="${ctx}/register">注册新账号</a></p>
   
 </div>
 </body>

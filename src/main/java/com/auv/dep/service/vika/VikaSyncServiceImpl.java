@@ -1,8 +1,10 @@
 package com.auv.dep.service.vika;
 
+import com.auv.dep.entity.JobRunLog;
 import com.auv.dep.entity.Task;
 import com.auv.dep.entity.TaskComment;
 import com.auv.dep.entity.TaskStep;
+import com.auv.dep.mapper.JobRunLogMapper;
 import com.auv.dep.mapper.TaskCommentMapper;
 import com.auv.dep.mapper.TaskMapper;
 import com.auv.dep.mapper.TaskStepMapper;
@@ -36,6 +38,9 @@ public class VikaSyncServiceImpl implements VikaSyncService {
 
     @Autowired
     private TaskCommentMapper taskCommentMapper;
+
+    @Autowired
+    private JobRunLogMapper jobRunLogMapper;
 
     @Override
     public void ingestChatResult(Integer taskId, VikaChatResult result) {
@@ -109,13 +114,27 @@ public class VikaSyncServiceImpl implements VikaSyncService {
             return;
         }
         List<Task> pending = taskMapper.findVikaPending();
+        int ok = 0;
+        int fail = 0;
         for (Task task : pending) {
             try {
                 String result = syncTask(task.getId());
                 log.info("Vika 定时同步任务 {}：{}", task.getId(), result);
+                ok++;
             } catch (Exception e) {
                 log.warn("Vika 定时同步任务 {} 异常：{}", task.getId(), e.getMessage());
+                fail++;
             }
+        }
+        // 执行结果落 job_run_log，供运营后台运行监控读取（Issue #30）；未启用时不产生记录
+        try {
+            JobRunLog run = new JobRunLog();
+            run.setJobName("Vika 会话定时同步");
+            run.setResult(fail == 0 ? "成功" : "部分失败");
+            run.setSummary("扫描待同步任务 " + pending.size() + " 条，成功 " + ok + " 条，异常 " + fail + " 条");
+            jobRunLogMapper.insert(run);
+        } catch (Exception e) {
+            log.warn("定时任务执行记录写入失败：{}", e.getMessage());
         }
     }
 

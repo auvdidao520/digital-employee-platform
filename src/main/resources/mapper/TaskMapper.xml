@@ -78,4 +78,13 @@
         WHERE t.assignee_id = #{employeeId} AND t.status = '已完成'
         ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
     </select>
+    <!-- 运营聚合（Issue #30）：只出数量与时间，不出任务内容 -->
+    <select id="countGroupByDay" resultType="map">
+        SELECT date(create_time) AS day, COUNT(*) AS cnt FROM task
+        WHERE create_time &gt;= date('now', 'localtime', '-' || (#{days} - 1) || ' days')
+        GROUP BY date(create_time) ORDER BY day
+    </select>
+    <select id="maxCreateTime" resultType="string">
+        SELECT MAX(create_time) FROM task
+    </select>
 </mapper>

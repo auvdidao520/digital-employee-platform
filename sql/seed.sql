@@ -1,9 +1,10 @@
 -- 种子数据：人物与任务与前端原型 Mock 保持一致（由 DatabaseInitializer 在空库时自动导入）
 
--- 系统用户：admin/123456（主管），viewer/123456（查看者）
-INSERT INTO sys_user (id, username, password, real_name, role) VALUES
-(1, 'admin', '123456', 'auv', '主管'),
-(2, 'viewer', '123456', '访客', '查看者');
+-- 系统用户：admin/123456（空间主人），viewer/123456（查看者），opsadmin/123456（平台运营管理员，演示密码，上线须改，Issue #30）
+INSERT INTO sys_user (id, username, password, real_name, role, account_type, status) VALUES
+(1, 'admin', '123456', 'auv', '主管', 'OWNER', '启用'),
+(2, 'viewer', '123456', '访客', '查看者', 'OWNER', '启用'),
+(3, 'opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用');
 
 -- 数字员工（vika_instance 为绑定的 Vika 实例标识：小研已绑定作演示，其余未绑定走平台内模拟流转）
 INSERT INTO digital_employee (id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score) VALUES
@@ -91,3 +92,6 @@ INSERT INTO performance_record (task_id, employee_id, quality_score, efficiency_
 -- 评分规则：默认权重 35/20/20/15/10 + QLExpress 公式
 INSERT INTO score_rule (id, weight_quality, weight_efficiency, weight_business, weight_compliance, weight_cost, formula) VALUES
 (1, 35, 20, 20, 15, 10, '(quality*wq + efficiency*we + business*wb + compliance*wc + cost*wo) / (wq + we + wb + wc + wo)');
+
+-- 系统配置（Issue #30）：开放注册默认开启
+INSERT INTO sys_config (config_key, config_value) VALUES ('registration_open', 'true');
