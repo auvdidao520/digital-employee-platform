@@ -75,4 +75,5 @@
 - 配置：`WEB-INF/web.xml`（DispatcherServlet + 编码过滤器）、`spring.xml`（数据源 / SqlSessionFactory / Mapper 扫描 / 事务）、`spring-mvc.xml`（注解驱动 / 视图解析器 / 静态资源 / 登录拦截器）
 - 分层：`controller`（页面路由 + `/api` JSON 接口）→ `service`（含 RouterService 派单、PerformanceService 绩效）→ `mapper`（接口 + `resources/mapper/*.xml`）→ SQLite
 - 页面：`WEB-INF/views/*.jsp`，数据全部走契约 v1 的 `/api` 接口（fetch 渲染）；登录落地页为会话页（`/chat`，数字领导 Bot 会话），数据总览（`/dashboard`）为次级入口；原型目录 `prototype/` 与 JSP 同步维护
+- 前端库本地化：Lucide 0.469.0 与 ECharts 5.5.1 的官方发行文件置于 `assets/vendor/`（版本见该目录 `VERSIONS.md`），页面不依赖任何 CDN；图表库缺失时图表区降级为占位空态，主体内容照常渲染
 - 接口契约见 Issue #1 评论区（契约 v1）

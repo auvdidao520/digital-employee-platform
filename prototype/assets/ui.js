@@ -3,6 +3,7 @@
 (function () {
   // Lucide：首屏渲染 + 监听动态 DOM（fetch 渲染后自动补图标）；CDN 不可达时静默降级为纯文字
   function icons() { if (window.lucide) lucide.createIcons(); }
+  window.icons = icons; // 页面裸调用 icons(...) 依赖此导出（缺失曾导致会话页中断）
   var iconPending = false;
   function scheduleIcons() {
     if (iconPending) return;
@@ -72,3 +73,11 @@
     });
   };
 })();
+
+// 图表安全初始化：库缺失或初始化异常时降级为占位空态，不影响页面主体渲染
+function safeChart(el, option) {
+  if (!el) return null;
+  if (!window.echarts) { el.innerHTML = '<div class="empty">图表不可用</div>'; return null; }
+  try { const c = echarts.init(el); c.setOption(option); return c; }
+  catch (e) { el.innerHTML = '<div class="empty">图表不可用</div>'; return null; }
+}

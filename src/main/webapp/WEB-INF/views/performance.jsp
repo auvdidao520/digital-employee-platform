@@ -8,9 +8,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>绩效看板 · 数字员工平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+<script src="${ctx}/assets/vendor/echarts.min.js"></script>
 </head>
 <body>
 <aside class="sidebar">
@@ -37,8 +38,11 @@
 <script>
 const CTX = "${ctx}";
 let ranking = [], selId = null;
-const radar = echarts.init(document.getElementById("chartRadar"));
-const trend = echarts.init(document.getElementById("chartTrend"));
+let radar = null, trend = null;
+function ensureCharts() {
+  if (!radar) radar = safeChart(document.getElementById("chartRadar"), {});
+  if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
+}
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
     `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}</td><td><b>\${e.employeeName}</b></td><td>\${e.employeeRole}</td>` +
@@ -51,12 +55,13 @@ function pick(id) {
     const d = res.data, p = d.latest;
     if (!p) return;
     ["skelRadar", "skelTrend"].forEach(i => { const el = document.getElementById(i); if (el) el.remove(); });
-    radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
+    ensureCharts();
+    if (radar) radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
       { name: "质量", max: 100 }, { name: "效率", max: 100 }, { name: "业务结果", max: 100 },
       { name: "合规", max: 100 }, { name: "成本", max: 100 }] },
       series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
         data: [{ name: d.employee.name, value: [p.qualityScore, p.efficiencyScore, p.businessScore, p.complianceScore, p.costScore] }] }] });
-    trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
+    if (trend) trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
       yAxis: { type: "value", min: 60, max: 100 },
       series: [{ type: "line", smooth: true, color: "#0071e3", name: d.employee.name, data: d.trend }] });
   });

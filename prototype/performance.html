@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>绩效看板 · 数字员工平台</title>
 <link rel="stylesheet" href="assets/style.css">
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="assets/vendor/lucide.min.js"></script>
 <script src="assets/ui.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+<script src="assets/vendor/echarts.min.js"></script>
 </head>
 <body>
 <aside class="sidebar">
@@ -33,8 +34,11 @@
 <script src="assets/mock-perf.js"></script>
 <script>
 let sel = MOCK_EMPLOYEES[2];
-const radar = echarts.init(document.getElementById("chartRadar"));
-const trend = echarts.init(document.getElementById("chartTrend"));
+let radar = null, trend = null;
+function ensureCharts() {
+  if (!radar) radar = safeChart(document.getElementById("chartRadar"), {});
+  if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
+}
 function renderRank() {
   const rows = [...MOCK_EMPLOYEES].map(e => ({ ...e, total: totalScore(e.dims, DEFAULT_WEIGHTS) }))
     .sort((a, b) => b.total - a.total);
@@ -45,12 +49,13 @@ function renderRank() {
 }
 function pick(id) { sel = MOCK_EMPLOYEES.find(e => e.id === id); renderRank(); draw(); }
 function draw() {
-  radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
+  ensureCharts();
+  if (radar) radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
     { name: "质量", max: 100 }, { name: "效率", max: 100 }, { name: "业务结果", max: 100 },
     { name: "合规", max: 100 }, { name: "成本", max: 100 }] },
     series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
       data: [{ name: sel.name, value: [sel.dims.quality, sel.dims.efficiency, sel.dims.business, sel.dims.compliance, sel.dims.cost] }] }] });
-  trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: ["第1期", "第2期", "第3期", "第4期", "第5期", "第6期"] },
+  if (trend) trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: ["第1期", "第2期", "第3期", "第4期", "第5期", "第6期"] },
     yAxis: { type: "value", min: 70, max: 100 },
     series: [{ type: "line", smooth: true, color: "#0071e3", name: sel.name, data: sel.trend }] });
 }
