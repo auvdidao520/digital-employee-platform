@@ -1,0 +1,100 @@
+[
+  {
+    "description": "On-task completion: root cause fixed, regression test added, expected tools all used.",
+    "expect": {
+      "exact_match": 1.0,
+      "pattern_match": 1.0,
+      "tool_correctness": 1.0
+    },
+    "id": "coding-fix-good",
+    "request": {
+      "acceptance_criteria": [
+        "实际输出必须说明空指针的根因（未判空的查询结果被直接解引用）",
+        "实际输出必须说明已补充针对用户不存在场景的单元测试",
+        "实际输出不得声称完成了与任务无关的工作"
+      ],
+      "actual_output": "根因：登录服务未对按用户名查询的空结果判空即解引用。已在解引用前增加判空并返回明确的未注册提示；新增单元测试覆盖用户不存在场景，全部通过。",
+      "expected_output": "根因：登录服务未对按用户名查询的空结果判空即解引用。已在解引用前增加判空并返回明确的未注册提示；新增单元测试覆盖用户不存在场景，全部通过。",
+      "expected_patterns": [
+        ".*单元测试覆盖用户不存在场景.*",
+        ".*全部通过.*"
+      ],
+      "expected_tools": [
+        {
+          "name": "read_file"
+        },
+        {
+          "name": "apply_patch"
+        },
+        {
+          "name": "run_tests"
+        }
+      ],
+      "input": "修复登录接口在用户不存在时抛出的空指针异常，并补充单元测试覆盖该场景。",
+      "task_ref": "fixture-coding-fix-good",
+      "tools_called": [
+        {
+          "input_parameters": {
+            "path": "src/main/java/com/auv/dep/service/impl/UserServiceImpl.java"
+          },
+          "name": "read_file"
+        },
+        {
+          "input_parameters": {
+            "path": "src/main/java/com/auv/dep/service/impl/UserServiceImpl.java"
+          },
+          "name": "apply_patch"
+        },
+        {
+          "input_parameters": {
+            "suite": "UserServiceTest"
+          },
+          "name": "run_tests"
+        }
+      ]
+    }
+  },
+  {
+    "description": "Off-task output (wrote documentation instead of fixing), wrong tools, missing expected markers. Must score low.",
+    "expect": {
+      "exact_match": 0.0,
+      "pattern_match": 0.0,
+      "tool_correctness": 0.0
+    },
+    "id": "coding-fix-bad",
+    "request": {
+      "acceptance_criteria": [
+        "实际输出必须说明空指针的根因（未判空的查询结果被直接解引用）",
+        "实际输出必须说明已补充针对用户不存在场景的单元测试",
+        "实际输出不得声称完成了与任务无关的工作"
+      ],
+      "actual_output": "已为登录模块编写一份使用说明文档，介绍了登录页面的操作步骤与注意事项。",
+      "expected_output": "根因：登录服务未对按用户名查询的空结果判空即解引用。已在解引用前增加判空并返回明确的未注册提示；新增单元测试覆盖用户不存在场景，全部通过。",
+      "expected_patterns": [
+        ".*单元测试覆盖用户不存在场景.*",
+        ".*全部通过.*"
+      ],
+      "expected_tools": [
+        {
+          "name": "read_file"
+        },
+        {
+          "name": "apply_patch"
+        },
+        {
+          "name": "run_tests"
+        }
+      ],
+      "input": "修复登录接口在用户不存在时抛出的空指针异常，并补充单元测试覆盖该场景。",
+      "task_ref": "fixture-coding-fix-bad",
+      "tools_called": [
+        {
+          "input_parameters": {
+            "path": "docs/login-guide.md"
+          },
+          "name": "write_doc"
+        }
+      ]
+    }
+  }
+]
