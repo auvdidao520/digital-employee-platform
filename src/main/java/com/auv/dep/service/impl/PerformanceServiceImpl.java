@@ -89,8 +89,74 @@ public class PerformanceServiceImpl implements PerformanceService {
         if (current == null) {
             return false;
         }
+        validateRule(rule, current);
         rule.setId(current.getId());
         return scoreRuleMapper.update(rule) > 0;
+    }
+
+    /**
+     * 保存前校验（Issue #54）：此前权重可负/全零、公式不试算都能落库，
+     * 错误要到下一次结算才暴露且只静默降级，改规则的人当下得不到反馈。
+     * 口径：以「生效值」校验——字段未提供（null）时按当前已存值、再按 calcTotal 的默认值兜底；
+     * 权重须全部非负且总和大于 0；公式须用一组样例五维分真实试算一次，
+     * 执行失败或结果非数字即拒绝保存并把 QLExpress 的错误信息抛给前端。
+     * 结算侧 calcTotal 的静默降级保留作兜底，不在此改动。
+     */
+    private void validateRule(ScoreRule rule, ScoreRule current) {
+        int wq = effectiveWeight(rule.getWeightQuality(), current.getWeightQuality(), 35);
+        int we = effectiveWeight(rule.getWeightEfficiency(), current.getWeightEfficiency(), 20);
+        int wb = effectiveWeight(rule.getWeightBusiness(), current.getWeightBusiness(), 20);
+        int wc = effectiveWeight(rule.getWeightCompliance(), current.getWeightCompliance(), 15);
+        int wo = effectiveWeight(rule.getWeightCost(), current.getWeightCost(), 10);
+        String[] names = {"质量", "效率", "业务结果", "合规", "成本"};
+        int[] weights = {wq, we, wb, wc, wo};
+        int sum = 0;
+        for (int i = 0; i < weights.length; i++) {
+            if (weights[i] < 0) {
+                throw new IllegalArgumentException("权重不能为负数：" + names[i] + "权重=" + weights[i]);
+            }
+            sum += weights[i];
+        }
+        if (sum <= 0) {
+            throw new IllegalArgumentException("五维权重总和必须大于 0，当前总和=" + sum);
+        }
+        String formula = rule.getFormula() != null && !rule.getFormula().trim().isEmpty()
+                ? rule.getFormula()
+                : (current.getFormula() != null && !current.getFormula().trim().isEmpty()
+                        ? current.getFormula()
+                        : "(quality * wq + efficiency * we + business * wb + compliance * wc + cost * wo) / (wq + we + wb + wc + wo)");
+        try {
+            ExpressRunner runner = new ExpressRunner();
+            DefaultContext<String, Object> context = new DefaultContext<String, Object>();
+            context.put("quality", 90.0);
+            context.put("efficiency", 80.0);
+            context.put("business", 85.0);
+            context.put("compliance", 95.0);
+            context.put("cost", 70.0);
+            context.put("wq", (double) wq);
+            context.put("we", (double) we);
+            context.put("wb", (double) wb);
+            context.put("wc", (double) wc);
+            context.put("wo", (double) wo);
+            Object result = runner.execute(formula, context, null, true, false);
+            if (!(result instanceof Number)) {
+                throw new IllegalArgumentException("公式试算结果不是数字：" + result + "，请检查公式");
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("公式试算失败：" + e.getMessage() + "，请检查公式");
+        }
+    }
+
+    private int effectiveWeight(Integer provided, Integer current, int defaultValue) {
+        if (provided != null) {
+            return provided;
+        }
+        if (current != null) {
+            return current;
+        }
+        return defaultValue;
     }
 
     @Override

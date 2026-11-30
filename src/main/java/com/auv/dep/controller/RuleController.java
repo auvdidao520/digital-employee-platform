@@ -30,8 +30,13 @@ public class RuleController {
     @PutMapping("/api/rules")
     @ResponseBody
     public ApiResult update(@RequestBody ScoreRule rule) {
-        return performanceService.updateRule(rule)
-                ? ApiResult.ok(performanceService.getRule())
-                : ApiResult.fail("保存失败");
+        try {
+            return performanceService.updateRule(rule)
+                    ? ApiResult.ok(performanceService.getRule())
+                    : ApiResult.fail("保存失败");
+        } catch (IllegalArgumentException e) {
+            // 保存前校验未通过（Issue #54）：把具体原因回给前端，不落库
+            return ApiResult.fail(e.getMessage());
+        }
     }
 }
