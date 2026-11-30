@@ -6,9 +6,13 @@ import com.auv.dep.entity.Task;
 import com.auv.dep.mapper.DigitalEmployeeMapper;
 import com.auv.dep.mapper.PerformanceRecordMapper;
 import com.auv.dep.mapper.ScoreRuleMapper;
+import com.auv.dep.mapper.TaskMapper;
+import com.auv.dep.mapper.TaskStepMapper;
 import com.auv.dep.service.PerformanceService;
 import com.auv.dep.vo.EmployeePerfVO;
 import com.auv.dep.vo.RankingVO;
+import com.ql.util.express.DefaultContext;
+import com.ql.util.express.ExpressRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,12 +20,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 
 /**
- * 绩效查询与规则管理。
- * 结算（settle）的五维原始分生成与 QLExpress 公式计算在 Issue #6 实现；
- * 本类先提供排行榜、个人绩效与规则读写，settle 暂只记录日志、不写记录。
+ * 绩效查询、规则管理与结算（Issue #6）。
+ *
+ * 结算口径（五维原始分，全部由任务记录自动生成，保证可解释、可复算）：
+ * 1. 质量 quality   = max(40, 100 − 打回次数 × 15)：交付被打回说明质量不达标，每打回一次扣 15 分；
+ * 2. 效率 efficiency = 以截止时间为准：准时/提前完成 92 分起，提前每满 24 小时 +2（上限 98）；
+ *                      逾期每满 24 小时 −8（下限 45）；无截止时间时取中性 85；
+ * 3. 业务 business  = 主管审核通过时在状态流转接口给出的 businessScore（任务的业务价值与结果），缺省 85；
+ * 4. 合规 compliance = max(50, 100 − 转交次数 × 10)：频繁转交视为流程异常，每转交一次扣 10 分；
+ * 5. 成本 cost       = 按执行步骤数估算 token/算力消耗：98 − max(0, 步骤数 − 3) × 4， clamp 到 [50, 98]，
+ *                      步骤越少成本越低、得分越高。
+ *
+ * 综合分用 QLExpress 执行 score_rule 表中保存的公式（变量 quality/efficiency/business/compliance/cost
+ * 与权重 wq/we/wb/wc/wo），运营改权重或公式后下一次结算即生效；历史记录不回改。
+ * QLExpress 执行异常时退化为 Java 内按权重归一化计算，并打 warn 日志。
  */
 @Service
 public class PerformanceServiceImpl implements PerformanceService {
@@ -36,6 +52,12 @@ public class PerformanceServiceImpl implements PerformanceService {
 
     @Autowired
     private DigitalEmployeeMapper employeeMapper;
+
+    @Autowired
+    private TaskMapper taskMapper;
+
+    @Autowired
+    private TaskStepMapper taskStepMapper;
 
     @Override
     public List<RankingVO> ranking() {
@@ -78,7 +100,111 @@ public class PerformanceServiceImpl implements PerformanceService {
 
     @Override
     public void settle(Task task, Double businessScore) {
-        // TODO Issue #6：按五维规则生成原始分并用 QLExpress 执行 score_rule 公式结算
-        log.info("绩效结算待接入（Issue #6）：taskId={}, businessScore={}", task.getId(), businessScore);
+        if (task == null || task.getAssigneeId() == null) {
+            log.warn("绩效结算跳过：任务或执行人为空 task={}", task);
+            return;
+        }
+        // —— 五维原始分（口径见类注释） ——
+        int reject = task.getRejectCount() == null ? 0 : task.getRejectCount();
+        double quality = Math.max(40, 100 - reject * 15);
+
+        double efficiency = calcEfficiency(task);
+
+        double business = businessScore == null ? 85 : clamp(businessScore, 0, 100);
+
+        int transfer = task.getTransferCount() == null ? 0 : task.getTransferCount();
+        double compliance = Math.max(50, 100 - transfer * 10);
+
+        int stepCount = taskStepMapper.findByTaskId(task.getId()).size();
+        double cost = clamp(98 - Math.max(0, stepCount - 3) * 4.0, 50, 98);
+
+        // —— 综合分：QLExpress 执行规则表中的公式 ——
+        ScoreRule rule = scoreRuleMapper.findCurrent();
+        double total = calcTotal(rule, quality, efficiency, business, compliance, cost);
+        total = Math.round(total * 10.0) / 10.0;
+
+        // —— 落库：绩效记录 + 任务回填得分 + 员工累计统计刷新（Router 派单会读 avgScore） ——
+        PerformanceRecord record = new PerformanceRecord();
+        record.setEmployeeId(task.getAssigneeId());
+        record.setTaskId(task.getId());
+        record.setQualityScore(quality);
+        record.setEfficiencyScore(efficiency);
+        record.setBusinessScore(business);
+        record.setComplianceScore(compliance);
+        record.setCostScore(cost);
+        record.setTotalScore(total);
+        record.setCreateTime(new Date());
+        performanceRecordMapper.insert(record);
+
+        task.setScore(total);
+        taskMapper.update(task);
+        employeeMapper.refreshStats(task.getAssigneeId());
+
+        log.info("绩效结算完成：taskId={}, employeeId={}, 五维[质量{} 效率{} 业务{} 合规{} 成本{}], 综合分={}",
+                task.getId(), task.getAssigneeId(), quality, efficiency, business, compliance, cost, total);
+    }
+
+    /** 效率分：完成时间与截止时间比较，提前加分、逾期扣分（口径见类注释）。 */
+    private double calcEfficiency(Task task) {
+        Date finish = task.getFinishTime();
+        Date deadline = task.getDeadline();
+        if (finish == null || deadline == null) {
+            return 85;
+        }
+        long diffMs = deadline.getTime() - finish.getTime();
+        double days = diffMs / 86400000.0;
+        if (days >= 0) {
+            // 准时或提前：92 起，提前每满 1 天 +2，上限 98
+            return Math.min(98, 92 + Math.floor(days) * 2);
+        }
+        // 逾期：每满 1 天 −8（不足 1 天按 1 天计），下限 45
+        return Math.max(45, 92 - Math.ceil(-days) * 8);
+    }
+
+    /** 用 QLExpress 执行规则公式；异常时退化为 Java 加权归一化（公式与权重仍以规则表为准）。 */
+    private double calcTotal(ScoreRule rule, double quality, double efficiency,
+                             double business, double compliance, double cost) {
+        double wq = 35, we = 20, wb = 20, wc = 15, wo = 10;
+        String formula = "(quality * wq + efficiency * we + business * wb + compliance * wc + cost * wo) / (wq + we + wb + wc + wo)";
+        if (rule != null) {
+            if (rule.getWeightQuality() != null) wq = rule.getWeightQuality();
+            if (rule.getWeightEfficiency() != null) we = rule.getWeightEfficiency();
+            if (rule.getWeightBusiness() != null) wb = rule.getWeightBusiness();
+            if (rule.getWeightCompliance() != null) wc = rule.getWeightCompliance();
+            if (rule.getWeightCost() != null) wo = rule.getWeightCost();
+            if (rule.getFormula() != null && !rule.getFormula().trim().isEmpty()) {
+                formula = rule.getFormula();
+            }
+        }
+        try {
+            ExpressRunner runner = new ExpressRunner();
+            DefaultContext<String, Object> context = new DefaultContext<String, Object>();
+            context.put("quality", quality);
+            context.put("efficiency", efficiency);
+            context.put("business", business);
+            context.put("compliance", compliance);
+            context.put("cost", cost);
+            context.put("wq", wq);
+            context.put("we", we);
+            context.put("wb", wb);
+            context.put("wc", wc);
+            context.put("wo", wo);
+            Object result = runner.execute(formula, context, null, true, false);
+            if (result instanceof Number) {
+                return ((Number) result).doubleValue();
+            }
+            log.warn("QLExpress 公式结果非数字：{}，退化为 Java 计算", result);
+        } catch (Exception e) {
+            log.warn("QLExpress 执行公式失败：{}，退化为 Java 计算。公式={}", e.getMessage(), formula);
+        }
+        double wsum = wq + we + wb + wc + wo;
+        if (wsum == 0) {
+            return 0;
+        }
+        return (quality * wq + efficiency * we + business * wb + compliance * wc + cost * wo) / wsum;
+    }
+
+    private double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
     }
 }
