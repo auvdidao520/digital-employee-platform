@@ -15,6 +15,7 @@
 <aside class="sidebar">
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
+    <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>总览看板</a><a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/employee/list"><i data-lucide="users"></i>数字员工</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>

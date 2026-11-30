@@ -2,14 +2,12 @@
 
 《Web 服务器端开发》期末大作业。基于 SSM（Spring + Spring MVC + MyBatis）框架开发。
 
-平台以 OpenViking SuperAgent（OVSA）为数字员工原型：一名数字员工即一个 OVSA 实例。
-系统包含两条主线：
+平台以 OpenViking SuperAgent（OVSA）为数字员工原型：一名数字员工即一个 OVSA 实例。整体分四层：
 
-- **任务协作**：Router 按技能、负载与历史绩效分派任务给 Worker（数字员工），
-  任务全程留痕（子任务、执行步骤、留言、产出），任务详情可下钻查看 Worker 执行过程。
-- **绩效评估**：任务验收时按五维加权模型自动结算绩效分（质量 35%、效率 20%、
-  业务结果 20%、可靠性与合规 15%、成本效益 10%），评分公式可配置（QLExpress），
-  绩效分回流 Router 影响后续派单，形成闭环。
+1. **交互层 — 数字领导 Bot 会话（首页）**：用户登录后进入会话页，向「数字领导」（管理型数字员工）交代需求；数字领导确认派单、同步进度、汇报结果与绩效。一条会话对应一个任务，会话列表即任务列表。任务详情页是数字领导与数字员工的协作记录（派单记录、执行步骤、留言、审核）。
+2. **管理层 — 本平台（SSM）**：Router 派单（技能匹配、当前负载、历史绩效加权）、任务状态机（待派发 → 待接单 → 执行中 → 待审核 → 已完成）、全流程留痕（子任务、执行步骤、留言、产出），以及数据总览与绩效看板。
+3. **执行底层 — Vika（OVSA）**：已绑定的数字员工即 Vika 实例，任务经 VikingBot Gateway 的 Chat API 下发执行、执行事件回流，上下文由 OpenViking 承载；未绑定员工走平台内流转（见下「Vika 接入」一节）。
+4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**本系统并未集成 DeepEval 本体**，结算是 QLExpress 公式引擎按可配置公式执行的。
 
 ## 开发流程
 
@@ -21,7 +19,7 @@
 - 后端：Spring + Spring MVC + MyBatis（SSM），Maven 构建
 - 数据库：SQLite（嵌入式单文件，启动自动建表灌种子）
 - 前端：JSP + Bootstrap + ECharts
-- 评估扩展：QLExpress 公式引擎；评估指标借鉴开源框架 DeepEval
+- 评估扩展：QLExpress 公式引擎（绩效结算）；评估指标体系参考 DeepEval 的评估维度，未集成其本体
 
 ## 本地运行
 
@@ -76,5 +74,5 @@
 
 - 配置：`WEB-INF/web.xml`（DispatcherServlet + 编码过滤器）、`spring.xml`（数据源 / SqlSessionFactory / Mapper 扫描 / 事务）、`spring-mvc.xml`（注解驱动 / 视图解析器 / 静态资源 / 登录拦截器）
 - 分层：`controller`（页面路由 + `/api` JSON 接口）→ `service`（含 RouterService 派单、PerformanceService 绩效）→ `mapper`（接口 + `resources/mapper/*.xml`）→ SQLite
-- 页面：`WEB-INF/views/*.jsp`，由前端原型改写，数据全部走契约 v1 的 `/api` 接口（fetch 渲染），原型目录 `prototype/` 保留为原型阶段产物
+- 页面：`WEB-INF/views/*.jsp`，数据全部走契约 v1 的 `/api` 接口（fetch 渲染）；登录落地页为会话页（`/chat`，数字领导 Bot 会话），数据总览（`/dashboard`）为次级入口；原型目录 `prototype/` 与 JSP 同步维护
 - 接口契约见 Issue #1 评论区（契约 v1）

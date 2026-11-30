@@ -6,7 +6,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>总览看板 · 数字员工协作与绩效平台</title>
+<title>数据总览 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
@@ -16,7 +16,8 @@
 <aside class="sidebar">
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
-    <a href="${ctx}/dashboard" class="active"><i data-lucide="layout-dashboard"></i>总览看板</a>
+    <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
+    <a href="${ctx}/dashboard" class="active"><i data-lucide="layout-dashboard"></i>数据总览</a>
     <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/employee/list"><i data-lucide="users"></i>数字员工</a>
     <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>
@@ -27,7 +28,7 @@
 </aside>
 <main class="main">
   <div class="topbar">
-    <div><h2>总览看板</h2></div>
+    <div><h2>数据总览</h2></div>
     <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
   </div>
   <section class="cards">

@@ -27,6 +27,11 @@ public class TaskController {
     @Autowired
     private VikaSyncService vikaSyncService;
 
+    @GetMapping("/chat")
+    public String chatPage() {
+        return "chat";
+    }
+
     @GetMapping("/task/list")
     public String page() {
         return "tasks";
