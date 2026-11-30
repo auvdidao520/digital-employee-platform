@@ -111,6 +111,9 @@ public class DatabaseInitializer implements InitializingBean {
         ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
         ensureColumn("task", "vika_session_id", "VARCHAR(100)");
         ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
+        // 绩效归档身份盖戳列（Issue #51）：员工删除时把姓名/岗位盖进绩效记录，历史不随员工行消失
+        ensureColumn("performance_record", "employee_name", "VARCHAR(50)");
+        ensureColumn("performance_record", "employee_role", "VARCHAR(20)");
     }
 
     /**

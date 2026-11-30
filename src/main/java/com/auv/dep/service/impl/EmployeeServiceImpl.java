@@ -4,6 +4,7 @@ import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.mapper.AgentConfigMapper;
 import com.auv.dep.mapper.AgentTaskContextMapper;
 import com.auv.dep.mapper.DigitalEmployeeMapper;
+import com.auv.dep.mapper.PerformanceRecordMapper;
 import com.auv.dep.service.AgentDefaults;
 import com.auv.dep.service.EmployeeService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,9 @@ public class EmployeeServiceImpl implements EmployeeService {
 
     @Autowired
     private AgentTaskContextMapper agentTaskContextMapper;
+
+    @Autowired
+    private PerformanceRecordMapper performanceRecordMapper;
 
     @Override
     public List<DigitalEmployee> list() {
@@ -65,9 +69,29 @@ public class EmployeeServiceImpl implements EmployeeService {
         return employeeMapper.update(employee) > 0;
     }
 
+    /**
+     * 删除守卫与历史归档（Issue #51）：
+     * 1. 有进行中任务（待接单/执行中/待审核）时拒绝删除并说明原因，避免任务负责人悬空；
+     * 2. 删除前把姓名/岗位盖戳进该员工的全部绩效记录（归档），排行榜改记录驱动后
+     *    历史仍以归档身份可查，不随员工行消失；
+     * 3. 执行快照（agent_task_context）与运行配置随员工一并清理，不留孤儿行；
+     *    任务本身的步骤/留言/产出留痕不受影响。
+     * 守卫不通过时抛 IllegalStateException，Controller 转成带原因的业务失败响应。
+     */
     @Override
     @Transactional
     public boolean delete(Integer id) {
+        DigitalEmployee employee = employeeMapper.findById(id);
+        if (employee == null) {
+            return false;
+        }
+        int active = employeeMapper.countActiveTasks(id);
+        if (active > 0) {
+            throw new IllegalStateException("该员工有 " + active
+                    + " 个进行中任务（待接单/执行中/待审核），请先转交或完成后再删除");
+        }
+        performanceRecordMapper.archiveEmployeeIdentity(id, employee.getName(), employee.getRoleType());
+        agentTaskContextMapper.deleteByEmployeeId(id);
         agentConfigMapper.deleteByEmployeeId(id);
         return employeeMapper.deleteById(id) > 0;
     }

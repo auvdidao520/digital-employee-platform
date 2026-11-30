@@ -54,6 +54,11 @@ public class EmployeeController {
     @DeleteMapping("/api/employees/{id}")
     @ResponseBody
     public ApiResult delete(@PathVariable Integer id) {
-        return employeeService.delete(id) ? ApiResult.ok() : ApiResult.fail("删除失败");
+        try {
+            return employeeService.delete(id) ? ApiResult.ok() : ApiResult.fail("员工不存在：" + id);
+        } catch (IllegalStateException e) {
+            // 删除守卫（Issue #51）：有进行中任务等原因直接回给前端展示
+            return ApiResult.fail(e.getMessage());
+        }
     }
 }

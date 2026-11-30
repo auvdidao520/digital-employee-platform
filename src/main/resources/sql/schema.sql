@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS performance_record (
     compliance_score DECIMAL(5,1),
     cost_score       DECIMAL(5,1),
     total_score      DECIMAL(5,1),
+    employee_name    VARCHAR(50),
+    employee_role    VARCHAR(20),
     create_time      DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
