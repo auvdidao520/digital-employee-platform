@@ -62,7 +62,7 @@ const CTX = "${ctx}";
 const ME = "${sessionScope.loginUser.realName}";
 const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
-let currentId = null, currentTask = null, homeMode = true;
+let currentId = null, currentTask = null, homeMode = true, dispatchBusy = false;
 
 async function api(path, opts) {
   const r = await fetch(CTX + path, opts);
@@ -83,7 +83,7 @@ async function loadSessions(selectId) {
     '<div class="m"><span class="sum">' + esc(t.content || "") + '</span>' +
     (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : '<span class="tm">' + esc(t.createTime ? t.createTime.substring(5) : "") + '</span>') + '</div></div>').join("");
   icons(box);
-  if (selectId) { openTask(selectId); return; }
+  if (selectId) { await openTask(selectId); return; }
   const q = new URLSearchParams(location.search).get("task");
   if (q) { openTask(Number(q)); return; }
   showHome(list);
@@ -164,6 +164,10 @@ async function openTask(id) {
       '<div><div class="big">' + p.totalScore + '</div></div>' +
       '<div class="dims">质量 ' + p.qualityScore + ' · 效率 ' + p.efficiencyScore + '<br>业务 ' + p.businessScore + ' · 合规 ' + p.complianceScore + ' · 成本 ' + p.costScore + '</div></div></div>');
   }
+  if (t.status === "待派发") {
+    html += msgHtml("bot", "数字领导",
+      '<div class="bubble">任务尚未派发。 <button class="btn mini" onclick="retryDispatch(' + t.id + ')">重试派单</button></div>');
+  }
   flow.innerHTML = html || '<div class="empty">暂无消息</div>';
   icons(flow);
   requestAnimationFrame(() => { document.getElementById("headProgFill").style.width = (STAGE[t.status] || 0) + "%"; });
@@ -172,7 +176,7 @@ async function openTask(id) {
 }
 
 function showNew() {
-  currentId = null; currentTask = null;
+  homeMode = false; currentId = null; currentTask = null;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
   document.getElementById("headTitle").textContent = "新建会话";
   document.getElementById("headBadge").innerHTML = "";
@@ -190,29 +194,62 @@ function showNew() {
   icons(document.getElementById("chatFlow"));
 }
 
+async function dispatchExisting(id) {
+  try {
+    const result = await api("/api/tasks/" + id + "/dispatch", { method: "POST" });
+    toast("数字领导已派单：" + result.reason);
+  } catch (e) {
+    alert("任务已创建，派单未确认：" + e.message + "。请在该会话中重试派单。");
+  }
+  await loadSessions(id);
+}
+
+async function retryDispatch(id) {
+  if (dispatchBusy) return;
+  dispatchBusy = true;
+  try {
+    await dispatchExisting(id);
+  } catch (e) {
+    alert("刷新会话失败：" + e.message);
+  } finally {
+    dispatchBusy = false;
+  }
+}
+
+async function createAndDispatch(payload, onCreated) {
+  if (dispatchBusy) return;
+  dispatchBusy = true;
+  let created;
+  try {
+    created = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload) });
+    currentId = created.id;
+    homeMode = false;
+    onCreated();
+    await dispatchExisting(created.id);
+  } catch (e) {
+    alert(created ? "任务已创建，请从会话列表查看：" + e.message : "创建任务失败：" + e.message);
+  } finally {
+    dispatchBusy = false;
+  }
+}
+
 async function createTask() {
   const title = document.getElementById("nTitle").value.trim();
   const content = document.getElementById("nContent").value.trim();
   if (!title || !content) { alert("请填写任务标题与需求说明"); return; }
-  const id = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: title, content: content, requiredSkill: document.getElementById("nSkill").value.trim(), priority: document.getElementById("nPriority").value }) });
-  const reason = await api("/api/tasks/" + id + "/dispatch", { method: "POST" });
-  toast("数字领导已派单：" + reason);
-  currentId = id;
-  await loadSessions(id);
+  await createAndDispatch({ title: title, content: content, requiredSkill: document.getElementById("nSkill").value.trim(), priority: document.getElementById("nPriority").value }, () => {
+    document.getElementById("nTitle").value = "";
+    document.getElementById("nContent").value = "";
+  });
 }
 
 async function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || dispatchBusy) return;
   if (homeMode) {
-    input.value = "";
-    const nid = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }) });
-    const reason = await api("/api/tasks/" + nid + "/dispatch", { method: "POST" });
-    toast("数字领导已派单：" + reason);
-    await loadSessions(nid);
+    await createAndDispatch({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }, () => { input.value = ""; });
     return;
   }
   if (!currentId) return;
