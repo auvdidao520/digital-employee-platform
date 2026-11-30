@@ -89,6 +89,7 @@ public class DatabaseInitializer implements InitializingBean {
      */
     private void ensureOpsTables() throws Exception {
         ensureColumn("sys_user", "must_change_pwd", "INT DEFAULT 0");
+        ensureColumn("sys_user", "pwd_version", "INT DEFAULT 0"); // 会话失效版本（Issue #48）
         try (Connection conn = dataSource.getConnection();
              java.sql.Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE IF NOT EXISTS sys_config ("
