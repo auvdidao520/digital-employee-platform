@@ -79,7 +79,8 @@ async function loadSessions(selectId) {
   box.innerHTML = list.map(t =>
     '<div class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '" onclick="openTask(' + t.id + ')">' +
     '<div class="t">' + esc(t.title) + '</div>' +
-    '<div class="m"><span>' + esc(t.assigneeName || "待派单") + '</span>' + badge(t.status) + '</div></div>').join("");
+    '<div class="m"><span class="sum">' + esc(t.content || "") + '</span>' +
+    (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : '<span class="tm">' + esc(t.createTime ? t.createTime.substring(5) : "") + '</span>') + '</div></div>').join("");
   icons(box);
   if (selectId) { openTask(selectId); return; }
   const q = new URLSearchParams(location.search).get("task");
