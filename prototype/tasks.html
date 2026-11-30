@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务协作 · 数字员工平台</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>.filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.filters button{border:1px solid var(--line);background:var(--card);padding:6px 14px;border-radius:999px;cursor:pointer;font-size:13px}
+.filters button.on{background:var(--ink);color:#f3ecd9}</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><h1>数字员工平台</h1><p>协作 · 绩效 · 闭环</p></div>
+  <nav class="nav">
+    <a href="index.html">总览看板</a><a href="tasks.html" class="active">任务协作</a>
+    <a href="performance.html">绩效看板</a><a href="rules.html">规则配置</a><a href="login.html">退出登录</a>
+  </nav>
+  <div class="side-foot">员工原型：OVSA<br>Router 派单 · Worker 执行 · 绩效回流</div>
+</aside>
+<main class="main">
+  <div class="topbar"><div><h2>任务协作</h2><div class="sub">点任务标题下钻，看 Worker 的完整执行过程</div></div>
+  <div class="userchip">主管 · auv</div></div>
+  <div class="filters" id="filters"></div>
+  <div class="panel"><table>
+    <thead><tr><th>任务</th><th>优先级</th><th>负责员工</th><th>状态</th><th>截止</th><th>得分</th></tr></thead>
+    <tbody id="taskBody"></tbody></table></div>
+</main>
+<script src="assets/mock.js"></script>
+<script src="assets/mock-tasks.js"></script>
+<script>
+const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
+let cur = "全部";
+function renderFilters() {
+  filters.innerHTML = STATUSES.map(s =>
+    `<button class="${s === cur ? "on" : ""}" onclick="cur='${s}';renderFilters();render()">${s}</button>`).join("");
+}
+function render() {
+  const rows = MOCK_TASKS.filter(t => cur === "全部" || t.status === cur);
+  taskBody.innerHTML = rows.map(t =>
+    `<tr><td><a class="link" href="task-detail.html?id=${t.id}">${t.title}</a></td><td>${t.priority}</td>` +
+    `<td>${t.assignee ?? "待 Router 派单"}</td><td><span class="tag ${STATUS_CLASS[t.status]}">${t.status}</span></td>` +
+    `<td>${t.deadline}</td><td>${t.score ?? "—"}</td></tr>`).join("") ||
+    `<tr><td colspan="6" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
+}
+renderFilters(); render();
+</script>
+</body>
+</html>
