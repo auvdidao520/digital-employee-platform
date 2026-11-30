@@ -95,3 +95,10 @@ INSERT INTO score_rule (id, weight_quality, weight_efficiency, weight_business, 
 
 -- 系统配置（Issue #30）：开放注册默认开启
 INSERT INTO sys_config (config_key, config_value) VALUES ('registration_open', 'true');
+
+-- 定时任务示例（总纲 #32 PR-B）：每日代码巡检（Router 派单）+ 每周依赖安全扫描（指派小惟）
+INSERT INTO scheduled_task (id, name, cron_expr, preset, task_title, task_content, required_skill, assignee_id, enabled, last_run_at, next_run_at) VALUES
+(1, '每日代码巡检', '0 0 9 * * *', 'DAILY', '每日代码巡检：静态分析与坏味道扫描', '对主仓库跑一遍静态分析，汇总新增告警与坏味道清单，按严重度排序留痕。', '静态分析', NULL, 1, '2026-11-30 09:00:00', '2026-12-01 09:00:00'),
+(2, '每周依赖与安全扫描', '0 0 9 * * MON', 'WEEKLY', '依赖版本与安全漏洞周扫描', '扫描各仓库依赖版本与已知漏洞，输出升级建议清单。', '规则校验', 1, 1, NULL, '2026-12-07 09:00:00');
+INSERT INTO scheduled_task_run (schedule_id, task_id, run_time, result) VALUES
+(1, NULL, '2026-11-30 09:00:00', '已生成巡检任务，Router 派给小惟（技能匹配「静态分析」）');
