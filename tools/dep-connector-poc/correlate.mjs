@@ -21,10 +21,12 @@
 //   在本地算出期望 sourceRef 做匹配。
 //
 // 结论口径（与 FINDINGS.md 一致）：event id 与 inboundSeq 之间**不存在**
-// 任一单条公开记录直连；绑定只能按 (sourceRef, 到达顺序) 推断。
-// 因此本模块给出的确认分三档，措辞不得升级：
-//   unconfirmed        尚未确认：未观测到匹配的 received/created
-//   received-inferred  已收到（推断）：sourceRef 匹配且按顺序绑定到某个 seq
+// 任一单条公开记录直连；绑定只能在候选唯一时按 sourceRef 推断。
+// 同一 sourceRef 有多个待确认事件并存时，顺序无法证明对应关系，
+// **不绑定、歧义保持未确认**（PR #73 CR 修订，原「按发出顺序取最早」
+// 口径已废弃）。因此本模块给出的确认分三档，措辞不得升级：
+//   unconfirmed        尚未确认：未观测到匹配的 received/created，或候选歧义
+//   received-inferred  已收到（推断）：sourceRef 匹配且候选唯一，绑定到某个 seq
 //   created-observed   已建工单：同一 seq 出现 task.created，工单号取自 summary
 
 import { createHash } from 'node:crypto';
@@ -76,7 +78,9 @@ export function correlate(state, activities) {
         continue;
       }
       if (state.boundSeqs[seq]) continue; // 已绑定，幂等
-      // 候选：同 sourceRef、尚未绑定、已发出（有 emittedAt）的事件，按发出顺序取最早。
+      // 候选：同 sourceRef、尚未绑定、已发出（有 emittedAt）的事件。
+      // 候选唯一才绑定；多个候选并存时顺序不能证明对应关系，不绑定、
+      // 不占用该 seq，全部候选保持未确认（歧义口径，PR #73 CR 修订）。
       const candidates = Object.values(state.events)
         .filter((rec) => !rec.inboundSeq && rec.emittedAt
           && expectedSourceRef(rec.envelope.instance, rec.envelope.subject) === activity.sourceRef)
@@ -89,19 +93,20 @@ export function correlate(state, activities) {
         });
         continue;
       }
-      const rec = candidates[0];
-      rec.inboundSeq = seq;
-      rec.confirmation = 'received-inferred';
-      rec.binding = 'inferred-by-sourceref-order';
-      state.boundSeqs[seq] = rec.envelope.id;
-      bindings.push({ eventId: rec.envelope.id, seq, level: 'received-inferred' });
       if (candidates.length > 1) {
         notes.push({
           kind: 'binding-ambiguous-peers',
-          detail: `seq=${seq} 绑定到 ${rec.envelope.id}，另有 ${candidates.length - 1} 个同 subject 待确认事件靠顺序区分，绑定为推断`,
+          detail: `seq=${seq} 有 ${candidates.length} 个同 sourceRef 待确认事件（${candidates.map((c) => c.envelope.id).join(', ')}），顺序无法证明对应关系，未做绑定，歧义保持未确认`,
           activityId: activity.id ?? null,
         });
+        continue;
       }
+      const rec = candidates[0];
+      rec.inboundSeq = seq;
+      rec.confirmation = 'received-inferred';
+      rec.binding = 'inferred-by-sourceref-unique';
+      state.boundSeqs[seq] = rec.envelope.id;
+      bindings.push({ eventId: rec.envelope.id, seq, level: 'received-inferred' });
       continue;
     }
     if (activity.kind === 'task.created') {

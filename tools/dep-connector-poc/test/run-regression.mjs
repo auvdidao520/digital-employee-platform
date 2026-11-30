@@ -11,9 +11,11 @@
 // 退出码：0 全部通过；1 有失败。结构化日志写入 ../samples/S*.jsonl。
 
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FakeDaemon } from './fake-daemon.mjs';
 import { correlate, expectedSourceRef } from '../correlate.mjs';
@@ -101,6 +103,10 @@ async function s2() {
   check(S, 'delivery persisted before RESULT (state file has record)', Boolean(delivery));
   check(S, 'delivery keeps message_id + classification unclassified',
     delivery?.messageId === '1001:a1' && delivery?.classification === 'unclassified');
+  check(S, 'delivery persists FULL body, not a preview',
+    delivery?.body === 'SYNTHETIC RESULT BODY'
+    && delivery?.bodySha256 === createHash('sha256').update('SYNTHETIC RESULT BODY').digest('hex'),
+    delivery?.body?.slice(0, 60));
   sample(S, 'delivery-record', { delivery });
   const exit = await daemon.stop();
   check(S, 'stdout purity', daemon.stdoutViolations.length === 0, daemon.stdoutViolations.join(';'));
@@ -279,16 +285,21 @@ function s9() {
     check(S, '(b) duplicate alone never confirms',
       state.events.e1.confirmation === 'unconfirmed' && notes.some((n) => n.kind === 'duplicate-unattributable'));
   }
-  // (c) 同 subject 两事件：按顺序绑定；task.created 只推进其 seq 对应事件
+  // (c) 同 subject 两事件并存：顺序不能证明对应关系 —— 不绑定，
+  // 两者保持未确认、seq 不被占用（PR #73 CR 歧义口径）
   {
     const state = { events: { e1: mkEvent('e1', 'A', 1), e2: mkEvent('e2', 'A', 2) }, boundSeqs: {}, notes: [] };
     correlate(state, [received(1, 8, 'A'), received(2, 9, 'A'),
       { id: 3, kind: 'task.created', inboundSeq: 9, summary: 't4 标题', metadata: {} }]);
-    check(S, '(c) order binding: e1 received-inferred(seq 8), e2 created-observed(seq 9)',
-      state.events.e1.inboundSeq === 8 && state.events.e1.confirmation === 'received-inferred'
-      && state.events.e2.inboundSeq === 9 && state.events.e2.confirmation === 'created-observed',
-      JSON.stringify({ e1: state.events.e1, e2: state.events.e2 }));
+    check(S, '(c) ambiguous peers stay unconfirmed, no seq bound',
+      state.events.e1.confirmation === 'unconfirmed' && state.events.e2.confirmation === 'unconfirmed'
+      && state.events.e1.inboundSeq === null && state.events.e2.inboundSeq === null
+      && Object.keys(state.boundSeqs).length === 0,
+      JSON.stringify({ e1: state.events.e1, e2: state.events.e2, boundSeqs: state.boundSeqs }));
     check(S, '(c) ambiguity note recorded', state.notes.some((n) => n.kind === 'binding-ambiguous-peers'));
+    check(S, '(c) task.created on unbound seq noted, not attached',
+      state.notes.some((n) => n.kind === 'created-unbound')
+      && state.events.e1.taskId === null && state.events.e2.taskId === null);
   }
   // (d) sourceRef 不匹配：不绑定
   {
@@ -299,7 +310,7 @@ function s9() {
   }
   sample(S, 'verdicts', {
     directEventToSeqRecord: 'none on public surfaces (see FINDINGS.md)',
-    bindingRule: 'sourceRef + arrival order (inference, labelled received-inferred)',
+    bindingRule: 'sourceRef match with a UNIQUE pending candidate (inference, labelled received-inferred); multiple pending peers stay unconfirmed',
   });
 }
 
@@ -320,13 +331,242 @@ async function s10() {
   check(S, 'stdout purity', daemon.stdoutViolations.length === 0, daemon.stdoutViolations.join(';'));
 }
 
+// ------------------------------- S11 回传完整正文、同键冲突、落盘故障注入
+async function s11() {
+  const S = 'S11-delivery-durability';
+  const dir = tempState();
+  const daemon = await boot(dir);
+  // 完整正文：远超 200 字符预览长度，结尾带标记，证明不是截断预览
+  const longBody = `SYNTHETIC LONG BODY ${'x'.repeat(4000)} END-MARKER`;
+  const first = await daemon.injectAction({ messageId: '8001:a1', text: longBody, idempotencyKey: 'ld_fake_s11' });
+  check(S, 'long body RESULT ok', first.result.ok === true, JSON.stringify(first.result));
+  let state = readState(dir);
+  let delivery = state.deliveries.ld_fake_s11;
+  check(S, 'full body persisted verbatim (>200 chars, end marker intact)',
+    delivery?.body === longBody && delivery.body.endsWith('END-MARKER'), `len=${delivery?.body?.length}`);
+  check(S, 'body sha matches full body',
+    delivery?.bodySha256 === createHash('sha256').update(longBody).digest('hex'));
+  // 同键不同 payload：冲突报错，原记录不被覆盖、不静默成功
+  const conflict = await daemon.injectAction({ messageId: '8001:a1', text: 'SYNTHETIC DIFFERENT BODY', idempotencyKey: 'ld_fake_s11' });
+  check(S, 'same key + different payload rejected', conflict.result.ok === false
+    && /conflict/i.test(conflict.result.error ?? ''), JSON.stringify(conflict.result));
+  state = readState(dir);
+  delivery = state.deliveries.ld_fake_s11;
+  check(S, 'original record untouched by conflict (body + attempts)',
+    delivery?.body === longBody && delivery?.attempts === 1, JSON.stringify({ attempts: delivery?.attempts }));
+  // 同键同 payload 仍是正常重试
+  const retry = await daemon.injectAction({ messageId: '8001:a1', text: longBody, idempotencyKey: 'ld_fake_s11' });
+  check(S, 'same key + same payload still returns stored result',
+    retry.result.ok === true && retry.result.result?.message_id === first.result.result?.message_id);
+  // 故障注入：让 saveState 的 tmp 写路径不可用（state.json.tmp 被占为目录，
+  // writeFileSync 必失败且与运行用户权限无关），验证 RESULT 失败 +
+  // 内存回滚：故障清除后同键重试走完整落库、只落一条、attempts=1。
+  fs.mkdirSync(path.join(dir, 'state.json.tmp'));
+  const failed = await daemon.injectAction({ messageId: '8002:a1', text: 'SYNTHETIC FAULT-INJECTED', idempotencyKey: 'ld_fake_s11_fault' });
+  check(S, 'persistence failure returns RESULT ok=false', failed.result.ok === false, JSON.stringify(failed.result));
+  state = readState(dir);
+  check(S, 'failed delivery not on disk', !state.deliveries.ld_fake_s11_fault);
+  fs.rmdirSync(path.join(dir, 'state.json.tmp'));
+  const recovered = await daemon.injectAction({ messageId: '8002:a1', text: 'SYNTHETIC FAULT-INJECTED', idempotencyKey: 'ld_fake_s11_fault' });
+  check(S, 'retry after failure succeeds', recovered.result.ok === true, JSON.stringify(recovered.result));
+  state = readState(dir);
+  const faultRecords = Object.values(state.deliveries).filter((d) => d.idempotencyKey === 'ld_fake_s11_fault');
+  check(S, 'exactly one record after retry, attempts=1 (memory was rolled back)',
+    faultRecords.length === 1 && faultRecords[0].attempts === 1 && faultRecords[0].body === 'SYNTHETIC FAULT-INJECTED',
+    JSON.stringify(faultRecords));
+  await daemon.stop();
+  check(S, 'stdout purity', daemon.stdoutViolations.length === 0, daemon.stdoutViolations.join(';'));
+}
+
+// ------------------------------- S12 队列并发不丢事件、状态损坏 fail closed
+function submitAsync(stateDir, args) {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [path.join(POC, 'submit.mjs'), '--state', stateDir, ...args],
+      { encoding: 'utf8' }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
+}
+function spawnConnector(stateDir) {
+  const config = { channel: 'dep', instance: 'dep', dataDir: stateDir, tempDir: stateDir, projectDir: stateDir };
+  const child = spawn(process.execPath, [path.join(POC, 'connector.mjs')], {
+    env: {
+      ...process.env,
+      PERSONAL_AGENT_CONNECTOR_CONFIG: JSON.stringify(config),
+      DEP_STATE_DIR: stateDir, DEP_ACTIVITY_URL: '', DEP_REEMIT_MS: '0',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  return { child, exited, stderr: () => stderr };
+}
+async function s12() {
+  const S = 'S12-queue-and-state-safety';
+  const dir = tempState();
+  const daemon = await boot(dir);
+  // 并发提交：12 个不同任务 + 4 个同 id 重复提交同时进行
+  const jobs = [];
+  for (let i = 0; i < 12; i += 1) {
+    jobs.push(submitAsync(dir, ['--task', String(12001 + i), '--attempt', '1', '--title', `并发 ${i}`, '--text', 'SYNTHETIC CONCURRENT']));
+  }
+  for (let i = 0; i < 4; i += 1) {
+    jobs.push(submitAsync(dir, ['--task', '12999', '--attempt', '1', '--title', '同 id 并发', '--text', 'SYNTHETIC SAME-ID']));
+  }
+  await Promise.all(jobs);
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    const ids = new Set(daemon.events.map((f) => f.id));
+    if (ids.size >= 13) break;
+    await sleep(100);
+  }
+  const emittedIds = new Set(daemon.events.map((f) => f.id));
+  check(S, 'all 12 distinct concurrent submissions emitted (none lost)', emittedIds.size >= 12
+    && Array.from({ length: 12 }, (_, i) => `dep-task-${12001 + i}-a1`).every((id) => emittedIds.has(id)),
+    `emitted=${emittedIds.size}`);
+  check(S, 'same-id concurrent submissions emit exactly one event',
+    daemon.events.filter((f) => f.id === 'dep-task-12999-a1').length === 1,
+    `count=${daemon.events.filter((f) => f.id === 'dep-task-12999-a1').length}`);
+  const state = readState(dir);
+  check(S, 'state holds all 13 events', Object.keys(state.events).length === 13,
+    `events=${Object.keys(state.events).length}`);
+  // 损坏的队列文件被隔离，不阻塞其余事件
+  fs.writeFileSync(path.join(dir, 'queue', 'broken.json'), 'this is not an envelope');
+  submit(dir, ['--task', '12100', '--attempt', '1', '--title', '坏文件之后', '--text', 'SYNTHETIC AFTER-BROKEN']);
+  const afterBroken = await daemon.waitForEvent((frame) => frame.id === 'dep-task-12100-a1');
+  check(S, 'valid event still flows after corrupt queue file', Boolean(afterBroken));
+  check(S, 'corrupt queue file quarantined as .invalid',
+    fs.existsSync(path.join(dir, 'queue', 'broken.json.invalid')));
+  await daemon.stop();
+  // 状态文件损坏：fail closed —— 拒绝启动、退出码非 0、旧账原样保留
+  for (const [label, content] of [['garbage', 'not json{{{'], ['wrong-shape', '42']]) {
+    const badDir = tempState();
+    const stateFile = path.join(badDir, 'state.json');
+    fs.writeFileSync(stateFile, content);
+    const proc = spawnConnector(badDir);
+    const exit = await Promise.race([proc.exited, sleep(3_000).then(() => ({ code: 'timeout' }))]);
+    if (exit.code === 'timeout') proc.child.kill('SIGKILL');
+    check(S, `corrupt state (${label}) refuses to start`, exit.code === 2, JSON.stringify(exit));
+    check(S, `corrupt state (${label}) left untouched on disk`,
+      fs.readFileSync(stateFile, 'utf8') === content);
+    check(S, `corrupt state (${label}) error mentions corrupt state`,
+      /corrupt/.test(proc.stderr()), proc.stderr().slice(0, 160));
+  }
+}
+
+// ------------------------------- S13 activity 轮询：单飞/超时/缺口/epoch
+async function s13() {
+  const S = 'S13-activity-polling';
+  const dir = tempState();
+  const feed = { activities: [], epoch: 'e1', delayMs: 0 };
+  const seenAfters = [];
+  let inflight = 0;
+  let maxInflight = 0;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname !== '/api/activity') { res.writeHead(404); res.end(); return; }
+    seenAfters.push(Number(url.searchParams.get('after') ?? 0));
+    inflight += 1; maxInflight = Math.max(maxInflight, inflight);
+    let released = false;
+    res.on('close', () => { if (!released) { released = true; inflight -= 1; } });
+    const respond = () => {
+      try {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ activities: feed.activities, hasNewer: false, epoch: feed.epoch }));
+      } catch { /* 客户端已超时断开 */ }
+    };
+    if (feed.delayMs > 0) setTimeout(respond, feed.delayMs); else respond();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const daemon = await boot(dir, {
+    DEP_ACTIVITY_URL: `http://127.0.0.1:${port}`,
+    DEP_ACTIVITY_TIMEOUT_MS: '400',
+  });
+  try {
+    submit(dir, ['--task', '13001', '--attempt', '1', '--title', '轮询观测', '--text', 'SYNTHETIC POLLED']);
+    await daemon.waitForEvent((frame) => frame.id === 'dep-task-13001-a1');
+    // 缺口：首条 activity id 从 5 开始（1..4 已滚出窗口），seq=77
+    feed.activities = [{
+      id: 5, kind: 'connector.event_received', inboundSeq: 77,
+      sourceRef: expectedSourceRef('dep', { type: 'platform_task', id: '13001' }), metadata: { source: 'dep' },
+    }];
+    let state;
+    const deadline1 = Date.now() + 8_000;
+    while (Date.now() < deadline1) {
+      state = readState(dir);
+      if (state.events['dep-task-13001-a1']?.confirmation === 'received-inferred') break;
+      await sleep(200);
+    }
+    check(S, 'poll binds unique candidate (received-inferred, seq 77)',
+      state.events['dep-task-13001-a1']?.confirmation === 'received-inferred'
+      && state.events['dep-task-13001-a1']?.inboundSeq === 77,
+      JSON.stringify(state.events['dep-task-13001-a1']));
+    check(S, 'gap before first observed id is noted (ids 1..4 unrecoverable)',
+      state.notes.some((n) => n.kind === 'activity-gap'), JSON.stringify(state.notes));
+    check(S, 'cursor advanced to 5', state.activityCursor === 5, `cursor=${state.activityCursor}`);
+    // 超时：响应延迟 3s、客户端超时 400ms —— 轮询被中止但 connector 存活
+    feed.delayMs = 3_000;
+    feed.activities = [{
+      id: 6, kind: 'task.created', inboundSeq: 77, summary: 't9 轮询工单', metadata: {},
+    }];
+    await sleep(4_500);
+    const spec = await daemon.request('spec');
+    check(S, 'connector stays alive through poll timeouts', spec.ok === true);
+    feed.delayMs = 0;
+    const deadline2 = Date.now() + 8_000;
+    while (Date.now() < deadline2) {
+      state = readState(dir);
+      if (state.events['dep-task-13001-a1']?.confirmation === 'created-observed') break;
+      await sleep(200);
+    }
+    check(S, 'after timeout recovery, task.created advances to created-observed (t9)',
+      state.events['dep-task-13001-a1']?.confirmation === 'created-observed'
+      && state.events['dep-task-13001-a1']?.taskId === 't9',
+      JSON.stringify(state.events['dep-task-13001-a1']));
+    // epoch 切换：游标重置为 0 并重新观测
+    feed.epoch = 'e2';
+    feed.activities = [];
+    const seenBefore = seenAfters.length;
+    const deadline3 = Date.now() + 8_000;
+    let resetObserved = false;
+    while (Date.now() < deadline3) {
+      state = readState(dir);
+      if (state.activityEpoch === 'e2' && seenAfters.slice(seenBefore).includes(0)) { resetObserved = true; break; }
+      await sleep(200);
+    }
+    check(S, 'epoch change resets cursor (poll with after=0 seen again)', resetObserved,
+      `epoch=${state.activityEpoch} afters=${JSON.stringify(seenAfters.slice(seenBefore))}`);
+    check(S, 'epoch reset noted in state', state.notes.some((n) => n.kind === 'activity-epoch-reset'));
+    check(S, 'stdout purity', daemon.stdoutViolations.length === 0, daemon.stdoutViolations.join(';'));
+  } finally {
+    await daemon.stop();
+  }
+  // 单飞（独立启动、高超时）：响应延迟 3s > 轮询间隔 2s、超时放宽到
+  // 10s —— 若无单飞，2s 与 4s 两次 tick 会并发重叠，服务端 inflight 达 2。
+  feed.delayMs = 3_000;
+  maxInflight = 0;
+  const dir2 = tempState();
+  const daemon2 = await boot(dir2, {
+    DEP_ACTIVITY_URL: `http://127.0.0.1:${port}`,
+    DEP_ACTIVITY_TIMEOUT_MS: '10000',
+  });
+  try {
+    await sleep(5_500);
+    check(S, 'single-flight: slow polls never overlap', maxInflight === 1, `maxInflight=${maxInflight}`);
+  } finally {
+    feed.delayMs = 0;
+    await daemon2.stop();
+    server.close();
+  }
+}
+
 // ------------------------------------------------------------------- 主流程
 if (WRITE_SAMPLES) {
   for (const file of fs.readdirSync(SAMPLES)) {
     if (/^S\d+-.*\.jsonl$/.test(file)) fs.rmSync(path.join(SAMPLES, file));
   }
 }
-const scenarios = [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10];
+const scenarios = [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13];
 for (const scenario of scenarios) {
   try { await scenario(); } catch (error) {
     failures += 1;

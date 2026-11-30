@@ -13,12 +13,12 @@ fake 回归通过不等于真实联调通过。
 
 | 文件 | 作用 |
 |---|---|
-| `connector.mjs` | dep connector 本体：协议 0.2 生命周期、事件发出与同 id 重发、回传落盘与去重、可选 activity 观测确认 |
-| `submit.mjs` | 模拟平台后端投递任务事件（确定性 id，重复运行不产生第二个事件） |
-| `correlate.mjs` | activity 观测关联纯函数（sourceRef+顺序绑定，三档确认口径） |
+| `connector.mjs` | dep connector 本体：协议 0.2 生命周期、事件发出与同 id 重发、回传完整正文落盘与去重、状态 fail closed、可选 activity 观测确认 |
+| `submit.mjs` | 模拟平台后端投递任务事件（确定性 id，一事件一文件原子入队，重复运行不产生第二个事件） |
+| `correlate.mjs` | activity 观测关联纯函数（sourceRef 候选唯一才绑定、歧义保持未确认，三档确认口径） |
 | `connector-prompt.md` | 注册到实例时给 Router 的 dep 专属路由规则 |
 | `test/fake-daemon.mjs` | 本地 fake Core：只模拟协议对端行为，不是 SuperAgent |
-| `test/run-regression.mjs` | fake 协议回归（10 场景），`--write-samples` 刷新 samples/ |
+| `test/run-regression.mjs` | fake 协议回归（13 场景），`--write-samples` 刷新 samples/ |
 | `samples/` | 各场景的结构化日志样例（合成内容，无真实数据） |
 | `scripts/poll-activity.mjs` | 真实联调时的 activity 只读采集（游标持久化） |
 | `FINDINGS.md` | 取证结论：已验证 / 未验证分栏、可用关联键与不可靠字段 |
@@ -48,15 +48,18 @@ node submit.mjs --state /tmp/dep-demo/dep-state --task 102 --attempt 1 \
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `PERSONAL_AGENT_CONNECTOR_CONFIG` | — | Core 注入；external connector 的 id 在 `instance` 字段 |
-| `DEP_STATE_DIR` | `<dataDir>/dep-state` 或 `./.dep-state` | 状态目录（state.json / queue.json） |
+| `DEP_STATE_DIR` | `<dataDir>/dep-state` 或 `./.dep-state` | 状态目录（state.json / queue/ 一事件一文件） |
 | `DEP_POLL_MS` | 200 | 待发队列轮询间隔 |
 | `DEP_REEMIT_MS` | 10000 | 未确认事件同 id 重发间隔（至少一次投递；Core 去重），0 关闭 |
 | `DEP_ACTIVITY_URL` | 空 | 设置后轮询 `/api/activity` 做观测确认（口径见 correlate.mjs） |
+| `DEP_ACTIVITY_TIMEOUT_MS` | 5000 | activity 单次请求超时；轮询单飞不重叠，epoch 变化重置游标，缺口记 note |
 
 状态文件 `state.json` 字段：`events`（信封 + confirmation 三档 +
 inboundSeq + taskId + binding）、`deliveries`（按 idempotency_key
-索引的回传记录，classification 一律 unclassified）、`boundSeqs`、
-`notes`（关联过程中的口径记录）、`activityCursor`。
+索引的回传记录，含完整正文 body 与 bodySha256，classification
+一律 unclassified）、`boundSeqs`、`notes`（关联过程中的口径记录）、
+`activityCursor`、`activityEpoch`。state.json 损坏时 connector
+fail closed 拒绝启动，不覆盖旧账（S12 验证）。
 
 ## 在真实实例上运行
 
