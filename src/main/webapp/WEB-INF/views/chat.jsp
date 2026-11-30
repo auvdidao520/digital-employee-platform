@@ -8,8 +8,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
 <div class="chat-shell">
@@ -60,7 +61,7 @@ const CTX = "${ctx}";
 const ME = "${sessionScope.loginUser.realName}";
 const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
-let currentId = null, currentTask = null;
+let currentId = null, currentTask = null, homeMode = true;
 
 async function api(path, opts) {
   const r = await fetch(CTX + path, opts);
@@ -74,14 +75,34 @@ function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">
 async function loadSessions(selectId) {
   const list = await api("/api/tasks");
   const box = document.getElementById("sessList");
-  if (!list.length) { box.innerHTML = '<div class="empty">暂无会话</div>'; return; }
+  if (!list.length) { box.innerHTML = '<div class="empty">暂无会话</div>'; showHome(list); return; }
   box.innerHTML = list.map(t =>
     '<div class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '" onclick="openTask(' + t.id + ')">' +
     '<div class="t">' + esc(t.title) + '</div>' +
     '<div class="m"><span>' + esc(t.assigneeName || "待派单") + '</span>' + badge(t.status) + '</div></div>').join("");
   icons(box);
-  const target = selectId || currentId || (new URLSearchParams(location.search).get("task") || list[0].id);
-  if (target) openTask(Number(target));
+  if (selectId) { openTask(selectId); return; }
+  const q = new URLSearchParams(location.search).get("task");
+  if (q) { openTask(Number(q)); return; }
+  showHome(list);
+}
+
+function showHome(list) {
+  homeMode = true; currentId = null; currentTask = null;
+  document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
+  document.getElementById("headTitle").textContent = "数字领导";
+  document.getElementById("headBadge").innerHTML = "";
+  document.getElementById("headProg").style.display = "none";
+  document.getElementById("headDetail").style.display = "none";
+  const n = st => list.filter(t => t.status === st).length;
+  const review = list.filter(t => t.status === "待审核");
+  let html = msgHtml("bot", "数字领导", '<div class="bubble">你好，我是数字领导。把新需求直接发给我，我来拆解并派给合适的数字员工；进行中的任务点左侧会话跟进。</div>');
+  html += msgHtml("bot", "数字领导", '<div class="bubble">当前进度：执行中 ' + n("执行中") + ' 项 · 待审核 ' + n("待审核") + ' 项 · 已完成 ' + n("已完成") + ' 项。</div>');
+  if (review.length) html += msgHtml("bot", "数字领导", '<div class="bubble">待你审核：' + review.map(t => esc(t.title)).join("、") + '</div>');
+  const flow = document.getElementById("chatFlow");
+  flow.innerHTML = html;
+  icons(flow);
+  document.getElementById("composer").style.display = "block";
 }
 
 function msgHtml(kind, meta, inner) {
@@ -91,6 +112,7 @@ function msgHtml(kind, meta, inner) {
 }
 
 async function openTask(id) {
+  homeMode = false;
   currentId = id;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.toggle("on", Number(el.dataset.id) === id));
   const flow = document.getElementById("chatFlow");
@@ -181,7 +203,17 @@ async function createTask() {
 async function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
-  if (!text || !currentId) return;
+  if (!text) return;
+  if (homeMode) {
+    input.value = "";
+    const nid = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }) });
+    const reason = await api("/api/tasks/" + nid + "/dispatch", { method: "POST" });
+    toast("数字领导已派单：" + reason);
+    await loadSessions(nid);
+    return;
+  }
+  if (!currentId) return;
   await api("/api/tasks/" + currentId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
   input.value = "";
   openTask(currentId);

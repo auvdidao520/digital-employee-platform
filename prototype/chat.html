@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="assets/style.css">
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="assets/vendor/lucide.min.js"></script>
 <script src="assets/ui.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 <script src="assets/mock.js"></script>
 <script src="assets/mock-tasks.js"></script>
 <script src="assets/mock-perf.js"></script>
@@ -56,7 +57,7 @@
 <div class="toast" id="toast"></div>
 <script>
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
-let currentId = null;
+let currentId = null, homeMode = true;
 
 function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
@@ -73,11 +74,30 @@ function loadSessions(selectId) {
     '<div class="t">' + esc(t.title) + '</div>' +
     '<div class="m"><span>' + esc(t.assignee || "待派单") + '</span>' + badge(t.status) + '</div></div>').join("");
   icons(box);
-  const target = selectId || currentId || MOCK_TASKS[0].id;
-  if (target) openTask(target);
+  if (selectId) { openTask(selectId); return; }
+  showHome();
+}
+
+function showHome() {
+  homeMode = true; currentId = null;
+  document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
+  document.getElementById("headTitle").textContent = "数字领导";
+  document.getElementById("headBadge").innerHTML = "";
+  document.getElementById("headProg").style.display = "none";
+  document.getElementById("headDetail").style.display = "none";
+  const n = st => MOCK_TASKS.filter(t => t.status === st).length;
+  const review = MOCK_TASKS.filter(t => t.status === "待审核");
+  let html = msgHtml("bot", "数字领导", '<div class="bubble">你好，我是数字领导。把新需求直接发给我，我来拆解并派给合适的数字员工；进行中的任务点左侧会话跟进。</div>');
+  html += msgHtml("bot", "数字领导", '<div class="bubble">当前进度：执行中 ' + n("执行中") + ' 项 · 待审核 ' + n("待审核") + ' 项 · 已完成 ' + n("已完成") + ' 项。</div>');
+  if (review.length) html += msgHtml("bot", "数字领导", '<div class="bubble">待你审核：' + review.map(t => esc(t.title)).join("、") + '</div>');
+  const flow = document.getElementById("chatFlow");
+  flow.innerHTML = html;
+  icons(flow);
+  document.getElementById("composer").style.display = "block";
 }
 
 function openTask(id) {
+  homeMode = false;
   currentId = id;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.toggle("on", Number(el.dataset.id) === id));
   const t = MOCK_TASKS.find(x => x.id === id);
@@ -170,7 +190,19 @@ function createTask() {
 function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
-  if (!text || !currentId) return;
+  if (!text) return;
+  if (homeMode) {
+    input.value = "";
+    const emp = MOCK_EMPLOYEES[0];
+    const reason = "Router 派单：技能匹配，派给" + emp.name;
+    const nt = { id: 108, title: text.slice(0, 30), content: text, priority: "中", status: "待接单", creator: "主管 auv", assignee: emp.name, assigneeRole: emp.role + "数字员工", deadline: "2026-12-05 18:00", createTime: "2026-11-30 16:00", score: null, subtasks: [], steps: [{ time: "现在", text: reason }], comments: [], deliverable: null };
+    MOCK_TASKS.unshift(nt);
+    toast("数字领导已派单：" + reason);
+    currentId = nt.id;
+    loadSessions(nt.id);
+    return;
+  }
+  if (!currentId) return;
   const t = MOCK_TASKS.find(x => x.id === currentId);
   t.comments.push({ who: "主管 auv", time: "现在", text: text });
   input.value = "";

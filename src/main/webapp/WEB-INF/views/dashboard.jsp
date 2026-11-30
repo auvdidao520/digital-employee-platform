@@ -8,9 +8,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>数据总览 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
+<script src="${ctx}/assets/vendor/echarts.min.js"></script>
 </head>
 <body>
 <aside class="sidebar">
@@ -56,7 +57,7 @@ fetch(CTX + "/api/dashboard/summary").then(r => r.json()).then(res => {
     `<tr><td><a class="link" href="${ctx}/task/detail/\${t.id}">\${t.title}</a></td><td>\${t.employeeName ?? "—"}</td>` +
     `<td><span class="tag \${STATUS_CLASS[t.status]}">\${t.status}</span></td><td>\${t.score ?? "—"}</td></tr>`).join("");
   document.getElementById("skelStatus").remove(); reveal(document);
-  echarts.init(document.getElementById("chartStatus")).setOption({
+  safeChart(document.getElementById("chartStatus"), {
     animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3"],
     series: [{ type: "pie", radius: ["46%", "70%"],
       label: { formatter: "{b} {c}" },
