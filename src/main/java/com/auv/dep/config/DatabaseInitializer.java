@@ -53,6 +53,52 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsTables();
         ensureScheduleTables();
         ensureKnowledgeTable();
+        ensureSpaceIsolation();
+    }
+
+    /** 需带空间归属的业务表（Issue #64） */
+    private static final String[] SPACE_TABLES = {
+            "digital_employee", "agent_config", "agent_task_context", "task", "sub_task",
+            "task_step", "task_comment", "performance_record", "score_rule",
+            "knowledge_entry", "scheduled_task", "scheduled_task_run"
+    };
+
+    /**
+     * 个人空间隔离存量迁移（Issue #64）：为全部业务表补 space_id 列（空间标识 = 空间主人
+     * sys_user.id，#29 定稿一账号一空间），并把存量未归属数据回填给最早的 OWNER 账号
+     * （旧版本为单空间模型，全部业务数据本就属于种子空间）。幂等：列已存在跳过，
+     * space_id 已回填的行不再改动；无任何 OWNER 时跳过回填。
+     */
+    private void ensureSpaceIsolation() throws Exception {
+        for (String table : SPACE_TABLES) {
+            ensureColumn(table, "space_id", "INT");
+        }
+        Integer seedOwnerId = null;
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT MIN(id) FROM sys_user WHERE account_type = 'OWNER'")) {
+            if (rs.next()) {
+                seedOwnerId = rs.getInt(1);
+                if (rs.wasNull()) {
+                    seedOwnerId = null;
+                }
+            }
+        }
+        if (seedOwnerId == null) {
+            return;
+        }
+        int filled = 0;
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            for (String table : SPACE_TABLES) {
+                filled += st.executeUpdate(
+                        "UPDATE " + table + " SET space_id = " + seedOwnerId + " WHERE space_id IS NULL");
+            }
+        }
+        if (filled > 0) {
+            log.info("存量库迁移：已为 {} 行未归属业务数据回填种子空间（OWNER #{})", filled, seedOwnerId);
+        }
     }
 
     /**

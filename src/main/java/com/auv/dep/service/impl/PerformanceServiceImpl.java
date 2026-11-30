@@ -60,14 +60,22 @@ public class PerformanceServiceImpl implements PerformanceService {
     private TaskStepMapper taskStepMapper;
 
     @Override
-    public List<RankingVO> ranking() {
-        return performanceRecordMapper.findRanking();
+    public List<RankingVO> ranking(Integer spaceId) {
+        return performanceRecordMapper.findRanking(spaceId);
     }
 
     @Override
-    public EmployeePerfVO employeePerf(Integer employeeId) {
+    public EmployeePerfVO employeePerf(Integer spaceId, Integer employeeId) {
         EmployeePerfVO vo = new EmployeePerfVO();
-        vo.setEmployee(employeeMapper.findById(employeeId));
+        com.auv.dep.entity.DigitalEmployee employee = employeeMapper.findById(employeeId);
+        if (employee == null || !spaceId.equals(employee.getSpaceId())) {
+            // 不存在与不属于本空间不区分：返回空聚合，不带出他人绩效（Issue #64）
+            vo.setEmployee(null);
+            vo.setLatest(null);
+            vo.setTrend(new ArrayList<>());
+            return vo;
+        }
+        vo.setEmployee(employee);
         vo.setLatest(performanceRecordMapper.findLatestByEmployeeId(employeeId));
         List<Double> trend = new ArrayList<>();
         for (PerformanceRecord r : performanceRecordMapper.findByEmployeeId(employeeId)) {
@@ -78,14 +86,29 @@ public class PerformanceServiceImpl implements PerformanceService {
     }
 
     @Override
-    public ScoreRule getRule() {
-        return scoreRuleMapper.findCurrent();
+    @Transactional
+    public ScoreRule getRule(Integer spaceId) {
+        ScoreRule rule = scoreRuleMapper.findBySpace(spaceId);
+        if (rule != null) {
+            return rule;
+        }
+        // 新空间尚无规则：按种子默认权重与公式创建本空间的一行（Issue #64）
+        ScoreRule created = new ScoreRule();
+        created.setSpaceId(spaceId);
+        created.setWeightQuality(35);
+        created.setWeightEfficiency(20);
+        created.setWeightBusiness(20);
+        created.setWeightCompliance(15);
+        created.setWeightCost(10);
+        created.setFormula("(quality*wq + efficiency*we + business*wb + compliance*wc + cost*wo) / (wq + we + wb + wc + wo)");
+        scoreRuleMapper.insert(created);
+        return scoreRuleMapper.findBySpace(spaceId);
     }
 
     @Override
     @Transactional
-    public boolean updateRule(ScoreRule rule) {
-        ScoreRule current = scoreRuleMapper.findCurrent();
+    public boolean updateRule(Integer spaceId, ScoreRule rule) {
+        ScoreRule current = scoreRuleMapper.findBySpace(spaceId);
         if (current == null) {
             return false;
         }
@@ -119,12 +142,14 @@ public class PerformanceServiceImpl implements PerformanceService {
         double cost = clamp(98 - Math.max(0, stepCount - 3) * 4.0, 50, 98);
 
         // —— 综合分：QLExpress 执行规则表中的公式 ——
-        ScoreRule rule = scoreRuleMapper.findCurrent();
+        // 结算用任务所属空间的规则（Issue #64）
+        ScoreRule rule = scoreRuleMapper.findBySpace(task.getSpaceId());
         double total = calcTotal(rule, quality, efficiency, business, compliance, cost);
         total = Math.round(total * 10.0) / 10.0;
 
         // —— 落库：绩效记录 + 任务回填得分 + 员工累计统计刷新（Router 派单会读 avgScore） ——
         PerformanceRecord record = new PerformanceRecord();
+        record.setSpaceId(task.getSpaceId());
         record.setEmployeeId(task.getAssigneeId());
         record.setTaskId(task.getId());
         record.setQualityScore(quality);

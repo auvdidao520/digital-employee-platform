@@ -59,7 +59,7 @@ public class SqliteSmokeTest {
     @Test
     public void taskListReturnsSeedTasks() {
         TaskService taskService = ctx.getBean(TaskService.class);
-        List<Task> tasks = taskService.list(null, null);
+        List<Task> tasks = taskService.list(1, null, null);
         assertTrue("种子任务至少 6 条，实际 " + tasks.size(), tasks.size() >= 6);
     }
 
@@ -68,7 +68,7 @@ public class SqliteSmokeTest {
         TaskService taskService = ctx.getBean(TaskService.class);
         PerformanceService performanceService = ctx.getBean(PerformanceService.class);
         // 任务 102 在种子数据中为「待审核」，审核通过应触发结算
-        taskService.changeStatus(102, "审核通过", 90.0, null, null);
+        taskService.changeStatus(1, 102, "审核通过", 90.0, null, null);
         PerformanceRecord record = performanceService.recordOfTask(102);
         assertNotNull("审核通过后 performance_record 应有记录", record);
         assertNotNull("综合分应由 QLExpress 公式算出", record.getTotalScore());
@@ -85,8 +85,8 @@ public class SqliteSmokeTest {
         ctx = SmokeTestContext.open(databaseDir.getRoot());
         TaskService taskService = ctx.getBean(TaskService.class);
         EmployeeService employeeService = ctx.getBean(EmployeeService.class);
-        assertEquals("重启后任务数不应因重复灌种子而翻倍", 6, taskService.list(null, null).size());
-        assertEquals("重启后员工数应仍为种子 5 人", 5, employeeService.list().size());
+        assertEquals("重启后任务数不应因重复灌种子而翻倍", 6, taskService.list(1, null, null).size());
+        assertEquals("重启后员工数应仍为种子 5 人", 5, employeeService.list(1).size());
         assertNotNull("重启后 admin 仍可登录", ctx.getBean(UserService.class).login("admin", "123456"));
     }
 }

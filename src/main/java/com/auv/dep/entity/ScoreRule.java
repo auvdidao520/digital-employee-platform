@@ -4,9 +4,11 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 
 import java.util.Date;
 
-/** 评分规则（五维权重 + QLExpress 公式），对应 score_rule 表，单行配置 */
+/** 评分规则（五维权重 + QLExpress 公式），对应 score_rule 表，每空间一行（Issue #64） */
 public class ScoreRule {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer weightQuality;
     private Integer weightEfficiency;
     private Integer weightBusiness;
@@ -33,4 +35,6 @@ public class ScoreRule {
     public void setFormula(String formula) { this.formula = formula; }
     public Date getUpdateTime() { return updateTime; }
     public void setUpdateTime(Date updateTime) { this.updateTime = updateTime; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

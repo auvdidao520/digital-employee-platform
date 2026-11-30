@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
 -- 数字员工（Worker，原型为 OVSA 实例）
 CREATE TABLE IF NOT EXISTS digital_employee (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     name        VARCHAR(50)  NOT NULL,
     role_type   VARCHAR(20),
     skills      VARCHAR(255),
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS digital_employee (
 -- 智能体运行配置（Issue #24，与 digital_employee 一对一）
 CREATE TABLE IF NOT EXISTS agent_config (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     employee_id      INT NOT NULL UNIQUE,
     system_prompt    TEXT,
     tools            VARCHAR(1000),
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS agent_config (
 -- 智能体执行上下文快照（Issue #24，任务分配时按当时配置生成，事后改配置不回改）
 CREATE TABLE IF NOT EXISTS agent_task_context (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     task_id          INT NOT NULL UNIQUE,
     employee_id      INT NOT NULL,
     system_prompt    TEXT,
@@ -65,6 +68,7 @@ CREATE TABLE IF NOT EXISTS agent_task_context (
 -- 协作任务（status：待派发 / 待接单 / 执行中 / 待审核 / 已完成）
 CREATE TABLE IF NOT EXISTS task (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     title          VARCHAR(200) NOT NULL,
     content        TEXT,
     priority       VARCHAR(10)  DEFAULT '中',
@@ -85,6 +89,7 @@ CREATE TABLE IF NOT EXISTS task (
 -- 子任务
 CREATE TABLE IF NOT EXISTS sub_task (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     task_id INT NOT NULL,
     name    VARCHAR(200) NOT NULL,
     done    INTEGER DEFAULT 0,
@@ -94,6 +99,7 @@ CREATE TABLE IF NOT EXISTS sub_task (
 -- 执行步骤（Worker 留痕）
 CREATE TABLE IF NOT EXISTS task_step (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     task_id   INT NOT NULL,
     content   VARCHAR(500) NOT NULL,
     source    VARCHAR(20) DEFAULT '平台',
@@ -103,6 +109,7 @@ CREATE TABLE IF NOT EXISTS task_step (
 -- 协作留言
 CREATE TABLE IF NOT EXISTS task_comment (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     task_id     INT NOT NULL,
     author_name VARCHAR(50),
     content     VARCHAR(1000) NOT NULL,
@@ -112,6 +119,7 @@ CREATE TABLE IF NOT EXISTS task_comment (
 -- 绩效记录（一次结算一条，历史不回改）
 CREATE TABLE IF NOT EXISTS performance_record (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     task_id          INT,
     employee_id      INT NOT NULL,
     quality_score    DECIMAL(5,1),
@@ -123,9 +131,10 @@ CREATE TABLE IF NOT EXISTS performance_record (
     create_time      DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- 评分规则（单行配置：五维权重 + QLExpress 公式）
+-- 评分规则（每空间一行：五维权重 + QLExpress 公式，Issue #64 起按空间隔离）
 CREATE TABLE IF NOT EXISTS score_rule (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     weight_quality     INT NOT NULL DEFAULT 35,
     weight_efficiency  INT NOT NULL DEFAULT 20,
     weight_business    INT NOT NULL DEFAULT 20,
@@ -164,6 +173,7 @@ CREATE TABLE IF NOT EXISTS job_run_log (
 -- 定时任务（总纲 #32 PR-B）
 CREATE TABLE IF NOT EXISTS scheduled_task (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     name          VARCHAR(100) NOT NULL,
     cron_expr     VARCHAR(100) NOT NULL,
     preset        VARCHAR(20)  DEFAULT 'CUSTOM',
@@ -178,6 +188,7 @@ CREATE TABLE IF NOT EXISTS scheduled_task (
 );
 CREATE TABLE IF NOT EXISTS scheduled_task_run (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     schedule_id INT NOT NULL,
     task_id     INT,
     run_time    DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -187,6 +198,7 @@ CREATE TABLE IF NOT EXISTS scheduled_task_run (
 -- 知识库（总纲 #32 PR-C）
 CREATE TABLE IF NOT EXISTS knowledge_entry (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id        INT,
     title              VARCHAR(200) NOT NULL,
     category           VARCHAR(50),
     content            TEXT,

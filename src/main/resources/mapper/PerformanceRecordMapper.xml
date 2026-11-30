@@ -3,13 +3,13 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.PerformanceRecordMapper">
     <insert id="insert" parameterType="PerformanceRecord" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO performance_record (task_id, employee_id, quality_score, efficiency_score,
+        INSERT INTO performance_record (space_id, task_id, employee_id, quality_score, efficiency_score,
                                         business_score, compliance_score, cost_score, total_score)
-        VALUES (#{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
+        VALUES (#{spaceId}, #{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
                 #{businessScore}, #{complianceScore}, #{costScore}, #{totalScore})
     </insert>
     <select id="findByTaskId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE task_id = #{taskId} ORDER BY id DESC LIMIT 1
     </select>
@@ -20,16 +20,16 @@
         FROM digital_employee e
         JOIN performance_record pr ON pr.id = (
             SELECT id FROM performance_record WHERE employee_id = e.id ORDER BY id DESC LIMIT 1)
-        WHERE e.status != '停用'
+        WHERE e.status != '停用' AND pr.space_id = #{spaceId}
         ORDER BY pr.total_score DESC
     </select>
     <select id="findByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id
     </select>
     <select id="findLatestByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id DESC LIMIT 1
     </select>
