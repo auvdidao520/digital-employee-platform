@@ -7,6 +7,8 @@ import java.util.Date;
 /** 定时任务定义（总纲 #32 PR-B），对应 scheduled_task 表 */
 public class ScheduledTask {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private String name;
     /** 周期表达式（Spring 6 字段 cron：秒 分 时 日 月 周） */
     private String cronExpr;
@@ -53,4 +55,6 @@ public class ScheduledTask {
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
     public String getAssigneeName() { return assigneeName; }
     public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

@@ -7,6 +7,8 @@ import java.util.Date;
 /** 协作留言，对应 task_comment 表 */
 public class TaskComment {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer taskId;
     private String authorName;
     private String content;
@@ -23,4 +25,6 @@ public class TaskComment {
     public void setContent(String content) { this.content = content; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

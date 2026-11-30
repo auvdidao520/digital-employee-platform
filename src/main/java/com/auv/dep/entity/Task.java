@@ -7,6 +7,8 @@ import java.util.Date;
 /** 协作任务，对应 task 表 */
 public class Task {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private String title;
     private String content;
     /** 优先级：高 / 中 / 低 */
@@ -76,4 +78,6 @@ public class Task {
     public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
     public String getAssigneeRole() { return assigneeRole; }
     public void setAssigneeRole(String assigneeRole) { this.assigneeRole = assigneeRole; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

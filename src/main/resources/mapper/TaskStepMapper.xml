@@ -3,12 +3,12 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.TaskStepMapper">
     <select id="findByTaskId" resultType="TaskStep">
-        SELECT id, task_id, content, source, step_time FROM task_step
+        SELECT id, space_id, task_id, content, source, step_time FROM task_step
         WHERE task_id = #{taskId} ORDER BY step_time, id
     </select>
     <insert id="insert" parameterType="TaskStep" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO task_step (task_id, content, source, step_time)
-        VALUES (#{taskId}, #{content}, IFNULL(#{source}, '平台'), IFNULL(#{stepTime}, CURRENT_TIMESTAMP))
+        INSERT INTO task_step (space_id, task_id, content, source, step_time)
+        VALUES (#{spaceId}, #{taskId}, #{content}, IFNULL(#{source}, '平台'), IFNULL(#{stepTime}, CURRENT_TIMESTAMP))
     </insert>
     <select id="countByTaskId" resultType="int">
         SELECT COUNT(*) FROM task_step WHERE task_id = #{taskId}

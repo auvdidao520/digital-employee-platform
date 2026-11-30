@@ -24,23 +24,25 @@ public class KnowledgeServiceImpl implements KnowledgeService {
     private TaskStepMapper taskStepMapper;
 
     @Override
-    public List<KnowledgeEntry> list(String category, String keyword) {
-        return knowledgeMapper.findList(category, keyword);
+    public List<KnowledgeEntry> list(Integer spaceId, String category, String keyword) {
+        return knowledgeMapper.findList(spaceId, category, keyword);
     }
 
     @Override
-    public KnowledgeEntry get(Integer id) {
-        return knowledgeMapper.findById(id);
+    public KnowledgeEntry get(Integer spaceId, Integer id) {
+        KnowledgeEntry entry = knowledgeMapper.findById(id);
+        return entry == null || !spaceId.equals(entry.getSpaceId()) ? null : entry;
     }
 
     @Override
-    public List<String> categories() {
-        return knowledgeMapper.findCategories();
+    public List<String> categories(Integer spaceId) {
+        return knowledgeMapper.findCategories(spaceId);
     }
 
     @Override
     @Transactional
-    public KnowledgeEntry createManual(KnowledgeEntry entry) {
+    public KnowledgeEntry createManual(Integer spaceId, KnowledgeEntry entry) {
+        entry.setSpaceId(spaceId); // 归属由服务端会话决定（Issue #64）
         if (entry.getTitle() == null || entry.getTitle().trim().isEmpty()) {
             throw new IllegalArgumentException("标题不能为空");
         }
@@ -56,9 +58,9 @@ public class KnowledgeServiceImpl implements KnowledgeService {
 
     @Override
     @Transactional
-    public KnowledgeEntry depositFromTask(Integer taskId, String title, String category) {
+    public KnowledgeEntry depositFromTask(Integer spaceId, Integer taskId, String title, String category) {
         Task task = taskMapper.findById(taskId);
-        if (task == null) {
+        if (task == null || !spaceId.equals(task.getSpaceId())) {
             throw new IllegalArgumentException("任务不存在：" + taskId);
         }
         if (!"已完成".equals(task.getStatus())) {
@@ -82,6 +84,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             }
         }
         KnowledgeEntry entry = new KnowledgeEntry();
+        entry.setSpaceId(spaceId);
         entry.setTitle(title != null && !title.trim().isEmpty() ? title.trim() : task.getTitle());
         entry.setCategory(category != null && !category.trim().isEmpty() ? category.trim() : "复盘经验");
         entry.setContent(content.toString().trim());

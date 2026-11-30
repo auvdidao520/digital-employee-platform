@@ -55,15 +55,15 @@ public class TaskServiceImpl implements TaskService {
     private AgentService agentService;
 
     @Override
-    public List<Task> list(String status, Integer employeeId) {
-        return taskMapper.findList(status, employeeId);
+    public List<Task> list(Integer spaceId, String status, Integer employeeId) {
+        return taskMapper.findList(spaceId, status, employeeId);
     }
 
     @Override
-    public TaskDetailVO detail(Integer id) {
+    public TaskDetailVO detail(Integer spaceId, Integer id) {
         Task task = taskMapper.findById(id);
-        if (task == null) {
-            return null;
+        if (task == null || !spaceId.equals(task.getSpaceId())) {
+            return null; // 不存在与不属于本空间不区分，避免泄露他人数据存在性（Issue #64）
         }
         TaskDetailVO vo = new TaskDetailVO();
         vo.setTask(task);
@@ -79,17 +79,22 @@ public class TaskServiceImpl implements TaskService {
     @Transactional
     public Task create(Task task, Integer creatorId) {
         task.setCreatorId(creatorId);
+        task.setSpaceId(creatorId); // 空间归属随创建人落定，忽略前端提交的任何空间字段（Issue #64）
+        // 创建接口只创建待派发任务，负责人和成果由后续受控流程写入。
+        task.setAssigneeId(null);
+        task.setDeliverable(null);
+        task.setVikaSessionId(null);
         task.setStatus("待派发");
         task.setRejectCount(0);
         task.setTransferCount(0);
         taskMapper.insert(task);
-        addStep(task.getId(), "任务创建，等待 Router 派单");
+        addStep(creatorId, task.getId(), "任务创建，等待 Router 派单");
         return taskMapper.findById(task.getId());
     }
 
     @Override
-    public DispatchResultVO dispatch(Integer taskId) {
-        Task task = requireTask(taskId);
+    public DispatchResultVO dispatch(Integer spaceId, Integer taskId) {
+        Task task = requireTaskInSpace(spaceId, taskId);
         if (!"待派发".equals(task.getStatus())) {
             throw new IllegalStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
         }
@@ -102,13 +107,13 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
-    public Task assign(Integer taskId, Integer employeeId) {
-        Task task = requireTask(taskId);
+    public Task assign(Integer spaceId, Integer taskId, Integer employeeId) {
+        Task task = requireTaskInSpace(spaceId, taskId);
         if (!"待派发".equals(task.getStatus())) {
             throw new IllegalStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
         }
         DigitalEmployee employee = employeeMapper.findById(employeeId);
-        if (employee == null) {
+        if (employee == null || !spaceId.equals(employee.getSpaceId())) {
             throw new IllegalArgumentException("智能体不存在：" + employeeId);
         }
         // 原子段（独立事务）：容量校验 → 生成配置快照 → 更新负责人/状态 → 落快照与留痕；
@@ -120,9 +125,9 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional
-    public Task changeStatus(Integer taskId, String action, Double businessScore,
+    public Task changeStatus(Integer spaceId, Integer taskId, String action, Double businessScore,
                              String deliverable, Integer newAssigneeId) {
-        Task task = requireTask(taskId);
+        Task task = requireTaskInSpace(spaceId, taskId);
         Task update = new Task();
         update.setId(taskId);
         switch (action) {
@@ -130,7 +135,7 @@ public class TaskServiceImpl implements TaskService {
                 requireStatus(task, "待接单", action);
                 update.setStatus("执行中");
                 taskMapper.update(update);
-                addStep(taskId, assigneeLabel(task) + "接单");
+                addStep(spaceId, taskId, assigneeLabel(task) + "接单");
                 break;
             case "提交":
                 requireStatus(task, "执行中", action);
@@ -139,14 +144,14 @@ public class TaskServiceImpl implements TaskService {
                     update.setDeliverable(deliverable);
                 }
                 taskMapper.update(update);
-                addStep(taskId, assigneeLabel(task) + "提交审核");
+                addStep(spaceId, taskId, assigneeLabel(task) + "提交审核");
                 break;
             case "审核通过":
                 requireStatus(task, "待审核", action);
                 update.setStatus("已完成");
                 update.setFinishTime(new Date());
                 taskMapper.update(update);
-                addStep(taskId, "主管审核通过");
+                addStep(spaceId, taskId, "主管审核通过");
                 // 验收即结算：绩效引擎在 Issue #6 落地五维评分与公式计算
                 Task finished = taskMapper.findById(taskId);
                 performanceService.settle(finished, businessScore);
@@ -156,7 +161,7 @@ public class TaskServiceImpl implements TaskService {
                 update.setStatus("执行中");
                 update.setRejectCount((task.getRejectCount() == null ? 0 : task.getRejectCount()) + 1);
                 taskMapper.update(update);
-                addStep(taskId, "主管打回重做");
+                addStep(spaceId, taskId, "主管打回重做");
                 break;
             case "转交":
                 if (!"待接单".equals(task.getStatus()) && !"执行中".equals(task.getStatus())) {
@@ -166,7 +171,7 @@ public class TaskServiceImpl implements TaskService {
                     throw new IllegalArgumentException("转交必须指定新负责人 newAssigneeId");
                 }
                 DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
-                if (newAssignee == null) {
+                if (newAssignee == null || !spaceId.equals(newAssignee.getSpaceId())) {
                     throw new IllegalArgumentException("智能体不存在：" + newAssigneeId);
                 }
                 // 转交同样受新智能体容量约束，并按其配置换新快照（Issue #24，随本事务一起提交）
@@ -175,7 +180,7 @@ public class TaskServiceImpl implements TaskService {
                 update.setAssigneeId(newAssigneeId);
                 update.setTransferCount((task.getTransferCount() == null ? 0 : task.getTransferCount()) + 1);
                 taskMapper.update(update);
-                addStep(taskId, "任务转交，新负责人：" + newAssignee.getName());
+                addStep(spaceId, taskId, "任务转交，新负责人：" + newAssignee.getName());
                 agentService.saveContext(transferCtx);
                 break;
             default:
@@ -186,9 +191,10 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional
-    public TaskComment addComment(Integer taskId, String authorName, String content) {
-        requireTask(taskId);
+    public TaskComment addComment(Integer spaceId, Integer taskId, String authorName, String content) {
+        Task task = requireTaskInSpace(spaceId, taskId);
         TaskComment comment = new TaskComment();
+        comment.setSpaceId(task.getSpaceId());
         comment.setTaskId(taskId);
         comment.setAuthorName(authorName);
         comment.setContent(content);
@@ -198,21 +204,20 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional
-    public TaskStep addStep(Integer taskId, String content) {
-        // 服务入口统一校验父任务存在（Issue #65，对齐 addComment 的 requireTask）：
-        // task_step 无外键约束，不校验会对不存在的任务 ID 写入孤儿留痕，
-        // 且该 ID 日后被分配时旧记录会混入新任务轨迹与成本口径
-        requireTask(taskId);
+    public TaskStep addStep(Integer spaceId, Integer taskId, String content) {
+        Task task = requireTaskInSpace(spaceId, taskId);
         TaskStep step = new TaskStep();
+        step.setSpaceId(task.getSpaceId());
         step.setTaskId(taskId);
         step.setContent(content);
         taskStepMapper.insert(step);
         return step;
     }
 
-    private Task requireTask(Integer taskId) {
+    /** 归属校验：任务不存在或不属于该空间统一按「任务不存在」拒绝（Issue #64） */
+    private Task requireTaskInSpace(Integer spaceId, Integer taskId) {
         Task task = taskMapper.findById(taskId);
-        if (task == null) {
+        if (task == null || !spaceId.equals(task.getSpaceId())) {
             throw new IllegalArgumentException("任务不存在：" + taskId);
         }
         return task;
