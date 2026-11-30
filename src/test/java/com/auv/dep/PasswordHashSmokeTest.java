@@ -89,8 +89,8 @@ public class PasswordHashSmokeTest {
     public void legacyPlaintextUpgradedOnStartupMigration() throws Exception {
         assertNull(userService().register("legacy", "legacy-pw", "存量用户"));
         SysUser u = users().findByUsername("legacy");
-        // 人工回滚成明文，模拟 #47 之前的存量库
-        users().updatePassword(u.getId(), "legacy-pw");
+        // 人工回滚成明文，模拟 #47 之前的存量库（以当前存储值作 CAS 期望值写入）
+        users().updatePasswordCas(u.getId(), u.getPassword(), "legacy-pw");
         assertEquals("legacy-pw", users().findByUsername("legacy").getPassword());
         // 重跑启动初始化（幂等）：迁移应把明文行升级为哈希
         ctx.getBean(DatabaseInitializer.class).afterPropertiesSet();
@@ -103,7 +103,7 @@ public class PasswordHashSmokeTest {
     public void legacyPlaintextUpgradedOnLogin() {
         assertNull(userService().register("legacy2", "legacy2-pw", "存量用户二"));
         SysUser u = users().findByUsername("legacy2");
-        users().updatePassword(u.getId(), "legacy2-pw");
+        users().updatePasswordCas(u.getId(), u.getPassword(), "legacy2-pw");
         assertNotNull(userService().login("legacy2", "legacy2-pw"));
         assertTrue("登录成功后明文应被透明升级",
                 PasswordHasher.isHashed(users().findByUsername("legacy2").getPassword()));
