@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据总览（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon, M = window.MOCK;
+  var main = DS.pageShell({ active: "dashboard", title: "数据总览", user: M.me.name + " · " + M.me.role, upd: "更新于 09:52:10" });
+
+  var cards = h("section", { "class": "cards" },
+    [["数字员工", "4"], ["任务总量", "128"], ["任务完成率", "86%"], ["平均绩效分", "91.4"]].map(function (c) {
+      return h("div", { "class": "card rv" }, h("div", { "class": "label", text: c[0] }), h("div", { "class": "num", text: c[1] }));
+    }));
+  main.appendChild(cards);
+
+  /* 状态分布：结构稿用规范进度条呈现（实现期接 ECharts，容器高度按规范 260） */
+  var dist = [["执行中", 18, 36], ["待审核", 9, 18], ["待接单", 7, 14], ["待派发", 5, 10], ["已完成", 89, 100]];
+  var distPanel = h("div", { "class": "panel rv" }, h("h3", { text: "任务状态分布" }),
+    dist.map(function (d) {
+      return h("div", { "class": "scorerow" }, h("span", { text: d[0] }),
+        h("div", { "class": "pbar" }, h("div", { "class": "pbar-fill", style: "width:" + d[2] + "%" })),
+        h("b", { text: String(d[1]) }));
+    }));
+  var recent = h("div", { "class": "panel rv" }, h("h3", { text: "近期任务" }));
+  var tbody = h("tbody", null);
+  M.tasks.slice(0, 4).forEach(function (t) {
+    tbody.appendChild(h("tr", null,
+      h("td", null, h("a", { "class": "link", href: "task-detail.html", text: t.title })),
+      h("td", { text: t.assignee || "待派单" }),
+      h("td", null, DS.statusTag(t.status)),
+      h("td", { text: t.id === 104 ? "95.8" : "—" })));
+  });
+  recent.appendChild(h("div", { "class": "table-wrap" },
+    h("table", null, h("thead", null, h("tr", null,
+      h("th", { text: "任务" }), h("th", { text: "负责员工" }), h("th", { text: "状态" }), h("th", { text: "得分" }))), tbody)));
+
+  var feed = h("div", { "class": "panel rv" }, h("h3", { text: "最新动态" }),
+    M.feed.map(function (f) {
+      return h("div", { "class": "feed-row" }, h("span", { "class": "ft", text: f.time }), h("span", { text: f.text }));
+    }));
+  var trend = h("div", { "class": "panel rv" }, h("h3", { text: "近 7 日任务量" }),
+    DS.stateEmpty("图表区（结构稿占位）", "实现时接 ECharts，容器高度 190，降级走统一空态。"));
+
+  main.appendChild(h("section", { "class": "grid2" }, distPanel, recent));
+  main.appendChild(h("section", { "class": "grid2" }, feed, trend));
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>
