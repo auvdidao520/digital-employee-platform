@@ -18,12 +18,16 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
+    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    
     <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list" class="active"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a>
+    
     <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
     <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
