@@ -1,0 +1,266 @@
+# Vika（OpenViking SuperAgent）接入架构设计
+
+> 对应 Issue #57。本文是设计提案，先设计、不含实现代码；设计经确认后再拆独立实现 Issue/PR。
+> 源码基线：用户 fork `auvdidao520/OpenViking` 分支 `feat/dingtalk-dws-group`，commit `00cb1156ec133c81fb1930ba89e886c7584856fb`（2026-11-30 核对，HEAD 与该 commit 一致）。
+> 文中关于 OVSA 的论断均标注源码路径；核对不到的写「未核实」。**本文不声称已完成真实联调**：真实联调须在用户本机 Vika 上执行（见第 6 节），沙箱内只完成了源码级核对。
+
+## 0. 结论
+
+0.1. 当前平台接错了对象：`HttpVikaClient` 对接的是旧 vikingbot（`bot/vikingbot/`）的会话式 chat 网关，而不是 SuperAgent daemon（`superagent/packages/daemon/`）的 Router–Worker 工单机制。两者是同一仓库里的两套不同运行时，vikingbot 没有工单、没有 worker 调度。
+
+0.2. 正确接入面只有一条：**External Connector 0.2**。平台侧运行一个 connector 进程，由 SuperAgent Core 拉起为子进程，以 NDJSON over stdio 说协议 0.2；平台业务任务以 EVENT 进入 Core 的 Router（数字领导主会话），由原生 `task_create`/`task_route` 生成工单、原生 worker 执行、结果经 Core outbox 以 `action` 请求回传 connector，再由 connector 转发回平台。daemon 的 HTTP 接口（`http-api.mjs`）是只读观测面，只能用来回读状态与遥测，**不能提交任务**。
+
+0.3. 平台随之瘦身：删除平台自建 Router 的选人职责与平台自建的执行状态推进（同步回收认果），SSM 只做业务任务记录、权限、员工管理、人工验收、绩效评估与可视化。绩效证据改接原生遥测（activity 中的 `task.*` 事件）。
+
+0.4. 有两个前提必须先在本机确认（未核实）：用户实际部署的 OVSA 版本与本基线的关系；部署实例的 `agents[].scheduler` 是否为 `workers`（没有它就没有工单机制，见 3.4）。
+
+## 1. 源码基线与上游核对
+
+1.1. 本次精读的四份材料（均在 fork 基线 commit 中存在）：
+- `superagent/docs/connector-protocol.md`（Connector Protocol 0.2）
+- `superagent/docs/external-connector.md`（External Connector）
+- `superagent/packages/daemon/agent/workers.md`（Router 侧 worker 调度规则，即数字领导的操作规程）
+- `superagent/packages/daemon/src/http-api.mjs`（HTTP 观测接口实现）
+
+1.2. 顺藤精读的实现代码：
+- `superagent/packages/daemon/src/tasks.mjs`（工单实现：TaskManager、tasks/task_inputs/task_reports/task_rounds/task_report_deliveries 表、状态机、round 与 handover）
+- `superagent/packages/daemon/src/task-commands.mjs`（`/tasks` 观测命令）
+- `superagent/packages/daemon/src/connectors/protocol.mjs`（协议消息类型与校验）
+- `superagent/packages/daemon/src/actions/service.mjs`（ActionService：task_create 等工具的服务端、outbox 投递）
+- `superagent/packages/daemon/src/activity.mjs`（activity 事件目录与 usage 字段口径）
+- `superagent/docs/scheduler.md`（scheduler 三种模式与 Workers 完整说明）
+- `superagent/CONTEXT.md`（Core/Connector/Harness 术语边界）
+- `superagent/packages/daemon/test/external-connector-fixture.mjs`（官方最小 external connector 示例）
+- `bot/vikingbot/channels/openapi.py`（现平台实际对接的旧网关，含 `/chat`、`/sessions` 路由与 user_id 语义）
+
+1.3. 与上游 `volcengine/OpenViking` 最新 main 的差异（2026-11-30 以 GitHub API 核对）：
+- 1a. 上游 main 根目录**没有** `superagent/` 目录；四份依据文件在上游 main 均不存在（逐路径查询为 404）。
+- 1b. 上游同名分支 `feat/dingtalk-dws-group`、`feat/dingtalk-stream-connector` 亦无 `superagent/`。
+- 1c. `superagent/` 目前只存在于用户 fork 的上述两个分支。**不得声称 SuperAgent 已进入上游**；它在上游其他分支或独立仓库是否存在，未核实。
+- 1d. `bot/vikingbot/`（含 `channels/openapi.py`）在上游 main 与 fork 中均存在——这正是现平台接错的那套。
+- 1e. 结论：本设计只能锚定 fork 基线 commit；用户本机实际部署版本须联调前单独确认（见 6.1 第 1 步）。
+
+## 2. 现状错误清单
+
+以下每条落到文件与函数。为读代码可直接确认；为基于事实的判断，已标注。
+
+2.1. 对接对象错误：接的是旧 vikingbot，不是 SuperAgent。
+- `HttpVikaClient`（`src/main/java/com/auv/dep/service/vika/HttpVikaClient.java`）调用的全部路径是 `/bot/v1/health`、`/bot/v1/sessions`、`/bot/v1/chat`；`VikaClient.java` 的类注释自认对接面为 `bot/vikingbot/channels/openapi.py` 与 `openapi_models.py`。
+- 该文件属旧 vikingbot：其运行时是单个 Agent loop（`bot/vikingbot/agent/loop.py`）加会话管理（`bot/vikingbot/session/manager.py`），通读 `openapi.py` 只有 chat/session/feedback 路由，没有工单、没有 `task_create`、没有 worker 调度。
+- SuperAgent 的 Router–Worker 在另一个包里（`superagent/packages/daemon/`），现平台从未与之通信。
+
+2.2. 把同步 chat 当任务提交与成果认定。
+- `VikaDispatchServiceImpl.tryDispatch()`：建会话后同步调用 `vikaClient.chat(...)` 并阻塞到响应返回，随后 `VikaSyncServiceImpl.ingestChatResult()` 把 `ChatResponse.message` 当最终成果、把响应 `events` 中的 tool_call/tool_result/iteration 当执行轨迹落库，并直接把任务推进到「待审核」。
+- 原生工单是异步的：`queued → running / waiting → done|blocked|dropped|failed|stopped`，含 round（多轮请求）与报告结算（`tasks.mjs`、`scheduler.md` Workers 节）。同步请求-响应语义里没有排队、槽位（`WORKER_SLOTS = 3`）、追问等待、报告未送达重投这些概念，平台被迫在自己一侧把它们再造一遍（见 2.5）。
+
+2.3. 把 `user_id` 冒充独立 Worker 实例。
+- `VikaDispatchServiceImpl.tryDispatch()` 取员工的 `vikaInstance` 作为 `instance`，传给 `createSession(instance)` 与 `chat(sessionId, instance,...)`，即 `ChatRequest.user_id`。
+- 在 `openapi.py` 的 `create_session` 实现中，`user_id` 只是写进会话记录的一个归属字段，会话按调用方的 `principal_scope` 隔离；所有「实例」共用同一个 agent loop 与同一 workspace。它不是独立 Worker、不是独立 Runtime、没有独立调度与隔离。平台「一个员工 = 一个 Vika 实例」的模型在被接对象里根本不存在对应物。
+
+2.4. 平台自建 Router 与原生 Router 重复且互不知情。
+- `RouterServiceImpl.dispatch()` 在 Java 侧按技能 50 + 负载 30 + 绩效 20 打分选人、写 `assigneeId`、写派单理由留痕。
+- 原生侧派单者是 Router 主会话：它读每条输入，用 `task_create`（`trigger_ids` 为输入行的 `event=` 值）建单、用 `task_route` 把后续输入按 `owner`/`context` 路由（`workers.md`、`actions/service.mjs` 的 HANDLERS 表）。
+- 平台选出的人对 vikingbot 的执行没有任何约束力（chat 只认会话），两套「派单」只有一个是真的，另一个只是平台内部记账。
+
+2.5. 平台自建执行恢复与结果认定，是 #38/#39 的共同根源。
+- `VikaSyncServiceImpl.syncTask()` 定时/手动拉取会话详情，取「最后一条 assistant 回复」认定为当前执行成果并推进状态；`ingestChatResult()` 以任务状态作「状态门」防重复。
+- 这正是在平台侧重造 SuperAgent 已有的机制：原生侧结果认定是 worker 的 `task_report` 加 `task_report_deliveries` 的结算语义（报告被 Router 答复才算 settled，未答复会重投、不会丢也不会重发，见 `scheduler.md`「What the router sees」）。平台自创的状态门既挡不住旧回复污染（#38），也不是原子幂等（#39）。
+
+2.6. 绩效证据是代理猜测，未接原生遥测。
+- `ingestChatResult()` 落库的轨迹来自 chat 响应的事件计数；绩效侧再以步骤数等代理量估算（#43 所述）。
+- 原生侧有真实遥测：activity 事件 `task.created / task.reopened / task.turn_started / task.turn_completed（带 usage）/ task.reported / task.ended / task.handed_back / task.runtime_switched`（`scheduler.md` 末尾清单、`tasks.mjs` 中 `recordActivity` 调用点），且 activity 元数据保留 token 计数键 `input/cachedInput/output/reasoningTokens`（`activity.mjs` 的 COUNT_KEY）。平台一样都没接。
+
+2.7. 执行上下文靠拼消息文本冒充配置（与 #42 同根）。
+- `VikaDispatchServiceImpl.buildTaskMessage()` 把 `agent_task_context` 的执行上下文快照拼在任务文本最前面下发。在旧 chat 接口下这只是提示文本；在原生侧，worker 的 runtime/model/effort 由 worker settings（`/workers` 命令，`worker-settings.mjs`）决定，平台文本同样不能强制。哪些是平台约束、哪些是提示、哪些是原生设置，须按第 5.5 与第 7 节口径重新标注。
+
+2.8. 「会话即任务」的身份模型错误。
+- 平台以 `task.vika_session_id` 一对一绑定任务与 vikingbot 会话，`syncTask()` 依赖会话拉记录。
+- 原生模型是：事件（connector event）→ 工单（task，短编号 `t<N>`，`tasks.mjs` 的 `nextId()`）→ round（每轮请求）→ worker 内部 session（可丢失、可 handover 到另一 runtime 后从任务记录重建，平台不应持有）。平台要持有的只有工单编号与关联键（第 4 节）。
+
+2.9. 部署前提未核实：即便平台改接 connector，若用户实例的 scheduler 不是 `workers`（例如 runtime 为 Ark/DSH/OpenCode/Durable，这些 runtime 没有 worker 模式，`scheduler.md` 明示），Router 不会建工单，本设计的数据流不成立。联调第一步必须先确认（6.1）。
+
+## 3. 职责矩阵
+
+3.1. SuperAgent（Core + Router + Workers，`superagent/packages/daemon/`）负责：
+- 输入准入：事件校验、去重（`connector_events` 账本，`(instance, id)` 唯一）、inbox 排队。
+- 任务分解与派单：Router 主会话决策 `task_create`/`task_route`/`task_stop`；数字领导就是这个 Router 会话。
+- Worker 调度与执行：槽位、轮次、会话检查点、失败重试、runtime 配额耗尽时的 handover、任务目录管理。
+- 追问路由：`needs_user` 提问经 Router 转发到来源；答复按关联信号回到原工单同一 round 续跑。
+- 结果认定与投递：`task_report`、报告结算、outbox 幂等投递、freshness fence、bot 回复熔断等全部投递路径检查。
+- 观测产出：activity 事件流（任务生命周期与 usage）。
+
+3.2. OpenViking（上下文与记忆层）负责：
+- Core 唯一的 OV space：会话日志镜像、资源与记忆的读写（经 Core 的 `openviking_*` 工具）、偏好召回。
+- 平台不直接读写 OV；绩效与展示所需的执行证据走 3.1 的 activity 观测面，不走 OV。
+
+3.3. SSM 平台负责（保留并做实）：
+- 业务任务记录：平台任务的标题、内容、发起人、意向岗位、验收与结算状态（平台业务状态机与原生工单状态是两套，映射见 5.4）。
+- 用户与权限：空间主人账号、空间隔离、运营后台（已落地部分不变）。
+- 员工管理：数字员工档案（岗位、技能标签、启停、平台侧容量口径）。**注意**：员工是业务档案维度，不再等同于任何运行时实例（见待确认点 D1）。
+- 人工验收：原生结果回传后进入平台「待审核」，由空间主人验收/打回；打回产生新一轮输入事件（5.4）。
+- 绩效评估：五维模型与 QLExpress 结算保留，证据改接原生遥测（5.5）。
+- 可视化：会话首页、四看板、运营控制台，数据来源改为关联表与遥测落库。
+
+3.4. 平台明确不再自建（下线清单）：
+- 平台 Router 的选人打分（`RouterServiceImpl.dispatch()` 的技能/负载/绩效选人）——派单归原生 Router。平台如需表达「意向岗位」，只作为事件内容中的路由事实随任务发出，不声称已派给某 worker。
+- 平台侧执行状态推进与同步回收认果（`VikaSyncServiceImpl.syncTask()` 的拉会话认果、状态门）——结果认定归原生报告结算。
+- 员工 ↔ vikingbot 会话的一对一绑定（`vika_session_id` 语义）——改为事件/工单关联键（第 4 节）。
+- 同步 chat 下发通道（`HttpVikaClient` 的 `/bot/v1/chat`）——保留为回退通道，迁移完成后标 deprecated（第 8 节）。
+
+3.5. 前提：目标实例须 `agents[].scheduler = "workers"`（`config.json`，或环境变量 `OV_SUPERAGENT_SCHEDULER`，启动时读一次）。setup 对 Pi/Codex/TraeX/Claude Code 运行时默认写 `workers`，其他 runtime 默认 `legacy`；Durable/OpenCode/Ark 无 worker 模式（`scheduler.md`）。
+
+## 4. 关联键设计
+
+4.1. 平台 → 原生（提交方向），键由平台 connector 生成并全程持有：
+- connector `instance`：external connector 的 id（在 `config.json` 的 `externalConnectors[].id`，须与 connector 的 `spec` 中 `name` 一致；不得用保留名 lark/weixin/email/telegram/slack/qq/onebot/dingtalk/timer）。本文以 `dep` 为例，最终值待确认（D5）。
+- 事件 `id`：确定性生成，格式建议 `dep-task-<平台任务ID>-a<尝试序号>`。同一尝试的传输重试必须复用同一 id（Core 按 `(instance, id)` 去重，`connector_events` 唯一约束）；新一轮（打回、追问答复、补充要求）必须用新 id 并递增尝试序号或用独立后缀。**禁止每次投递生成新 UUID**（`connector-protocol.md` 对事件 id 的明确要求）。
+- 事件 `subject`：`{ "type": "platform_task", "id": "<平台任务ID>"}`。subject 标识「这件事」，同一平台任务的提交、答复、打回事件共用同一 subject；freshness fence 的作用域对非 chat 事件正是 `(instance, subject.type, subject.id)`。
+- 事件 `reply_route`：`{ "action": "message.reply", "input": { "message_id": "<平台任务ID>:a<尝试序号>"}}`。reply_route 可以挂在非 chat 事件上（`connector-protocol.md` 明示，如 issue.comment 的先例），Core 会在该事件的 instance 上以「input + markdown 正文」调用该 action——这是结果回到 connector 的通道。`message_id` 的值由平台自定，是结果回传时最可靠的关联凭据。
+- 事件内容：`content.title` 放任务标题，`content.text` 放任务全文与平台侧路由事实（如意向岗位，仅作事实陈述）。
+
+4.2. 原生 → 平台（回传方向），三路互相校验：
+- 1a. 结果回传：worker 报告经 Router 以 `reply_message` 投递，Core 经 outbox 向 connector 发 `action` REQUEST（`payload.name = message.reply`，`payload.input` 含 4.1 的 reply_route input 与 `idempotency_key`，正文为 worker 草稿原文，Router 不改写）。connector 收到后按 `input.message_id` 解析平台任务与尝试序号，转发平台后端落库。`idempotency_key` 由 Core 按（决策事件 `(instance, event_id)`、目标、规范化 payload）派生，connector 与平台后端都应以它做接收去重；结果为 UNCERTAIN 的投递只在 action 声明 `idempotent: true` 时才会被 Core 以同键重试，平台 connector 应在 manifest 中如实声明（其对平台后端的转发可做成幂等，故可声明 true，此点联调时验证）。
+- 1b. 工单号回读：activity 中 `task.created` 的 metadata 带工单号与触发输入的 inbound seq；平台后端轮询 `/api/activity`（5.6）时按 seq/event 关联出原生工单号 `t<N>`，写入平台任务的关联字段（新增 `vika_task_id`、`vika_event_id`、`vika_round`，见 8.2）。工单号是后续 `/tasks` 人工核查与状态对账的凭据。
+- 1c. 状态对账：以 activity 的 `task.*` 事件为准绳对账（5.5），结果回传（1a）为主通道，activity 为校验与补偿通道。两者冲突时以工单终态事件（`task.ended` / 报告结算）为准，并记录差异留痕（口径待实现 Issue 细化）。
+
+4.3. 追问（worker 提问 → 人答复）的关联：
+- worker 以 `needs_user` 报告提问时，工单进入 `waiting`，提问经同一回传通道到达平台（回传正文即问题，关联键同 4.2-1a）。
+- 人答复时，connector 发新 EVENT：新事件 id（如 `dep-task-<ID>-q<序号>`）、同一 subject、同一 conversation 语义（如采用 chat 形态则 `message.parent_id` 指向提问消息的 id——connector 在投递提问时由 Core 返回并自存的 message_id）。
+- 原生侧关联信号强度有明确实现：`tasks.mjs` 的 `candidatesFor()` 对「回复了工单消息的输入」权重最高（replies to its message = 5），其次同 thread（4）、正等待此人（4）；`taskForMessage()` 能由消息 id 反查工单。
+- 答复能否被 Router 正确 `task_route` 为 `owner` 输入仍是 Router 的模型决策，平台能做的是把关联信号给足（同 subject、同 conversation、parent_id 精确指向），不能协议级保证。此点列入联调验收（6.1 第 5 步）。
+
+4.4. 重复事件处理：
+- 同 `(instance, id)` 的事件重发被 Core 去重，重复事件产生 `message.duplicate` activity，不重复建单；`task_create` 还会拒绝「已被某个 live 工单作为请求持有的输入行」。
+- 平台 connector 因此可以安全地做至少一次投递：本地持久化待发事件，未观测到 `task.created`（或 `connector.event_received`）前以同 id 重发；观测确认手段见 5.3 的 ACK 口径。
+
+## 5. 接入方案评估：External Connector 0.2
+
+5.1. 形态（`external-connector.md`、`connector-protocol.md`）：
+- connector 是一个独立程序，由 Core 以子进程方式拉起（`command` 为绝对路径，`shell: false`，凭据放程序自身状态、不进 `config.json` 与 args），stdin/stdout 走 NDJSON 协议 0.2，日志走 stderr。
+- 生命周期由 Core 管理：`spec → check → start → action → pause → stop`；进程异常退出或 check/start 失败时 Core 以退避（5s、15s、1min、之后每 5min）自动重启，30 秒稳定运行视为恢复。
+- Core 侧配置：在实例 `config.json` 加 `externalConnectors: [{ id, command, args, prompt}]` 并把 id 列入 `connectors`，重启实例生效。`prompt` 是只给该 connector 的模型规则文件（≤16384 字符展示给模型），是平台写「本来源事件一律建单」等路由规则的位置（见 5.2 的限定）。
+- 边界：external connector 不能充当 Ark/Volc runtime 通向 Core 工具的路径（`external-connector.md` 明示）。
+
+5.2. 事件输入：支持，但有两条限定。
+- EVENT 信封字段完备：`id`（必填、稳定）、`connector`、`instance`、`kind`（chat 特殊值之外为自由字符串）、`occurred_at`、`subject{type,id}`（必填）、`actor`、`content{title,text,attachments}`，chat 事件另有 conversation/message/reply_route。非 chat 事件同样能唤醒 agent 并进入 runtime 输入（通用输入行保留 source/instance/kind/event/subject 语义）。
+- 限定一：是否生成工单由 Router 决策，不是确定性 API。`workers.md` 的规则是「快速问答 Router 自己答，其余一律先 task_create」，平台任务属后者，但这是模型规程而非协议保证；平台应在 connector 的 `prompt` 文件中写明本来源 `platform_task` 事件一律建单，并把任务全文放在事件内容里供 worker 直接读取（task_create 的规程是 worker 读原始输入，Router 只给标题与 ≤30 词路由事实）。
+- 限定二：事件形态有两种可选（chat 形态 vs 非 chat subject 事件），对 Router 决策稳定性的影响不同，须联调对比后定（待确认点 D2）。
+
+5.3. ACK：协议层无 ACK，这是必须如实写清的边界。
+- 协议消息类型只有 SPEC/REQUEST/RESULT/EVENT/STATUS（`connectors/protocol.mjs` 的 MESSAGE_TYPES），没有 ACK 类型；`connector-protocol.md` 明言：「The generic event contract does not provide an inbound ACK/replay guarantee. Connector cursor durability and Core acknowledgement are separate work」。
+- 个别内置 connector 的 checkpoint 是对它自己 provider 的确认（如 DingTalk Stream 先把事件落 `state.sqlite3` 再确认其回调），不是 Core 对 connector 的确认，不得混淆。
+- 平台口径：提交确认 = 观测确认。connector 发出事件后，平台后端在 `/api/activity` 中观测到对应 `connector.event_received` / `task.created`（或重复时的 `message.duplicate`）即视为已被 Core 接受；超时未观测到则以同 id 重发（去重保证安全，4.4）。这是最终一致口径，不是协议级 exactly-once，报告与 README 须如实表述。
+
+5.4. 状态映射表（原生工单状态/报告状态 → 平台业务状态）：
+平台业务状态机保留（待派发→待接单→执行中→待审核→已完成），按下表由原生侧驱动；新增两个平台状态以承接原生语义（待答复、执行受阻），是否新增待确认（D3）。
+
+| 原生侧 | 含义（源码） | 平台业务状态 | 平台动作 |
+|---|---|---|---|
+| （事件已发、未观测到 task.created） | 已提交待 Router 决策 | 待派发 | 观测确认后推进 |
+| task `queued` | 等 worker 槽位（槽位共 3 + 1 跟进预留） | 待接单 | — |
+| task `running` | worker 正在某一轮执行 | 执行中 | 记录 turn_started 时间 |
+| 报告 `progress` | worker 中间进展（task_reports，state=progress） | 执行中 | 落 task_step 留痕，不推进状态 |
+| task `waiting`（报告 `needs_user`） | worker 提了一个问题，等人答复，同 round 续跑 | 待答复（新增） | 问题回传展示，答复走 4.3 |
+| task `done`（报告 `done`） | 本轮完成，草稿经 Router 投递 | 待审核 | 产出落库，等人工验收 |
+| task `blocked`（报告 `blocked`） | 缺权限/前置条件，本轮结束；清除障碍的输入会重开一轮 | 执行受阻（新增） | 展示受阻原因，处理后发新事件重开 |
+| task `failed`（报告 `failed`） | 本轮失败结束；后续同工单输入可重开一轮 | 待审核前置的「执行失败」标记（不新增状态，落留痕并置待人工处置） | 由人决定重试（新事件）或关闭 |
+| task `dropped`（报告 `dropped`） | worker 判定无需处理 | 已关闭（无需处理） | 记录理由，不结算或按规则结算待定 |
+| task `stopped` | 被 requester/owner 以 task_stop 停止，不可再 route | 已停止 | 平台侧停止动作的回执对齐 |
+| 新 round 打开（`task.reopened`） | 已结束工单收到 owner 输入，重开一轮 | 回到执行中，尝试序号 +1 | 对应平台「打回重做」「验收后追加要求」 |
+
+补充事实：round 是原生的「执行尝试」单位——打回与追问答复在原生侧都表现为 round 的推进或同 round 续跑，平台的 attempt 概念应直接对齐 round（见 7.1 对 #38 的评估）。worker 换 runtime 的 handover 不改变工单状态，只产生 `task.runtime_switched` 遥测。
+
+5.5. 结果、Worker 状态与绩效证据的可靠获取方式：
+- 结果正文：只认 4.2-1a 的回传通道（worker 草稿原文）。activity 与 `/tasks` 只作校验，不作正文来源。
+- Worker/工单状态：以 activity 的 `task.*` 事件序列为准（`task.created/turn_started/turn_completed/reported/ended/reopened/handed_back/runtime_switched`）；人工核查可用 `/tasks` 与 `/tasks t<N>`（owner 私聊命令，Core 不经模型直接回答，`task-commands.mjs`）。
+- 绩效遥测（替代现代理口径，回应 #43）：每工单的轮次数（`tasks.turns`，经 activity turn 事件计数）、每轮起止时间（turn_started/turn_completed 的时间戳）、token usage（turn_completed 的 usage 元数据，键口径见 `activity.mjs` COUNT_KEY）、runtime/model（`task.runtime_switched` 与工单记录）、报告状态序列（done/needs_user/blocked/failed 的出现与次数）。执行耗时与人工审核等待自此可分开：执行耗时 = turn 时间段之和，等待 = 报告到达平台至验收动作的平台侧时间。
+- activity 的留存与清理策略（保留多久、是否轮转）未在所读代码中确认；平台应把遥测及时转存自己的库，不依赖 daemon 长期留存。此点联调时观察确认。
+
+5.6. 现有 HTTP 观测接口的能力边界（`http-api.mjs`，单列）：
+- 定位：文件头注释自述「Local-only observation surface… nothing here can reach the inbound pipe or the model」。
+- 硬限制：仅 GET；仅 loopback 主机（127.0.0.1/localhost/::1）；同源校验（无 Origin 头时只校验 Host 为 loopback，故同机服务端程序可调，浏览器跨源不行）；非 GET 返回 405，未知路径 404。
+- 端点仅三个：`GET /api/activity`（参数 limit ≤100、before/after 游标、epoch；返回 generatedAt、service{ready, subscriber, uptimeSeconds, activeTurns}、overview、sessions、activities、nextCursor、hasNewer）、`GET /health`、`GET /ready`。
+- 能做：轮询 activity 做状态对账与遥测采集（5.5）、健康探活。
+- 不能做：提交任务、确认事件、停止工单、改任何状态、远程（非同机）访问、推送订阅（只能轮询）。
+- 部署含义：平台后端必须与 daemon 同机部署，或在同机放一个采集转发进程；这是新架构的硬部署约束，须写进报告。
+
+5.7. 方案结论：External Connector 0.2 覆盖事件输入、消息回传、工单关联、观测四项需求；ACK 只有观测确认口径（5.3），建单只有规程+prompt 约束口径（5.2），两点如实标注后，方案成立，作为唯一推荐接入方式。不存在第二候选：daemon 没有任何 HTTP 任务提交接口，旧 vikingbot chat 已证为错误对象（第 2 节）。
+
+## 6. 最小真实联调方案
+
+6.0. 说明：以下步骤须在用户本机（其部署了 Vika 且可用 Codex CLI 跑 GPT 额度的机器）执行。沙箱环境无法连接用户本机 Vika，**本设计未执行其中任何一步**；每步写明通过标准，执行后把结果回填 Issue #57。
+
+6.1. 步骤清单：
+- 步骤 1 前置核对：记录本机 OVSA 的安装来源与版本/commit；打开实例 `config.json` 确认 `agents[].scheduler == "workers"` 且 runtime 属 Pi/Codex/TraeX/Claude Code。通过标准：两项确认并记录；若 scheduler 非 workers，先改配置重启实例再继续（此动作只改用户本机配置，不改 Vika 代码）。
+- 步骤 2 最小 connector：照 `test/external-connector-fixture.mjs` 的形态写一个最小 connector 程序（Node 单文件即可）：实现 spec（声明 events + actions，actions 含 message.reply 与 message.send，content 为 markdown）/check（报告 owner）/start；start 后从一个本地待发文件读一条平台任务，按 4.1 生成 EVENT 发出；收到 action REQUEST 时把 payload 打印并落文件，回 RESULT 带自生成 message_id。在 `config.json` 注册 `externalConnectors`（id 待 D5 定），重启实例。通过标准：daemon 日志/activity 显示 connector 通过 check/start，事件被接受（出现 `connector.event_received`）。
+- 步骤 3 建单与执行：发一条明确需要动手的任务（如「在任务目录写一个 hello.txt 并说明内容」）。通过标准：activity 出现 `task.created`（记下工单号 `t<N>` 与 inbound seq）；`/tasks` 能看到该工单由 queued→running；worker 在其任务目录产生约定产出。
+- 步骤 4 结果回传：等工单 done。通过标准：connector 收到 `message.reply` 的 action REQUEST，payload.input.message_id 与 4.1 设定值一致、正文为 worker 草稿、`idempotency_key` 存在；connector 落文件即视为平台收到结果（本步不接平台后端，先证通道）。
+- 步骤 5 追问验证：发一条必然需要澄清的任务（如「把上次那个文件改一下」，不给路径），等 worker 提问（工单 waiting，问题经回传到达 connector）。以 4.3 的关联方式发答复事件。通过标准：答复被 route 进同一工单、同一 round 续跑并最终 done；若被建成新工单或无人处理，记录现象，作为 D2（事件形态）的定案依据。
+- 步骤 6 重复事件验证：把步骤 3 的事件以完全相同的 `(instance, id)` 重发一次。通过标准：activity 出现 `message.duplicate` 或工单侧无变化，不产生第二个工单、结果不重复回传。
+- 步骤 7 重启恢复验证：在工单 running 或 waiting 时重启 daemon，再发答复或等其完成。通过标准：工单与待投递报告不丢（SQLite 持久化口径，`scheduler.md` Interplay 节），报告至多投递一次。
+- 步骤 8 观测对账：全程轮询 `GET /api/activity?after=<游标>`。通过标准：`task.*` 事件序列与工单实际状态一致，turn_completed 带 usage；记录 activity 单页上限与游标行为，作为平台轮询实现的依据。
+
+6.2. 联调产出：每步的通过/失败与证据（activity 片段、工单号、回传 payload 样本）回填 #57；D2、D5 依据步骤 5、6 的结果定案；之后再拆实现 Issue（第 8 节只是迁移设计，不替代实现拆分）。
+
+## 7. 对 #38–#43 的影响评估
+
+原则：本节只给建议，不在本任务内改动这些 Issue 的状态；由用户确认后执行。
+
+7.1. #38（转交/打回未重新执行、旧会话污染）——建议：**缩小并按新边界重写后保留**。
+- 原验收中「清理旧 vikaSessionId、向新负责人下发」随旧通道下线而作废：原生侧没有「平台指定负责人 session」的概念。
+- 问题的新形态：平台的转交/打回 = 向同一 subject 发新事件，触发原生 round 推进（重开一轮）或同工单续跑；旧轮结果污染由原生 round 与报告结算语义处理（每轮报告只结算本轮，`task_rounds` 各轮 origin 独立）。
+- 平台侧仍需保留的实质工作：业务状态推进必须按（平台任务， 原生 round）校验，迟到的旧 round 回传不得推进当前状态——这是 #38 验收精神在新架构下的对应物，工作量显著小于原 attempt 模型自建方案。
+
+7.2. #39（回流重复落库与部分提交）——建议：**缩小后保留**。
+- 原「状态门」方案作废。新回流通道自带 Core outbox 幂等键（4.2-1a），平台侧只需：按 `idempotency_key`（及事件 id）接收去重 + 落库短事务（步骤/留言/状态一次提交）。
+- 原验收「同一最终回复只落库一次」「中途异常重试后无重复」保留且更容易达成；「已失效执行尝试不得推进状态」并入 7.1 的 round 校验。
+
+7.3. #40（转交覆盖配置快照、每日计数丢失）——建议：**保留，范围不变**。
+- 这是平台内部数据建模问题（分配记录应追加保存、当前快照与历史分离），与接入架构正交，新架构不消除它。
+- 唯一衔接点：快照中「下发给 Vika 的执行上下文」部分随 7.4 处理；计数与可追溯验收照原 Issue 执行。
+
+7.4. #42（配置声明 vs Runtime 实际生效）——建议：**保留并升格为新架构的正式口径**。
+- 新架构把三类分得更清：平台约束（平台自己的启停/容量/验收规则，平台执行）；给模型的提示（事件内容、connector prompt、任务文本，Router/worker 参考但不强制）；原生设置（worker 的 runtime/model/effort 由 OVSA 侧 `/workers` 与 worker settings 决定，平台只读展示，不得声称可配）。
+- 「user_id 不等于独立实例」的表述错误随第 2.3 一并纠正到 README 与页面文案；原验收第一条（表述准确）保留，第二条（实现 Runtime 配置）在新架构下改为「不支持的项明确标注」，不追求平台侧强制。
+
+7.5. #41（Router 技能匹配 contains 误命中）——建议：**作废，待用户确认后关闭**。
+- 平台 Router 选人整体下线（3.4）后，该函数的调用方消失，缺陷随代码删除而消除；在其存续的迁移期（第 8 节阶段 0–2），该 bug 只影响旧链路的派单理由文案，不影响新链路。
+- 若用户希望迁移期也修，可降为 P3 小修单独处理；默认建议随 Router 下线关闭并在 Issue 中注明原因。
+
+7.6. #43（绩效证据：真实遥测 vs 代理评分）——建议：**保留，数据源按 5.5 切换**。
+- 五维模型与 QLExpress 框架不变；成本维改用 turn usage（token）、效率维改用 turn 时间段与审核等待分离、合规维不再以转交次数充数（转交在新架构下是 round 推进，属正常机制）。
+- 原三条验收全部保留且在新数据源下才真正可达；历史已结算记录不回溯重算，照原 Issue 口径。
+
+## 8. 旧接口迁移与回退方案
+
+8.1. 迁移分期（每期独立 Issue/PR，此处只定顺序与开关）：
+- 阶段 0（现状冻结）：旧链路（`vika.enabled/base-url/api-key/sync-interval-seconds`，`HttpVikaClient`）行为不变；新增配置 `vika.mode = legacy-chat | connector`，默认 `legacy-chat`。
+- 阶段 1（通道建成）：交付 platform connector 程序（随仓库分发，部署形态待 D5）与平台后端接收端（回传落库 + activity 轮询对账 + 关联字段写入）；仅在 `vika.mode=connector` 且任务无旧会话时走新通道。
+- 阶段 2（灰度切换）：新任务默认走 connector；存量带 `vika_session_id` 的未完任务继续由旧 `scheduledSync` 回收至结束；两通道的结果落库都带来源标记，对账期保留。
+- 阶段 3（下线）：平台 Router 选人改为意向标注（或整体删除，依 7.5 确认结果）；`HttpVikaClient` 与 `VikaSyncServiceImpl.syncTask()` 标 deprecated 并在一个版本后删除；README 与报告口径切换到第 3、5 节表述。
+
+8.2. 数据迁移：平台任务表新增可空字段 `vika_task_id`（原生工单号）、`vika_event_id`（最近一次提交事件 id）、`vika_round`（原生 round);`vika_session_id` 保留只读至存量任务清空。新增字段可空，旧库平滑升级（沿用现有 DatabaseInitializer 补列机制）。
+
+8.3. 回退：任一阶段把 `vika.mode` 切回 `legacy-chat` 即恢复旧行为，新通道落库数据不影响旧通道读取；connector 进程可独立停用（从实例 `config.json` 移除 `externalConnectors` 并重启实例），平台其余功能（未绑定/未启用 Vika 时的平台内流转）不受影响。
+
+## 9. 待用户确认的设计决策点
+
+- D1 员工模型映射：推荐「单 SuperAgent 实例 + 岗位标签」——一个空间主人对应一个 OVSA 实例（一个 Router 即数字领导），平台员工是业务档案与绩效归属维度，任务的意向岗位随事件内容发出；备选「每员工一个 OVSA 实例」隔离最强但部署与运维成本高、与单机部署现实不符。请确认采用推荐口径，或指定备选。
+- D2 平台任务事件形态：chat 形态（message.created + p2p conversation + message/parent_id 关联）还是非 chat subject 事件（kind 自定义 + reply_route）。前者与 Router 规程贴合度高，后者语义更干净；建议按 6.1 步骤 5 的联调结果定案，请确认「先联调后定案」这一安排。
+- D3 是否新增平台状态「待答复」「执行受阻」：原生 waiting/blocked 在现平台五态里无对应；建议新增（看板与会话页各加一个状态徽标）。请确认。
+- D4 绩效归属口径：执行 worker 在原生侧不具名，绩效只能归属到平台任务的意向岗位/发起通道，而非某个具名 worker。请确认接受这一口径（它决定绩效看板的表述方式）。
+- D5 connector 进程形态与 id：建议独立 Node 单文件程序随仓库 `tools/` 分发，id 用 `dep`；备选 Java 可执行 jar（由 Core 以 command 拉起，启动慢但技术栈统一）。请确认形态与 id。
+- D6 #41 的处置：建议随平台 Router 下线关闭（7.5）。请确认。
+- D7 部署同机约束：新架构要求平台后端与 daemon 同机（或同机采集进程），且 `/api/activity` 只能轮询。请确认演示与交付环境接受同机部署。
+
+## 附：本文事实来源索引
+
+- 协议与生命周期、事件信封、去重键、reply_route、无 ACK 声明、outbox 幂等：`superagent/docs/connector-protocol.md`；消息类型集合：`superagent/packages/daemon/src/connectors/protocol.mjs`。
+- External Connector 配置与限制：`superagent/docs/external-connector.md`；最小实现样本：`superagent/packages/daemon/test/external-connector-fixture.mjs`。
+- Router 规程、task_create/task_route 语义、报告转述规则：`superagent/packages/daemon/agent/workers.md`。
+- 工单表结构、状态集合、round、handover、关联字段（origin_event/origin_instance/origin_seq）、短编号生成：`superagent/packages/daemon/src/tasks.mjs`。
+- scheduler 三模式、workers 前提、activity 事件目录、报告结算语义：`superagent/docs/scheduler.md`。
+- HTTP 观测面端点与限制：`superagent/packages/daemon/src/http-api.mjs`。
+- activity 中 task.* 定义与 token 键口径：`superagent/packages/daemon/src/activity.mjs`。
+- 旧网关路由与 user_id 语义：`bot/vikingbot/channels/openapi.py`。
+- 平台现状：`src/main/java/com/auv/dep/service/vika/`（HttpVikaClient、VikaDispatchServiceImpl、VikaSyncServiceImpl、VikaProperties）、`src/main/java/com/auv/dep/service/impl/RouterServiceImpl.java`。
