@@ -1,0 +1,7 @@
+# Direct dependencies, pinned to the versions verified for Issue #74 phase 1.
+# Full transitive freeze (as installed and tested) is in requirements-freeze.txt.
+deepeval==4.3.6
+fastapi==0.165.0
+uvicorn==0.55.0
+httpx==0.29.0
+pytest==9.2.0
