@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -28,7 +29,7 @@
 <main class="main">
   <div class="topbar">
     <div><h2>空间管理</h2></div>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <div class="panel rv">
     <table><thead><tr><th>空间主人</th><th>账号</th><th>数字员工</th><th>任务数</th><th>最近活跃</th><th>账号状态</th></tr></thead>
@@ -39,9 +40,9 @@
 const CTX = "${ctx}";
 fetch(CTX + "/api/ops/spaces").then(r => r.json()).then(res => {
   spaceBody.innerHTML = res.data.map(s =>
-    `<tr><td>${s.ownerName ?? "—"}</td><td>${s.ownerUsername}</td><td>${s.employeeCount}</td>` +
-    `<td>${s.taskCount}</td><td>${s.lastActiveTime ?? "—"}</td>` +
-    `<td><span class="tag ${s.accountStatus === "启用" ? "t-done" : "t-pending"}">${s.accountStatus}</span></td></tr>`).join("")
+    `<tr><td>\${esc(s.ownerName ?? "—")}</td><td>\${esc(s.ownerUsername)}</td><td>\${esc(s.employeeCount)}</td>` +
+    `<td>\${esc(s.taskCount)}</td><td>\${esc(s.lastActiveTime ?? "—")}</td>` +
+    `<td><span class="tag \${esc(s.accountStatus === "启用" ? "t-done" : "t-pending")}">\${esc(s.accountStatus)}</span></td></tr>`).join("")
     || '<tr><td colspan="6">暂无空间</td></tr>';
   reveal(document);
 });

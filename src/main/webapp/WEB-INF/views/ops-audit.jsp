@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -28,7 +29,7 @@
 <main class="main">
   <div class="topbar">
     <div><h2>审计日志</h2></div>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <div class="panel rv">
     <table><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
@@ -39,8 +40,8 @@
 const CTX = "${ctx}";
 fetch(CTX + "/api/ops/audit").then(r => r.json()).then(res => {
   auditBody.innerHTML = res.data.map(a =>
-    `<tr><td>${a.createTime ?? "—"}</td><td>${a.operator}</td><td>${a.action}</td>` +
-    `<td>${a.target ?? "—"}</td><td>${a.result ?? "—"}</td></tr>`).join("")
+    `<tr><td>\${esc(a.createTime ?? "—")}</td><td>\${esc(a.operator)}</td><td>\${esc(a.action)}</td>` +
+    `<td>\${esc(a.target ?? "—")}</td><td>\${esc(a.result ?? "—")}</td></tr>`).join("")
     || '<tr><td colspan="5">暂无审计记录</td></tr>';
   reveal(document);
 });

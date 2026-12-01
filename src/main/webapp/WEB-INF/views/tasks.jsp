@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -31,7 +32,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>任务协作</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="panel rv"><h3>发布任务</h3>
     <form class="pub" id="pubForm">
       <div class="field"><label>标题</label><input id="pTitle" required></div>
@@ -54,17 +55,17 @@ const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", 
 let cur = "全部", tasks = [], agents = [];
 function renderFilters() {
   filters.innerHTML = STATUSES.map(s =>
-    `<button class="\${s === cur ? "on" : ""}" onclick="cur='\${s}';renderFilters();render()">\${s}</button>`).join("");
+    `<button class="\${esc(s === cur ? "on" : "")}" onclick="cur='\${s}';renderFilters();render()">\${s}</button>`).join("");
 }
 function render() {
   const rows = tasks.filter(t => cur === "全部" || t.status === cur);
   taskBody.innerHTML = rows.map(t =>
-    `<tr><td><a class="link" href="${ctx}/task/detail/\${t.id}">\${t.title}</a></td><td>\${t.priority}</td>` +
-    `<td>\${t.assigneeName ?? "待 Router 派单"}</td><td><span class="tag \${STATUS_CLASS[t.status]}">\${t.status}</span></td>` +
-    `<td>\${t.deadline ?? "—"}</td><td>\${t.score ?? "—"}</td>` +
-    `<td>\${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-\${t.id}">\${agents.map(a => `<option value="\${a.employee.id}">\${a.employee.name}</option>`).join("")}</select>
-      <button class="mini" onclick="assignTask(\${t.id})"><i data-lucide="send"></i>指派</button>
-      <button class="mini" onclick="dispatch(\${t.id})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
+    `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(t.id)}">\${esc(t.title)}</a></td><td>\${esc(t.priority)}</td>` +
+    `<td>\${esc(t.assigneeName ?? "待 Router 派单")}</td><td><span class="tag \${esc(STATUS_CLASS[t.status])}">\${esc(t.status)}</span></td>` +
+    `<td>\${esc(t.deadline ?? "—")}</td><td>\${esc(t.score ?? "—")}</td>` +
+    `<td>\${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-\${esc(t.id)}">\${agents.map(a => `<option value="\${esc(a.employee.id)}">\${esc(a.employee.name)}</option>`).join("")}</select>
+      <button class="mini" onclick="assignTask(\${esc(t.id)})"><i data-lucide="send"></i>指派</button>
+      <button class="mini" onclick="dispatch(\${esc(t.id)})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
     `<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
 }
 function load() {

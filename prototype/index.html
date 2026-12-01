@@ -97,8 +97,8 @@ function loadDash() {
   countUp(cEmp, s.employeeCount); countUp(cTask, s.taskCount);
   countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore);
   recentBody.innerHTML = s.recentTasks.map(x =>
-    `<tr><td><a class="link" href="task-detail.html?id=${x.id}">${x.title}</a></td><td>${x.employeeName}</td>` +
-    `<td><span class="tag ${STATUS_CLASS[x.status]}">${x.status}</span></td><td>${x.score ?? "—"}</td></tr>`).join("");
+    `<tr><td><a class="link" href="task-detail.html?id=${esc(x.id)}">${esc(x.title)}</a></td><td>${esc(x.employeeName)}</td>` +
+    `<td><span class="tag ${esc(STATUS_CLASS[x.status])}">${esc(x.status)}</span></td><td>${esc(x.score ?? "—")}</td></tr>`).join("");
   const sk = document.getElementById("skelStatus"); if (sk) sk.remove();
   if (!statusChart) statusChart = safeChart(document.getElementById("chartStatus"), {});
   if (statusChart) statusChart.setOption({
