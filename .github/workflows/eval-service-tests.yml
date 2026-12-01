@@ -1,0 +1,39 @@
+name: eval-service tests
+
+# Independent pytest CI for the DeepEval evaluation service (Issue #74).
+# Scope is deliberately narrow: only the eval-service test suite runs here.
+# The real LLM-as-Judge tests (tests/test_judge_real.py) stay BLOCKED in CI:
+# no OPENAI_API_KEY is provided, so they skip with an explicit reason and
+# are never reported as passed.
+
+on:
+  pull_request:
+    paths:
+      - "eval-service/**"
+      - ".github/workflows/eval-service-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "eval-service/**"
+      - ".github/workflows/eval-service-tests.yml"
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: eval-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: eval-service/requirements-freeze.txt
+      - name: Install pinned dependencies
+        run: pip install -r requirements-freeze.txt
+      - name: Run pytest (judge group skips as BLOCKED without credentials)
+        env:
+          DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+          OPENAI_API_KEY: ""
+        run: python -m pytest tests -q
