@@ -23,8 +23,33 @@ public class UserServiceImpl implements UserService {
             return null;
         }
         SysUser user = sysUserMapper.findByUsername(username.trim());
-        if (user == null || !user.getPassword().equals(password)) {
+        if (user == null) {
             return null;
+        }
+        // 密码校验（Issue #47）：哈希行走 PBKDF2 校验；存量明文行比对成功后透明升级为哈希。
+        // 严格格式判定（PR #76 CR）：以 pbkdf2$ 开头但格式不合法的存量值按明文处理，不锁死账号。
+        String stored = user.getPassword();
+        if (com.auv.dep.common.PasswordHasher.isHashed(stored)) {
+            if (!com.auv.dep.common.PasswordHasher.verify(password, stored)) {
+                return null;
+            }
+        } else {
+            if (stored == null || !stored.equals(password)) {
+                return null;
+            }
+            // 透明升级走 CAS（PR #76 CR）：WHERE 带旧值条件。若读到旧明文之后运营已重置密码，
+            // 存储值已变、CAS 命中 0 行，此时重新读取并以最新存储值验证本次口令——
+            // 验证通过才继续登录（例如重置恰好设为同一口令），否则拒绝，绝不覆盖新哈希。
+            int rows = sysUserMapper.updatePasswordCas(user.getId(), stored,
+                    com.auv.dep.common.PasswordHasher.hash(password));
+            if (rows == 0) {
+                SysUser fresh = sysUserMapper.findByUsername(user.getUsername());
+                if (fresh == null
+                        || !com.auv.dep.common.PasswordHasher.matches(password, fresh.getPassword())) {
+                    return null;
+                }
+                user = fresh;
+            }
         }
         // 停用拦截（Issue #30）：运营停用的账号即使密码正确也不可登录
         if (SysUser.STATUS_DISABLED.equals(user.getStatus())) {
@@ -72,7 +97,7 @@ public class UserServiceImpl implements UserService {
         }
         SysUser user = new SysUser();
         user.setUsername(name);
-        user.setPassword(password);
+        user.setPassword(com.auv.dep.common.PasswordHasher.hash(password)); // 哈希入库（Issue #47）
         user.setRealName(realName == null || realName.trim().isEmpty() ? name : realName.trim());
         user.setRole("主管");
         user.setAccountType(SysUser.TYPE_OWNER);

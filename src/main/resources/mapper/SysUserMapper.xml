@@ -41,6 +41,11 @@
                pwd_version = IFNULL(pwd_version, 0) + 1 WHERE id = #{id}
     </update>
 
+    <!-- CAS 更新（PR #76 CR）：WHERE 带旧值条件，与运营重置并发时旧值不匹配即 0 行，调用方重读验证 -->
+    <update id="updatePasswordCas">
+        UPDATE sys_user SET password = #{password} WHERE id = #{id} AND password = #{expectedPassword}
+    </update>
+
     <select id="countAll" resultType="int">
         SELECT COUNT(*) FROM sys_user
     </select>

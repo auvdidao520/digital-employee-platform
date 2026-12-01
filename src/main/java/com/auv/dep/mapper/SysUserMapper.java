@@ -22,6 +22,15 @@ public interface SysUserMapper {
     /** 重置密码为默认值并置须改密标记（Issue #30） */
     int resetPassword(@Param("id") Integer id, @Param("password") String password);
 
+    /**
+     * CAS 更新密码列（Issue #47，PR #76 CR 修订）：仅当当前存储值仍等于 expectedPassword 时才写入。
+     * 透明升级/启动迁移都走此入口——若期间运营已重置密码（存储值已变），更新行数为 0，
+     * 调用方据此重新读取并验证，杜绝旧明文登录覆盖新哈希的竞态。
+     */
+    int updatePasswordCas(@Param("id") Integer id,
+                          @Param("expectedPassword") String expectedPassword,
+                          @Param("password") String password);
+
     int countAll();
 
     int countByAccountType(@Param("accountType") String accountType);
