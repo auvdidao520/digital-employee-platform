@@ -1,0 +1,4 @@
+{"scenario":"S8-pause","step":"pause ok","ok":true,"detail":""}
+{"scenario":"S8-pause","step":"no event intake while paused","ok":true,"detail":"events=0"}
+{"scenario":"S8-pause","step":"actions still available while paused","ok":true,"detail":""}
+{"scenario":"S8-pause","step":"stop exits 0","ok":true,"detail":""}
