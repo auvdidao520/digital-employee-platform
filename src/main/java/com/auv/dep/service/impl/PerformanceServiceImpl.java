@@ -99,7 +99,7 @@ public class PerformanceServiceImpl implements PerformanceService {
      * 错误要到下一次结算才暴露且只静默降级，改规则的人当下得不到反馈。
      * 口径：以「生效值」校验——字段未提供（null）时按当前已存值、再按 calcTotal 的默认值兜底；
      * 权重须全部非负且总和大于 0；公式须用一组样例五维分真实试算一次，
-     * 执行失败或结果非数字即拒绝保存并把 QLExpress 的错误信息抛给前端。
+     * 先校验受限算术语法，执行失败或结果非有限 0–100 数字即拒绝保存。
      * 结算侧 calcTotal 的静默降级保留作兜底，不在此改动。
      */
     private void validateRule(ScoreRule rule, ScoreRule current) {
@@ -110,11 +110,12 @@ public class PerformanceServiceImpl implements PerformanceService {
         int wo = effectiveWeight(rule.getWeightCost(), current.getWeightCost(), 10);
         String[] names = {"质量", "效率", "业务结果", "合规", "成本"};
         int[] weights = {wq, we, wb, wc, wo};
-        int sum = 0;
+        long sum = 0;
         for (int i = 0; i < weights.length; i++) {
             if (weights[i] < 0) {
                 throw new IllegalArgumentException("权重不能为负数：" + names[i] + "权重=" + weights[i]);
             }
+            if (weights[i] > 100) throw new IllegalArgumentException("单项权重不得超过 100");
             sum += weights[i];
         }
         if (sum <= 0) {
@@ -125,6 +126,7 @@ public class PerformanceServiceImpl implements PerformanceService {
                 : (current.getFormula() != null && !current.getFormula().trim().isEmpty()
                         ? current.getFormula()
                         : "(quality * wq + efficiency * we + business * wb + compliance * wc + cost * wo) / (wq + we + wb + wc + wo)");
+        validateArithmeticFormula(formula);
         try {
             ExpressRunner runner = new ExpressRunner();
             DefaultContext<String, Object> context = new DefaultContext<String, Object>();
@@ -139,14 +141,57 @@ public class PerformanceServiceImpl implements PerformanceService {
             context.put("wc", (double) wc);
             context.put("wo", (double) wo);
             Object result = runner.execute(formula, context, null, true, false);
-            if (!(result instanceof Number)) {
-                throw new IllegalArgumentException("公式试算结果不是数字：" + result + "，请检查公式");
+            if (!validScore(result)) {
+                throw new IllegalArgumentException("公式试算结果须为 0–100 的有限数字");
             }
-        } catch (IllegalArgumentException e) {
-            throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("公式试算失败：" + e.getMessage() + "，请检查公式");
+            throw new IllegalArgumentException("公式试算失败：结果须为 0–100 的有限数字，请检查公式");
         }
+    }
+
+    // Restrict user input to a small arithmetic grammar before QLExpress
+    // sees it, including legacy stored formulas at settlement time.
+    private static void validateArithmeticFormula(String formula) {
+        if (formula == null || formula.length() > 512)
+            throw new IllegalArgumentException("公式试算失败：公式长度超限");
+        java.util.Set<String> names = new java.util.HashSet<>(java.util.Arrays.asList(
+                "quality", "efficiency", "business", "compliance", "cost",
+                "wq", "we", "wb", "wc", "wo"));
+        java.util.regex.Pattern token = java.util.regex.Pattern.compile(
+                "[A-Za-z][A-Za-z0-9]*|[0-9]{1,9}(?:\\.[0-9]{1,9})?|[()+*/-]|[ \\t\\r\\n]+");
+        java.util.regex.Matcher matcher = token.matcher(formula);
+        int pos = 0, depth = 0, count = 0;
+        boolean needOperand = true;
+        while (pos < formula.length()) {
+            matcher.region(pos, formula.length());
+            if (!matcher.lookingAt()) throw new IllegalArgumentException("公式试算失败：不允许的字符");
+            String part = matcher.group();
+            pos = matcher.end();
+            if (part.trim().isEmpty()) continue;
+            if (++count > 128) throw new IllegalArgumentException("公式试算失败：公式复杂度超限");
+            if (needOperand) {
+                if ("(".equals(part)) {
+                    if (++depth > 16) throw new IllegalArgumentException("公式试算失败：括号层级超限");
+                } else if (names.contains(part) || Character.isDigit(part.charAt(0))) {
+                    needOperand = false;
+                } else {
+                    throw new IllegalArgumentException("公式试算失败：只允许五维变量、权重、数字及四则运算");
+                }
+            } else if (")".equals(part) && depth > 0) {
+                depth--;
+            } else if (part.length() == 1 && "+-*/".contains(part)) {
+                needOperand = true;
+            } else {
+                throw new IllegalArgumentException("公式试算失败：运算符或括号错误");
+            }
+        }
+        if (needOperand || depth != 0) throw new IllegalArgumentException("公式试算失败：表达式不完整");
+    }
+
+    private static boolean validScore(Object result) {
+        if (!(result instanceof Number)) return false;
+        double score = ((Number) result).doubleValue();
+        return Double.isFinite(score) && score >= 0 && score <= 100;
     }
 
     private int effectiveWeight(Integer provided, Integer current, int defaultValue) {
@@ -243,6 +288,7 @@ public class PerformanceServiceImpl implements PerformanceService {
             }
         }
         try {
+            validateArithmeticFormula(formula);
             ExpressRunner runner = new ExpressRunner();
             DefaultContext<String, Object> context = new DefaultContext<String, Object>();
             context.put("quality", quality);
@@ -256,12 +302,12 @@ public class PerformanceServiceImpl implements PerformanceService {
             context.put("wc", wc);
             context.put("wo", wo);
             Object result = runner.execute(formula, context, null, true, false);
-            if (result instanceof Number) {
+            if (validScore(result)) {
                 return ((Number) result).doubleValue();
             }
             log.warn("QLExpress 公式结果非数字：{}，退化为 Java 计算", result);
         } catch (Exception e) {
-            log.warn("QLExpress 执行公式失败：{}，退化为 Java 计算。公式={}", e.getMessage(), formula);
+            log.warn("QLExpress 公式不可用，退化为 Java 加权计算");
         }
         double wsum = wq + we + wb + wc + wo;
         if (wsum == 0) {

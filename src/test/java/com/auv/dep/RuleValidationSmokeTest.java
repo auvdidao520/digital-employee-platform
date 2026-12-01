@@ -112,7 +112,20 @@ public class RuleValidationSmokeTest {
     public void nonNumericFormulaRejected() {
         ScoreRule rule = baseRule();
         rule.setFormula("\"abc\"");
-        expectReject(rule, "不是数字");
+        expectReject(rule, "公式试算失败");
+    }
+
+    @Test
+    public void unsafeAndOutOfRangeFormulasRejected() {
+        for (String formula : new String[]{"quality.toString()", "quality = 1",
+                "while (1) { 1; }", "quality / 0", "101", "quality + 999"}) {
+            ScoreRule rule = baseRule();
+            rule.setFormula(formula);
+            expectReject(rule, "公式试算失败");
+        }
+        ScoreRule huge = baseRule();
+        huge.setWeightQuality(Integer.MAX_VALUE);
+        expectReject(huge, "权重不得超过");
     }
 
     @Test
