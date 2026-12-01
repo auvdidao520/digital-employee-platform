@@ -12,7 +12,7 @@ request, which may keep running (and billing) in the background until it
 finishes on its own. Background work is therefore bounded at the source
 instead of pretending the wait timeout cancels it:
 
-- a semaphore caps how many metric executions run concurrently
+- a semaphore held until the underlying future finishes caps metric executions
   (``EVAL_MAX_CONCURRENT_METRICS``);
 - a request budget caps in-flight ``/evaluate`` requests and the request
   rate (``EVAL_MAX_INFLIGHT_REQUESTS`` / ``EVAL_MAX_REQUESTS_PER_MINUTE``),
@@ -30,6 +30,7 @@ import os
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -86,18 +87,29 @@ class RequestBudget:
 
 request_budget = RequestBudget(MAX_INFLIGHT_REQUESTS, MAX_REQUESTS_PER_MINUTE)
 
-_metric_semaphore: asyncio.Semaphore | None = None
-_metric_semaphore_loop: asyncio.AbstractEventLoop | None = None
+# A permit belongs to the underlying execution, not the HTTP waiter.
+# Non-blocking admission prevents an unbounded executor queue.
+_metric_slots = threading.BoundedSemaphore(MAX_CONCURRENT_METRICS)
+_metric_executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_METRICS,
+                                      thread_name_prefix="dep-eval")
 
 
-def _get_metric_semaphore() -> asyncio.Semaphore:
-    """Concurrency cap for metric executions, bound to the running loop."""
-    global _metric_semaphore, _metric_semaphore_loop
-    loop = asyncio.get_running_loop()
-    if _metric_semaphore is None or _metric_semaphore_loop is not loop:
-        _metric_semaphore = asyncio.Semaphore(MAX_CONCURRENT_METRICS)
-        _metric_semaphore_loop = loop
-    return _metric_semaphore
+def _submit_metric(runner, req):
+    slots = _metric_slots
+    if not slots.acquire(blocking=False):
+        return None
+    try:
+        future = _metric_executor.submit(runner, req)
+    except BaseException:
+        slots.release()
+        raise
+    future.add_done_callback(lambda _: slots.release())
+    return future
+
+
+def _consume_future_exception(future):
+    if not future.cancelled():
+        future.exception()
 
 
 @app.exception_handler(RequestValidationError)
@@ -155,8 +167,17 @@ async def _run_one(key: str, req: EvaluateRequest, timeout: float):
         )
         return [result]
     try:
-        async with _get_metric_semaphore():
-            produced = await asyncio.wait_for(asyncio.to_thread(runner, req), timeout=timeout)
+        submitted = _submit_metric(runner, req)
+        if submitted is None:
+            return [MetricResult(
+                metric_key=key, metric="", deepeval_version=evaluator.DEEPEVAL_VERSION,
+                kind="unknown", status="failed",
+                error="metric capacity exhausted; retry after active evaluations finish",
+                duration_ms=0,
+            )]
+        wrapped = asyncio.wrap_future(submitted)
+        wrapped.add_done_callback(_consume_future_exception)
+        produced = await asyncio.wait_for(asyncio.shield(wrapped), timeout=timeout)
     except asyncio.TimeoutError:
         return [
             MetricResult(
@@ -173,6 +194,11 @@ async def _run_one(key: str, req: EvaluateRequest, timeout: float):
                 duration_ms=int(timeout * 1000),
             )
         ]
+    except Exception:
+        return [MetricResult(
+            metric_key=key, metric="", deepeval_version=evaluator.DEEPEVAL_VERSION,
+            kind="unknown", status="failed", error="metric execution failed",
+        )]
     return produced if isinstance(produced, list) else [produced]
 
 

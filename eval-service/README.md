@@ -58,13 +58,13 @@
 
 所有调用方输入在进入框架/模型调用前先过 Pydantic 约束，超限一律 422 结构化拒绝：`input` / `actual_output` / `expected_output` ≤ 20000 字符；`acceptance_criteria` ≤ 20 条（每条 ≤ 2000 字符）；`tools_called` / `expected_tools` ≤ 50 条（工具名 ≤ 128 字符、输出与序列化后的 `input_parameters` ≤ 4000 字符）；`metrics` ≤ 10 项；`expected_patterns` ≤ 10 条；`timeout_seconds` 必须为有限数且在 (0, 600] 内（`Infinity` / `NaN` 同样拒绝）。
 
-`expected_patterns` 只接受**安全 regex 子集**（`app/models.py` 的 `validate_safe_pattern`）：长度 ≤ 200、必须可编译、量化符 ≤ 20 个、禁止反向引用、禁止除 `(?:...)` 外的 `(?...)` 构造、禁止嵌套量化（如 `(a+)+`、`(.*)*`——灾难性回溯的典型形状）。Python 的 `re` 引擎没有执行超时，不可信模式一律在校验期拒绝、从不执行。本服务仅监听 loopback 是演示边界；生产鉴权与多租户隔离是第二阶段在 SSM 侧的职责，本服务不持有任何平台数据。
+`expected_patterns` 仅接受服务端代码中预先批准的 PoC 夹具模式（见 `TRUSTED_PATTERNS`），拒绝任意调用方正则，生产自定义规则待安全匹配方案。本服务仅监听 loopback 是演示边界，生产鉴权与多租户隔离待第二阶段。
 
 ## 超时语义与资源限额（重要边界）
 
-本服务的 per-metric 超时是**软超时（等待超时），不是 hard timeout**：`asyncio.wait_for(asyncio.to_thread(...))` 超时只让 HTTP 处理方**停止等待**，无法取消工作线程与已发出的模型请求，后台工作可能继续运行并继续计费，直至其自身结束。`timeout` 结果的错误信息按此如实表述。后台工作靠以下三层在源头设界，而不是靠等待超时冒充取消：
+本服务的 per-metric 超时是**软超时（等待超时），不是 hard timeout**：`asyncio.wait_for(asyncio.shield(...))` 超时只让 HTTP 处理方**停止等待**，无法取消工作线程与已发出的模型请求，后台工作可能继续运行并继续计费，直至其自身结束。`timeout` 结果的错误信息按此如实表述。后台工作靠以下三层在源头设界，而不是靠等待超时冒充取消：
 
-- **并发上限**：信号量限制同时执行的 metric 数（`EVAL_MAX_CONCURRENT_METRICS`，默认 4）。
+- **并发上限**：线程级许可由底层 future 完成时释放（软超时不释放），满载直接返回结构化指标失败，限制实际执行的 metric 数（`EVAL_MAX_CONCURRENT_METRICS`，默认 4）。
 - **请求预算**：`/evaluate` 同时在途 ≤ `EVAL_MAX_INFLIGHT_REQUESTS`（默认 8）、每分钟 ≤ `EVAL_MAX_REQUESTS_PER_MINUTE`（默认 60）；超预算在启动任何框架/模型工作**之前**返回结构化 429，避免客户端反复超时累积无界后台工作。
 - **评审客户端请求级超时**：DeepEval 的 OpenAI 模型封装按 `DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS` 给每次请求设 `timeout`（已核对 4.3.6 装机源码）；本服务经 `EVAL_JUDGE_ATTEMPT_TIMEOUT_SECONDS`（默认 60 秒）与 `EVAL_JUDGE_MAX_ATTEMPTS`（默认 2）显式定值（运维直接设置的 `DEEPEVAL_*` 优先），这才是真正切断慢模型请求的机制。生效值可在 `/health` 的 `limits.judge_client` 查到。
 

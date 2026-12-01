@@ -5,14 +5,10 @@ The envelope mirrors the platform API contract used by the SSM side:
 
 Input limits (CR on PR #79): every caller-controlled size is bounded here so
 an oversized or pathological request is rejected with a structured 422
-before any framework or model work starts. Regex patterns are restricted to
-a safe subset (see :func:`validate_safe_pattern`): Python's ``re`` engine has
-no execution timeout, so untrusted patterns with nested quantifiers or
-backreferences are refused outright instead of being executed.
+before any framework or model work starts. Only pre-approved fixture patterns are accepted; arbitrary regex is unsupported.
 """
 
 import json
-import re
 from typing import Annotated, Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -26,50 +22,23 @@ MAX_TOOLS = 50
 MAX_TOOL_NAME_CHARS = 128
 MAX_TOOL_IO_CHARS = 4_000        # tool output / serialized input_parameters
 MAX_PATTERNS = 10
-MAX_PATTERN_CHARS = 200
-MAX_PATTERN_QUANTIFIERS = 20
 MAX_METRICS = 10
 MAX_METRIC_KEY_CHARS = 64
 MAX_TIMEOUT_SECONDS = 600.0
 
 
-def validate_safe_pattern(pattern: str) -> str:
-    """Accept only the safe regex subset used for deterministic checks.
+# Phase-one fixtures only. Arbitrary caller-authored regular expressions are
+# intentionally unsupported until a bounded matcher is available.
+TRUSTED_PATTERNS = frozenset({
+    ".*单元测试覆盖用户不存在场景.*",
+    ".*全部通过.*",
+    ".*(单元测试|回归测试)覆盖.*",
+})
 
-    Rules: length cap, must compile, no backreferences, no ``(?...)``
-    constructs other than non-capturing groups, and no nested quantifiers
-    (a quantified group whose body itself contains a quantifier — the
-    classic catastrophic-backtracking shape, e.g. ``(a+)+``). Anything else
-    is rejected by Pydantic as a structured 422, never executed.
-    """
-    if len(pattern) > MAX_PATTERN_CHARS:
-        raise ValueError(f"pattern exceeds {MAX_PATTERN_CHARS} characters")
-    try:
-        re.compile(pattern)
-    except re.error as exc:
-        raise ValueError(f"pattern does not compile: {exc}") from exc
-    if re.search(r"\\[1-9]|\(\?P=", pattern):
-        raise ValueError("backreferences are not allowed in expected_patterns")
-    # Only (?:...) is allowed among (?...) constructs.
-    for m in re.finditer(r"\(\?([^:])", pattern):
-        raise ValueError(
-            f"regex construct '(?{m.group(1)}...' is not allowed in expected_patterns"
-        )
-    quantifiers = len(re.findall(r"(?<!\\)[*+?]|\{\d+(,\d*)?\}", pattern))
-    if quantifiers > MAX_PATTERN_QUANTIFIERS:
-        raise ValueError(
-            f"pattern has too many quantifiers (>{MAX_PATTERN_QUANTIFIERS})"
-        )
-    # Nested quantifier: a group whose body contains a quantifier and which
-    # is itself immediately quantified, e.g. (a+)+, (.*)*, (x|y+)+.
-    for m in re.finditer(r"\((?:[^()\\]|\\.|\([^()]*\))*\)[*+?]|\((?:[^()\\]|\\.|\([^()]*\))*\)\{\d", pattern):
-        body = m.group(0)
-        inner = body[1 : body.rindex(")")]
-        if re.search(r"(?<!\\)[*+?]|\{\d+(,\d*)?\}", inner):
-            raise ValueError(
-                "nested quantifiers are not allowed in expected_patterns "
-                "(catastrophic-backtracking risk)"
-            )
+
+def validate_safe_pattern(pattern: str) -> str:
+    if pattern not in TRUSTED_PATTERNS:
+        raise ValueError("expected_patterns accepts only pre-approved PoC patterns")
     return pattern
 
 

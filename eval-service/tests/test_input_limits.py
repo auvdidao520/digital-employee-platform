@@ -8,6 +8,8 @@ and the limits block exposed on /health.
 """
 
 import time
+import asyncio
+import threading
 
 from app import evaluator
 from app import main as main_module
@@ -75,6 +77,7 @@ def test_timeout_non_finite_rejected(client):
 
 def test_dangerous_regex_rejected(client, good_case):
     dangerous = [
+        "(a|aa)+$",          # ambiguous repeated alternation
         "(a+)+$",            # nested quantifier — catastrophic backtracking
         "(.*)*b",            # nested quantifier
         r"(\w+\s?)*$",       # nested quantifiers
@@ -147,3 +150,44 @@ def test_health_exposes_limits(client):
     # that, not the wait timeout, is what cuts off a slow model request.
     assert limits["judge_client"]["per_attempt_timeout_seconds"] > 0
     assert limits["judge_client"]["max_attempts"] >= 1
+
+
+def test_soft_timeout_keeps_actual_execution_permit(monkeypatch, good_case):
+    from app.models import EvaluateRequest
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(main_module, "_metric_slots", slots)
+
+    def slow(req):
+        entered.set()
+        try:
+            release.wait(5)
+            return []
+        finally:
+            finished.set()
+
+    monkeypatch.setitem(evaluator.RUNNERS, "exact_match", slow)
+    req = EvaluateRequest(**_payload(good_case))
+
+    async def exercise():
+        first = await main_module._run_one("exact_match", req, 0.1)
+        assert entered.is_set()
+        assert first[0].status == "timeout"
+        for _ in range(5):
+            result = await main_module._run_one("exact_match", req, 0.1)
+            assert "capacity exhausted" in result[0].error
+        assert not finished.is_set()
+        release.set()
+        for _ in range(100):
+            if slots.acquire(blocking=False):
+                slots.release()
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("execution permit was not released after worker finished")
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        release.set()
