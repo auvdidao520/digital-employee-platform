@@ -68,7 +68,7 @@ public class TaskController {
         SysUser user = (SysUser) session.getAttribute("loginUser");
         try {
             return ApiResult.ok(taskService.create(task, user.getId()));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -78,7 +78,7 @@ public class TaskController {
     public ApiResult dispatch(@PathVariable Integer id) {
         try {
             return ApiResult.ok(taskService.dispatch(id));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -93,7 +93,7 @@ public class TaskController {
                 return ApiResult.fail("缺少 employeeId");
             }
             return ApiResult.ok(taskService.assign(id, Integer.valueOf(String.valueOf(employeeId))));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -108,7 +108,7 @@ public class TaskController {
         }
         try {
             return ApiResult.ok(vikaSyncService.syncTask(id));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -125,7 +125,7 @@ public class TaskController {
             Integer assigneeId = body.get("assigneeId") == null
                     ? null : Integer.valueOf(String.valueOf(body.get("assigneeId")));
             return ApiResult.ok(taskService.changeStatus(id, action, businessScore, deliverable, assigneeId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -154,7 +154,7 @@ public class TaskController {
         }
         try {
             return ApiResult.ok(taskService.addStep(id, content.trim()));
-        } catch (IllegalArgumentException e) {
+        } catch (com.auv.dep.common.TaskInputException e) {
             return ApiResult.fail(e.getMessage());
         }
     }

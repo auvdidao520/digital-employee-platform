@@ -120,6 +120,22 @@ public class TaskApiExceptionMvcTest {
     }
 
     @Test
+    public void malformedJsonReturnsStructuredBadRequest() throws Exception {
+        mockMvc.perform(post("/api/tasks").session(session())
+                .contentType("application/json").content("{malformed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(CoreMatchers.containsString("\"code\":1")));
+    }
+
+    @Test
+    public void invalidNumericParameterReturnsStructuredBadRequest() throws Exception {
+        mockMvc.perform(post("/api/tasks/1/assign").session(session())
+                .contentType("application/json").content("{\"employeeId\":\"not-an-id\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(CoreMatchers.containsString("\"code\":1")));
+    }
+
+    @Test
     public void createWithTitleStillWorks() throws Exception {
         mockMvc.perform(post("/api/tasks").session(session())
                         .contentType("application/json")

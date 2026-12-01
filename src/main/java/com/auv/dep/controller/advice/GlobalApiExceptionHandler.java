@@ -13,7 +13,7 @@ import javax.servlet.http.HttpServletRequest;
  * 业务接口统一异常收口（Issue #53）：接口契约 v1 要求 /api/** 一律返回 {code, msg, data}。
  * 此前各 Controller 各自 try/catch，漏捕的异常穿透为容器 500 HTML 页，前端按 JSON 解析再抛错。
  * 口径：
- * - IllegalArgumentException / IllegalStateException 视为业务错误，msg 直接回给调用方；
+ * - 仅明确的 TaskInputException / TaskStateException 返回业务错误，其他运行时异常不直接暴露消息；
  * - 其余未预期异常只回通用提示并记日志，不把内部细节泄漏给前端；
  * - 仅作用于 /api/** 路径；页面导航（非 /api）保持容器原有行为，不在此吞异常。
  * 拦截器层（登录、运营隔离、会话失效）的响应在进入 Controller 前已产生，不受本收口影响。
@@ -32,7 +32,7 @@ public class GlobalApiExceptionHandler {
         return uri.startsWith("/api/");
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    @ExceptionHandler({com.auv.dep.common.TaskInputException.class, com.auv.dep.common.TaskStateException.class})
     @ResponseBody
     public ApiResult handleBusiness(RuntimeException e, HttpServletRequest request) {
         if (!isApi(request)) {
@@ -41,13 +41,27 @@ public class GlobalApiExceptionHandler {
         return ApiResult.fail(e.getMessage());
     }
 
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.beans.TypeMismatchException.class, NumberFormatException.class,
+            ClassCastException.class})
+    @ResponseBody
+    public ApiResult handleInvalidRequest(Exception e, HttpServletRequest request,
+                                         javax.servlet.http.HttpServletResponse response) throws Exception {
+        if (!isApi(request)) throw e;
+        response.setStatus(400);
+        return ApiResult.fail("请求参数或 JSON 格式不正确");
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseBody
-    public ApiResult handleUnexpected(Exception e, HttpServletRequest request) throws Exception {
+    public ApiResult handleUnexpected(Exception e, HttpServletRequest request,
+                                      javax.servlet.http.HttpServletResponse response) throws Exception {
         if (!isApi(request)) {
             throw e;
         }
         log.error("接口未捕获异常 {} {}", request.getMethod(), request.getRequestURI(), e);
+        response.setStatus(500);
         return ApiResult.fail("系统处理失败，请稍后重试");
     }
 }
