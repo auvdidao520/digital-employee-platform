@@ -31,6 +31,9 @@ public interface SysUserMapper {
                           @Param("expectedPassword") String expectedPassword,
                           @Param("password") String password);
 
+    int changePasswordCas(@Param("id") Integer id, @Param("expectedPassword") String expectedPassword,
+                          @Param("expectedVersion") int expectedVersion, @Param("password") String password);
+
     int countAll();
 
     int countByAccountType(@Param("accountType") String accountType);

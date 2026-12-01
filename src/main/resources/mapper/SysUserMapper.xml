@@ -46,6 +46,13 @@
         UPDATE sys_user SET password = #{password} WHERE id = #{id} AND password = #{expectedPassword}
     </update>
 
+    <update id="changePasswordCas">
+        UPDATE sys_user SET password = #{password}, must_change_pwd = 0,
+               pwd_version = IFNULL(pwd_version, 0) + 1
+        WHERE id = #{id} AND password = #{expectedPassword}
+          AND IFNULL(pwd_version, 0) = #{expectedVersion} AND status = '启用'
+    </update>
+
     <select id="countAll" resultType="int">
         SELECT COUNT(*) FROM sys_user
     </select>
