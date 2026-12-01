@@ -27,10 +27,11 @@
 数据源为 SQLite 嵌入式数据库（单文件、零服务、零账号），应用首次启动时自动建表并导入种子数据。
 
 1. 打包：`mvn package -DskipTests`，将 `target/digital-employee-platform.war` 复制到 Tomcat 的 `webapps/`，启动 Tomcat。
-2. 访问 `http://localhost:8080/digital-employee-platform/`，默认账号 **admin / 123456**（种子数据，另有查看者账号 viewer / 123456；运营管理员账号 **opsadmin / 123456** 登录后进入运营控制台，见下节——以上均为演示密码，上线必须修改）。
+2. 访问 `http://localhost:8080/digital-employee-platform/`，默认账号 **admin / 123456**（种子数据，另有查看者账号 viewer / 123456；运营管理员账号 **opsadmin / 123456** 登录后进入运营控制台，见下节）。
+   **生产警示：以上均为公开的演示默认密码，绝不可直接用于生产环境。** 上线前必须逐个修改种子账号密码，并处理 #49 的强制改密落地（must_change_pwd 在被运营重置后已置位，须由登录强制改密流程消费），在此之前不得开放公网注册与访问。密码存储为 PBKDF2-HMAC-SHA256（600_000 次迭代，对齐 OWASP Password Storage Cheat Sheet 现行推荐），种子口令以哈希入库。
 3. 数据文件落在 Tomcat 工作目录的 `data/dep.db`，重启不丢；想恢复初始数据，停服后删掉该文件再启动即可（会自动重新建表灌种子）。
 
-为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，八张表的结构语义不变（建表脚本需换回 MySQL 方言，见 git 历史中的 sql/schema.sql）。
+为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，十六张表的结构语义不变（建表与种子脚本以 `src/main/resources/sql/schema.sql`、`seed.sql` 为唯一事实源，换方言时改此二文件；仓库根目录的旧副本已于 Issue #52 删除）。
 
 ## 测试
 

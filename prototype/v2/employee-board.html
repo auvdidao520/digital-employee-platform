@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>员工状态（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon, M = window.MOCK;
+  var main = DS.pageShell({ active: "employees", title: "员工工作状态", user: M.me.name + " · " + M.me.role, upd: "更新于 09:52:10" });
+  var grid = h("div", { "class": "board-grid" });
+  M.employees.forEach(function (e) {
+    var pct = Math.min(100, Math.round(e.load / e.limit * 100));
+    grid.appendChild(h("div", { "class": "emp-card rv" },
+      h("div", { "class": "emp-head" },
+        h("span", { "class": "avatar s38" }, icon("bot")),
+        h("div", { "class": "emp-id" }, h("b", { text: e.name }), h("span", { text: e.role + "数字员工" })),
+        DS.agentTag(e.status)),
+      h("div", { "class": "emp-sec", text: "正在做" }),
+      e.current
+        ? h("div", { "class": "emp-cur" }, h("span", { "class": "ct", text: e.current }), DS.statusTag(e.currentStatus))
+        : h("div", { "class": "emp-cur none", text: "暂无进行中任务" }),
+      h("div", { "class": "emp-load" },
+        h("div", { "class": "emp-load-t" }, h("span", { text: "负载" }), h("span", { text: e.load + " / " + e.limit })),
+        h("div", { "class": "pbar h6" }, h("div", { "class": "pbar-fill", style: "width:" + pct + "%" }))),
+      h("div", { "class": "emp-stats" },
+        h("span", null, "今日分配 ", h("b", { text: String(e.today) })),
+        h("span", null, "累计完成 ", h("b", { text: String(e.total) })),
+        h("span", null, "平均绩效 ", h("b", { text: String(e.avg) }))),
+      h("div", { "class": "emp-skills" }, e.skills.map(function (s) { return h("span", { "class": "chip", text: s }); }))));
+  });
+  main.appendChild(grid);
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>

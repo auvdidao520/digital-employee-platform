@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -38,7 +39,7 @@
   <div class="topbar">
     <div><h2>数据总览</h2></div>
     <span class="upd-note" id="updNote"></span>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <section class="cards">
     <div class="card rv"><div class="label">数字员工</div><div class="num" id="cEmp"><div class="skel skel-num"></div></div></div>
@@ -102,8 +103,8 @@ function loadDash() {
     countUp(cEmp, s.employeeCount); countUp(cTask, s.taskCount);
     countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore);
     recentBody.innerHTML = s.recentTasks.map(x =>
-      `<tr><td><a class="link" href="${ctx}/task/detail/\${x.id}">\${esc(x.title)}</a></td><td>\${esc(x.employeeName ?? "—")}</td>` +
-      `<td><span class="tag \${STATUS_CLASS[x.status]}">\${x.status}</span></td><td>\${x.score ?? "—"}</td></tr>`).join("");
+      `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(x.id)}">\${esc(x.title)}</a></td><td>\${esc(x.employeeName ?? "—")}</td>` +
+      `<td><span class="tag \${esc(STATUS_CLASS[x.status])}">\${esc(x.status)}</span></td><td>\${esc(x.score ?? "—")}</td></tr>`).join("");
     const sk = document.getElementById("skelStatus"); if (sk) sk.remove();
     if (!statusChart) statusChart = safeChart(document.getElementById("chartStatus"), {});
     if (statusChart) statusChart.setOption({

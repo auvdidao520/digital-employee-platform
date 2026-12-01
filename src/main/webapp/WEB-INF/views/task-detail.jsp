@@ -60,7 +60,7 @@ function load() {
       "待接单": `<button onclick="act('接单')"><i data-lucide="check"></i>接单</button>`,
       "执行中": `<input id="inDeliverable" placeholder="产出物（提交时填写）" size="26">
                  <button onclick="act('提交',{deliverable:document.getElementById('inDeliverable').value})"><i data-lucide="send"></i>提交审核</button>
-                 <select id="inAssignee">\${employees.map(e => `<option value="\${e.id}">\${e.name}</option>`).join("")}</select>
+                 <select id="inAssignee">\${employees.map(e => `<option value="\${esc(e.id)}">\${esc(e.name)}</option>`).join("")}</select>
                  <button class="ghost" onclick="act('转交',{assigneeId:+document.getElementById('inAssignee').value})"><i data-lucide="arrow-right"></i>转交</button>`,
       "待审核": `<input id="inBiz" type="number" min="0" max="100" value="85" style="width:110px" title="业务结果分">
                  <button onclick="act('审核通过',{businessScore:+document.getElementById('inBiz').value})"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
@@ -70,38 +70,38 @@ function load() {
     }[t.status] || "";
     const p = d.performance;
     app.innerHTML = `
-      <div class="topbar"><div><h2>\${t.title}</h2>
+      <div class="topbar"><div><h2>\${esc(t.title)}</h2>
       <div class="sub"><a class="tbtn" href="${ctx}/task/list"><i data-lucide="arrow-left"></i>返回任务列表</a> · 创建于 \${fmt(t.createTime)} · 截止 \${fmt(t.deadline)}</div></div>
-      <span class="tag \${STATUS_CLASS[t.status]}" style="font-size:14px;padding:5px 14px">\${t.status}</span></div>
-      <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${t.content ?? ""}</p>
-      <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${t.creatorName ?? "—"} · 优先级：\${t.priority} · 所需技能：\${t.requiredSkill ?? "—"} ·
-      负责员工：\${t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单"}</p>
-      \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${t.assigneeName}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${t.assigneeId}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
-      <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${stageIdx * 25}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${i <= stageIdx ? "on" : ""}">\${st}</span>`).join("")}</div></div>
+      <span class="tag \${esc(STATUS_CLASS[t.status])}" style="font-size:14px;padding:5px 14px">\${esc(t.status)}</span></div>
+      <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${esc(t.content ?? "")}</p>
+      <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${esc(t.creatorName ?? "—")} · 优先级：\${esc(t.priority)} · 所需技能：\${esc(t.requiredSkill ?? "—")} ·
+      负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单")}</p>
+      \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${esc(t.assigneeName)}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${esc(t.assigneeId)}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
+      <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">
         <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
-          \${d.steps.map(s => `<div><span class="tt">\${fmt(s.stepTime)}</span>\${s.content}\${s.source === "Vika 同步" ? ' <span class="tag" style="font-size:11px">来源：Vika 同步</span>' : ""}</div>`).join("") || "暂无记录"}</div>
-          \${t.vikaSessionId ? `<div class="actions"><span style="font-size:12.5px;color:var(--muted)">Vika 会话：\${t.vikaSessionId}</span>
+          \${d.steps.map(s => `<div><span class="tt">\${fmt(s.stepTime)}</span>\${esc(s.content)}\${s.source === "Vika 同步" ? ' <span class="tag" style="font-size:11px">来源：Vika 同步</span>' : ""}</div>`).join("") || "暂无记录"}</div>
+          \${t.vikaSessionId ? `<div class="actions"><span style="font-size:12.5px;color:var(--muted)">Vika 会话：\${esc(t.vikaSessionId)}</span>
             <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/sync-vika').then(r=>{alert(r.data || r.msg);load()})"><i data-lucide="refresh-cw"></i>同步 Vika 记录</button></div>` : ""}
           <div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
             <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>
           <h3 style="margin-top:16px">协作留言</h3>
-          \${d.comments.map(c => `<div class="cmt"><b>\${c.authorName}</b><span>\${fmt(c.createTime)}</span><br>\${c.content}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
+          \${d.comments.map(c => `<div class="cmt"><b>\${esc(c.authorName)}</b><span>\${fmt(c.createTime)}</span><br>\${esc(c.content)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
           <textarea class="ta" id="inComment" placeholder="写一条协作留言" style="margin-top:10px"></textarea>
           <div class="actions"><button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/comments',{content:document.getElementById('inComment').value}).then(r=>{if(r.code!==0)alert(r.msg);load()})"><i data-lucide="send"></i>发送留言</button></div>
         </div>
         <div>
           \${d.agentContext ? `<div class="panel"><h3>智能体执行上下文（配置快照）</h3>
-            <p style="font-size:13.5px;line-height:1.7">派单方式：\${d.agentContext.dispatchMode} · 工具：\${d.agentContext.tools}<br>
-            长期记忆：\${d.agentContext.memoryEnabled ? "开启" : "关闭"} · temperature：\${d.agentContext.temperature} · maxTokens：\${d.agentContext.maxTokens}<br>
-            历史上下文：\${d.agentContext.historyContext}</p></div>` : ""}
+            <p style="font-size:13.5px;line-height:1.7">派单方式：\${esc(d.agentContext.dispatchMode)} · 工具：\${esc(d.agentContext.tools)}<br>
+            长期记忆：\${esc(d.agentContext.memoryEnabled ? "开启" : "关闭")} · temperature：\${esc(d.agentContext.temperature)} · maxTokens：\${esc(d.agentContext.maxTokens)}<br>
+            历史上下文：\${esc(d.agentContext.historyContext)}</p></div>` : ""}
           <div class="panel"><h3>子任务</h3><ul class="check">
-            \${d.subtasks.map(s => `<li class="\${s.done ? "done" : ""}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${s.name}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
-          <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${t.deliverable ?? "尚未提交"}</p></div>
+            \${d.subtasks.map(s => `<li class="\${esc(s.done ? "done" : "")}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${esc(s.name)}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
+          <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${esc(t.deliverable ?? "尚未提交")}</p></div>
           \${p ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3>
-            \${DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${p[k]}"></div></div><b data-count="\${p[k]}">0</b></div>`).join("")}
-            <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${p.totalScore}"></div></div><b data-count="\${p.totalScore}" style="color:var(--accent)">0</b></div></div>` : ""}
+            \${DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${esc(p[k])}"></div></div><b data-count="\${esc(p[k])}">0</b></div>`).join("")}
+            <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${esc(p.totalScore)}"></div></div><b data-count="\${esc(p.totalScore)}" style="color:var(--accent)">0</b></div></div>` : ""}
         </div>
       </div>`;
     animateBars(app);

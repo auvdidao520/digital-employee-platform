@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>定时任务（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon, M = window.MOCK;
+  var main = DS.pageShell({ active: "schedules", title: "定时任务", user: M.me.name + " · " + M.me.role });
+
+  /* 新建表单（结构稿：字段规范与字段级错误样式） */
+  var nameInput = h("input", { placeholder: "如 每日代码巡检" });
+  var nameField = h("div", { "class": "field" },
+    h("label", null, "名称", h("span", { "class": "req", text: "*" })), nameInput,
+    h("div", { "class": "err-msg", text: "请填写名称" }));
+  var form = h("div", { "class": "panel rv" }, h("h3", { text: "新建定时任务" }),
+    h("div", { "class": "form-grid" },
+      nameField,
+      h("div", { "class": "field" }, h("label", { text: "执行周期" }),
+        h("select", null, h("option", { text: "每小时" }), h("option", { text: "每天 9:00" }), h("option", { text: "每周一 9:00" }), h("option", { text: "自定义 cron" }))),
+      h("div", { "class": "field" }, h("label", { text: "任务标题" }), h("input", { placeholder: "触发时生成的任务标题" })),
+      h("div", { "class": "field" }, h("label", { text: "执行人" }),
+        h("select", null, h("option", { text: "Router 自动派单" }), h("option", { text: "码上行" }), h("option", { text: "巡小夜" })))),
+    h("div", { "class": "form-actions" },
+      h("button", { "class": "btn ghost", onclick: function () { nameField.classList.remove("err"); nameInput.value = ""; } }, "清空"),
+      h("button", { "class": "btn", onclick: function () {
+        if (!nameInput.value.trim()) { nameField.classList.add("err"); nameInput.focus(); return; }
+        nameField.classList.remove("err"); DS.toast("定时任务已保存（原型模拟）");
+      } }, icon("check"), "保存")));
+  main.appendChild(form);
+
+  /* 列表 */
+  var list = h("div", { "class": "sched-list" });
+  M.schedules.forEach(function (s) {
+    var sw = h("input", { type: "checkbox" }); if (s.enabled) sw.setAttribute("checked", "");
+    sw.addEventListener("change", function () { DS.toast(sw.checked ? "已启用（原型模拟）" : "已停用（原型模拟）"); });
+    list.appendChild(h("div", { "class": "sched-row rv" },
+      h("div", { "class": "sched-main" },
+        h("b", { text: s.name }),
+        h("span", { "class": "sched-sub", text: s.cycle + " · " + s.cron }),
+        h("span", { "class": "sched-sub", text: "生成任务：" + s.taskTitle })),
+      h("div", { "class": "sched-meta" }, h("span", { text: "执行人" }), h("b", { text: s.assignee })),
+      h("div", { "class": "sched-meta" }, h("span", { text: "上次执行" }), h("b", { text: s.last })),
+      h("div", { "class": "sched-meta" }, h("span", { text: "下次执行" }), h("b", { text: s.next })),
+      h("label", { "class": "switch", title: "启用/停用" }, sw, h("span", null)),
+      h("div", { "class": "sched-actions" },
+        h("button", { "class": "mini", onclick: showRuns }, icon("history"), "历史"),
+        h("button", { "class": "mini" }, icon("pencil"), "编辑"),
+        h("button", { "class": "mini danger", onclick: confirmDel }, icon("trash-2"), "删除"))));
+  });
+  main.appendChild(list);
+
+  /* 执行历史：默认呈现失败态 + 重试（四态规范演示），重试后出数据 */
+  var runsBody = h("div", null);
+  var runsPanel = h("div", { "class": "panel rv" }, h("h3", { text: "执行历史 · 每日代码巡检" }), runsBody);
+  function showRuns() { runsPanel.scrollIntoView({ behavior: "smooth" }); }
+  function runsError() {
+    runsBody.textContent = "";
+    runsBody.appendChild(DS.stateError("接口超时（原型模拟失败）", runsOk)); DS.icons();
+  }
+  function runsOk() {
+    runsBody.textContent = "";
+    [["12-01 09:00", "任务 #128", "已生成并派单"], ["11-30 09:00", "任务 #121", "已生成并派单"], ["11-29 09:00", "任务 #114", "已生成并派单"]]
+      .forEach(function (r) {
+        runsBody.appendChild(h("div", { "class": "run-row" },
+          h("span", { text: r[0] }), h("span", { text: r[1] }), h("span", { text: r[2] })));
+      });
+    DS.icons();
+  }
+  runsError();
+  main.appendChild(runsPanel);
+
+  function confirmDel() {
+    var mask = h("div", { "class": "dialog-mask" },
+      h("div", { "class": "dialog" },
+        h("h3", { text: "删除这条定时任务？" }),
+        h("p", { text: "删除后不再按周期生成任务；已生成的任务不受影响。" }),
+        h("div", { "class": "form-actions" },
+          h("button", { "class": "btn secondary", onclick: function () { mask.remove(); } }, "取消"),
+          h("button", { "class": "btn danger", onclick: function () { mask.remove(); DS.toast("已删除（原型模拟）"); } }, "删除"))));
+    document.body.appendChild(mask); DS.icons();
+  }
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>

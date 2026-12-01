@@ -42,9 +42,20 @@ public class EmployeeServiceImpl implements EmployeeService {
         return e;
     }
 
+    /** 短字段纵深校验（Issue #46）：员工名等展示字段拒绝尖括号，防止脏数据进库（前端已全站转义） */
+    private void checkDisplayFields(DigitalEmployee employee) {
+        String name = employee.getName();
+        if (name == null || name.trim().isEmpty() || name.length() > 50
+                || name.chars().anyMatch(ch -> "<>".indexOf(ch) >= 0)) {
+            throw new IllegalArgumentException("员工名不合法（必填、长度 ≤50 且不含尖括号）");
+        }
+    }
+
     @Override
     @Transactional
     public DigitalEmployee create(DigitalEmployee employee) {
+        // 创建必须带合法姓名（Issue #46 纵深校验）
+        checkDisplayFields(employee);
         // 派生统计不接受外部写入（Issue #50）：新建员工一律从 0 起算，只由结算 refreshStats 刷新
         employee.setTotalTasks(0);
         employee.setAvgScore(0.0);
@@ -60,6 +71,11 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Override
     @Transactional
     public boolean update(DigitalEmployee employee) {
+        // 部分更新（如只传 id/status 的启停）不带姓名：仅在 name 非 null 时才做展示字段校验（CR #75-1）；
+        // create 仍强制要求姓名，口径不变
+        if (employee.getName() != null) {
+            checkDisplayFields(employee);
+        }
         // 派生统计不接受外部写入（Issue #50）：服务层显式清掉，Mapper 的 update 也已收口不含这两列
         employee.setTotalTasks(null);
         employee.setAvgScore(null);

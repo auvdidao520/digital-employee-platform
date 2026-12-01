@@ -133,6 +133,8 @@ public class ForceChangePasswordMvcTest {
 
         assertEquals("改密后标记应清零", Integer.valueOf(0),
                 sysUserMapper.findById(viewerId).getMustChangePwd());
+        assertTrue("新口令必须以哈希保存", com.auv.dep.common.PasswordHasher.isHashed(
+                sysUserMapper.findByUsername("viewer").getPassword()));
         assertNotNull("新密码应可登录", userService.login("viewer", "newpass1"));
         assertNull("旧密码应失效", userService.login("viewer", "123456"));
 
@@ -152,6 +154,24 @@ public class ForceChangePasswordMvcTest {
                 .andExpect(redirectedUrl("/login"));
         // 会话已被拦截器 invalidate（销毁后 MockHttpSession 再取属性会抛 IllegalStateException），
         // 上面的 /login 重定向即其外在证据，此处不再重复断言会话内部状态
+    }
+
+    @Test
+    public void t6_staleCasAndOpsPasswordRoute() throws Exception {
+        SysUser current = sysUserMapper.findByUsername("viewer");
+        assertEquals(0, sysUserMapper.changePasswordCas(viewerId, current.getPassword(),
+                versionAfterReset, com.auv.dep.common.PasswordHasher.hash("otherpass")));
+        assertNotNull(userService.login("viewer", "newpass1"));
+        SysUser ops = userService.login("opsadmin", "123456");
+        assertNotNull(ops);
+        MockHttpSession session = sessionOf(ops, ops.getPwdVersion() == null ? 0 : ops.getPwdVersion());
+        mockMvc.perform(get("/change-password").session(session)).andExpect(status().isOk());
+        mockMvc.perform(post("/api/account/change-password").session(session)
+                .contentType("application/json")
+                .content("{\"oldPassword\":\"123456\",\"newPassword\":\"ops-new-pass\"}"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(CoreMatchers.containsString("\"code\":0")));
+        assertNotNull(userService.login("opsadmin", "ops-new-pass"));
     }
 
     @Test

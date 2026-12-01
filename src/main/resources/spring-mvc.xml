@@ -51,6 +51,8 @@
             <mvc:exclude-mapping path="/login"/>
             <mvc:exclude-mapping path="/register"/>
             <mvc:exclude-mapping path="/logout"/>
+            <mvc:exclude-mapping path="/change-password"/>
+            <mvc:exclude-mapping path="/api/account/change-password"/>
             <mvc:exclude-mapping path="/ops"/>
             <mvc:exclude-mapping path="/ops/**"/>
             <mvc:exclude-mapping path="/api/ops/**"/>

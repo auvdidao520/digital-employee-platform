@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -34,7 +35,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>定时任务</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="panel rv"><h3 id="formTitle">新建定时任务</h3>
     <form class="emp-form" id="schedForm">
       <input type="hidden" id="fId">
@@ -75,11 +76,11 @@ function load() {
         <div class="sched-meta"><span>执行人</span><b>\${s.assigneeName ? esc(s.assigneeName) : "Router 派单"}</b></div>
         <div class="sched-meta"><span>上次执行</span><b>\${esc(s.lastRunAt || "—")}</b></div>
         <div class="sched-meta"><span>下次执行</span><b>\${esc(s.nextRunAt || "—")}</b></div>
-        <label class="switch" title="启用/停用"><input type="checkbox" \${s.enabled === 1 ? "checked" : ""} onchange="toggleSched(\${s.id}, this.checked)"><span></span></label>
+        <label class="switch" title="启用/停用"><input type="checkbox" \${esc(s.enabled === 1 ? "checked" : "")} onchange="toggleSched(\${esc(s.id)}, this.checked)"><span></span></label>
         <div class="sched-actions">
-          <button class="mini" onclick="showRuns(\${s.id})"><i data-lucide="history"></i>历史</button>
-          <button class="mini" onclick="editSched(\${s.id})"><i data-lucide="pencil"></i>编辑</button>
-          <button class="mini danger" onclick="delSched(\${s.id})"><i data-lucide="trash-2"></i>删除</button>
+          <button class="mini" onclick="showRuns(\${esc(s.id)})"><i data-lucide="history"></i>历史</button>
+          <button class="mini" onclick="editSched(\${esc(s.id)})"><i data-lucide="pencil"></i>编辑</button>
+          <button class="mini danger" onclick="delSched(\${esc(s.id)})"><i data-lucide="trash-2"></i>删除</button>
         </div>
       </div>`).join("") + "</div>";
     icons(schedList); reveal(document);
@@ -112,7 +113,7 @@ function showRuns(id) {
     const runs = res.data || [];
     runsTitle.textContent = "执行历史 · " + (s ? s.name : "");
     runsList.innerHTML = runs.length ? runs.map(r =>
-      `<div class="run-row"><span>\${esc(r.runTime)}</span><span>\${r.taskId ? "任务 #" + r.taskId : "—"}</span><span>\${esc(r.result || "")}</span></div>`).join("")
+      `<div class="run-row"><span>\${esc(r.runTime)}</span><span>\${esc(r.taskId ? "任务 #" + r.taskId : "—")}</span><span>\${esc(r.result || "")}</span></div>`).join("")
       : '<div class="run-row"><span>暂无执行记录</span></div>';
     runsPanel.style.display = "";
     runsPanel.scrollIntoView({ behavior: "smooth" });

@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -51,7 +52,7 @@
       <div class="progress-wrap" id="headProg" style="display:none"><div class="progress-track"><div class="pbar-fill" id="headProgFill"></div></div></div>
       <span style="flex:1"></span>
       <a class="btn secondary mini" id="headDetail" href="#" style="display:none"><i data-lucide="list-checks"></i>协作记录</a>
-      <span class="userchip">${sessionScope.loginUser.realName} · ${sessionScope.loginUser.role}</span>
+      <span class="userchip">${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}</span>
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">
@@ -63,9 +64,13 @@
   </section>
 </div>
 <div class="toast" id="toast"></div>
+<%-- 服务端值只经隐藏 DOM 节点传递，脚本以 textContent 读取真实字符串：
+     fn:escapeXml 是 HTML 上下文转义，不能当 JavaScript 字符串编码使用（CR #75-2） --%>
+<span id="bootCtx" hidden>${fn:escapeXml(ctx)}</span>
+<span id="bootMe" hidden>${fn:escapeXml(sessionScope.loginUser.realName)}</span>
 <script>
-const CTX = "${ctx}";
-const ME = "${sessionScope.loginUser.realName}";
+const CTX = document.getElementById("bootCtx").textContent;
+const ME = document.getElementById("bootMe").textContent;
 const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
 let currentId = null, currentTask = null, homeMode = true;
@@ -77,7 +82,6 @@ async function api(path, opts) {
   if (j.code !== 0) throw new Error(j.msg || "请求失败");
   return j.data;
 }
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
 async function loadSessions(selectId) {
