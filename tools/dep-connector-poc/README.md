@@ -58,7 +58,7 @@ node submit.mjs --state /tmp/dep-demo/dep-state --task 102 --attempt 1 \
 inboundSeq + taskId + binding）、`deliveries`（按 idempotency_key
 索引的回传记录，含完整正文 body 与 bodySha256，classification
 一律 unclassified）、`boundSeqs`、`notes`（关联过程中的口径记录）、
-`activityCursor`、`activityEpoch`。state.json 损坏时 connector
+`activityCursor`、`activityEpoch`、`observationHistory`。纪元变化时保留旧关联历史、冻结已发事件为 `reconciliation-required`，不复用旧 seq 或自动跨纪元重投。遗留 `queue.json.processing-*` 在下一轮恢复，状态提交后才删除。文件 rename 的保障限进程重启级原子替换，不宣称断电耐久。state.json 损坏时 connector
 fail closed 拒绝启动，不覆盖旧账（S12 验证）。
 
 ## 在真实实例上运行
