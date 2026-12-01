@@ -37,7 +37,10 @@ public class DatabaseInitializer implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() throws Exception {
-        if (tableExists("sys_user")) {
+        boolean freshDatabase = !tableExists("sys_user");
+        if (!freshDatabase) {
+            // Snapshot BEFORE any legacy schema or data change; VACUUM INTO includes WAL contents.
+            if (needsSpaceMigration()) backupDatabaseFileOnce();
             log.info("SQLite 数据文件已存在且已初始化，跳过建表与种子导入");
         } else {
             ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
@@ -53,7 +56,7 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsTables();
         ensureScheduleTables();
         ensureKnowledgeTable();
-        ensureSpaceIsolation();
+        ensureSpaceIsolation(freshDatabase);
     }
 
     /** 需带空间归属的业务表（Issue #64） */
@@ -77,55 +80,26 @@ public class DatabaseInitializer implements InitializingBean {
      */
     static final int QUARANTINE_SPACE_ID = 0;
 
-    /** 空间迁移版本标记（存 sys_config）：2 = 已执行证据归属 + 隔离口径的迁移 */
+    /** v3 removes the unreliable seed primary-key heuristic. */
     private static final String SPACE_MIGRATION_VERSION_KEY = "space_migration_version";
-    private static final int SPACE_MIGRATION_VERSION = 2;
+    private static final int SPACE_MIGRATION_VERSION = 3;
+
+    private boolean needsSpaceMigration() throws Exception {
+        if (!tableExists("sys_config")) return true;
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            return readSpaceMigrationVersion(st) < SPACE_MIGRATION_VERSION;
+        }
+    }
 
     /**
-     * 种子指纹：现行 seed.sql 中带显式主键的种子行 id 集合。无创建者信息的表
-     * 只有命中指纹的行才算「有证据的种子数据」归种子空间，指纹外一律隔离——
-     * 旧共享库里其他用户创建的员工/知识/定时任务与种子行同表共存，不能靠表名
-     * 推定归属（PR #67 第二轮 CR）。
+     * Fresh seed data has explicit space_id at insertion. Legacy rows cannot
+     * establish provenance merely by matching a seed primary key. Preserve
+     * explicit non-seed OWNER bindings from prior scoped writes; quarantine
+     * NULL and old seed fallback bindings in root tables for manual review.
+     * Task and child attribution uses creator and parent evidence, not seed IDs.
      */
-    private static final String SEED_EMPLOYEE_IDS = "1,2,3,4,5";
-    private static final String SEED_KNOWLEDGE_IDS = "1,2,3,4,5";
-    private static final String SEED_SCHEDULE_IDS = "1,2";
-    private static final int SEED_SCORE_RULE_ID = 1;
-
-    /**
-     * 个人空间隔离存量迁移（Issue #64；口径经 PR #67 两轮 Review 修订）：
-     * 空间标识 = 空间主人 sys_user.id（#29 定稿一账号一空间）。核心原则：
-     * 只有有证据的数据才归某个真实空间，无证据的一律进隔离空间
-     * （{@link #QUARANTINE_SPACE_ID}，对全部空间不可见、待人工认领），
-     * 不再把未知归属兜底给种子空间——旧共享库可能混有其他注册用户的数据，
-     * 误归种子空间等于向种子主人披露他人旧数据。
-     *
-     * 证据规则（按顺序应用）：
-     * 1. task 按 creator_id：指向现存 OWNER 的归该 OWNER 空间（basis=creator）；
-     *    creator 为空、非 OWNER 或账号不存在的无证据 → 隔离（basis=quarantine）；
-     * 2. 任务子数据与有 task 的绩效记录跟随父任务（basis=parent_task），
-     *    父任务不存在的孤儿行 → 隔离；无 task 的绩效记录无证据 → 隔离；
-     * 3. 无创建者信息的表按种子指纹认定：digital_employee / knowledge_entry /
-     *    scheduled_task 命中 seed.sql 显式 id 集合、score_rule 命中种子 id 的，
-     *    才归种子空间（basis=seed_fingerprint），指纹外 → 隔离；
-     *    agent_config 跟随其员工（basis=parent_employee），scheduled_task_run
-     *    跟随其定时任务（basis=parent_schedule），父不存在 → 隔离。
-     *
-     * 存量复核：旧版迁移（v1）曾把未知归属全赋种子空间，不能默默当作正确。
-     * sys_config 的 space_migration_version 小于 2 时，除处理未归属行外，
-     * 还按同一证据规则复核已归属行：task 及其子数据、绩效按证据重算；
-     * 指纹表里「在种子空间但不命中指纹」的行转隔离（basis=legacy_recheck）；
-     * 已归属其他 OWNER 的指纹表行不动（v1 从未产生那种赋值，只会是应用
-     * 按会话正常写入的新数据）。复核口径偏保守：隔离可经认领恢复，
-     * 错误披露不可逆。
-     *
-     * 安全措施：迁移前只读盘点留痕；确有行将被改动时先把数据库文件备份为
-     * .pre-space-v2.bak（只备一次，备份失败即中止迁移）；全部归属更新与
-     * space_attribution_log 归属清单在单个事务内执行，任一步失败整体回滚，
-     * 提交前断言无 space_id IS NULL 残留。幂等：版本号达 2 后只处理新出现的
-     * 未归属行，不再复核已归属行。
-     */
-    private void ensureSpaceIsolation() throws Exception {
+    private void ensureSpaceIsolation(boolean freshDatabase) throws Exception {
         for (String table : SPACE_TABLES) {
             ensureColumn(table, "space_id", "INT");
         }
@@ -146,18 +120,14 @@ public class DatabaseInitializer implements InitializingBean {
                     }
                 }
                 if (seedOwnerId == null) {
-                    conn.commit();
-                    return;
+                    throw new IllegalStateException("无 OWNER，不能安全迁移空间归属");
                 }
-                boolean recheck = readSpaceMigrationVersion(st) < SPACE_MIGRATION_VERSION;
-                if (countUnattributed(st) > 0 || recheck) {
-                    backupDatabaseFileOnce();
-                }
+                boolean recheck = !freshDatabase && readSpaceMigrationVersion(st) < SPACE_MIGRATION_VERSION;
                 int changed = 0;
                 changed += attributeTasksByCreator(conn, recheck);
                 changed += attributeTaskChildren(conn, recheck);
                 changed += attributePerformanceRecords(conn, recheck);
-                changed += attributeFingerprintTables(conn, seedOwnerId, recheck);
+                changed += attributeUnknownRootTables(conn, seedOwnerId, recheck);
                 changed += attributeAgentConfigs(conn, recheck);
                 changed += attributeScheduleRuns(conn, recheck);
                 int remaining = countUnattributed(st);
@@ -201,7 +171,7 @@ public class DatabaseInitializer implements InitializingBean {
                             + (recheck ? " OR space_id <> " + ownerId : "") + ")",
                     ownerId, "creator");
         }
-        String ownerList = ownerIds.isEmpty() ? "NULL" : joinIds(ownerIds);
+        String ownerList = joinIds(ownerIds);
         changed += applyAttribution(conn, "task",
                 "SELECT id, space_id FROM task WHERE (creator_id IS NULL OR creator_id NOT IN ("
                         + ownerList + ")) AND (space_id IS NULL"
@@ -236,37 +206,18 @@ public class DatabaseInitializer implements InitializingBean {
         return changed;
     }
 
-    /**
-     * 无创建者信息的表按种子指纹归属：命中指纹才归种子空间，其余未归属行隔离；
-     * 复核时种子空间内不命中指纹的行转隔离（旧版迁移的兜底赋值不可信）。
-     */
-    private int attributeFingerprintTables(Connection conn, int seedOwnerId,
+    /** Never infer historical data ownership from primary-key values. */
+    private int attributeUnknownRootTables(Connection conn, int seedOwnerId,
                                            boolean recheck) throws Exception {
         int changed = 0;
-        changed += fingerprintTable(conn, "digital_employee", "id IN (" + SEED_EMPLOYEE_IDS + ")",
-                seedOwnerId, recheck);
-        changed += fingerprintTable(conn, "knowledge_entry", "id IN (" + SEED_KNOWLEDGE_IDS + ")",
-                seedOwnerId, recheck);
-        changed += fingerprintTable(conn, "scheduled_task", "id IN (" + SEED_SCHEDULE_IDS + ")",
-                seedOwnerId, recheck);
-        changed += fingerprintTable(conn, "score_rule", "id = " + SEED_SCORE_RULE_ID,
-                seedOwnerId, recheck);
-        return changed;
-    }
-
-    private int fingerprintTable(Connection conn, String table, String fingerprint,
-                                 int seedOwnerId, boolean recheck) throws Exception {
-        int changed = 0;
-        changed += applyAttribution(conn, table,
-                "SELECT id, space_id FROM " + table + " WHERE " + fingerprint
-                        + " AND (space_id IS NULL"
-                        + (recheck ? " OR space_id <> " + seedOwnerId : "") + ")",
-                seedOwnerId, "seed_fingerprint");
-        changed += applyAttribution(conn, table,
-                "SELECT id, space_id FROM " + table + " WHERE NOT (" + fingerprint + ")"
-                        + " AND (space_id IS NULL"
-                        + (recheck ? " OR space_id = " + seedOwnerId : "") + ")",
-                QUARANTINE_SPACE_ID, recheck ? "legacy_recheck" : "quarantine");
+        for (String table : new String[]{"digital_employee", "knowledge_entry", "scheduled_task", "score_rule"}) {
+            changed += applyAttribution(conn, table,
+                    "SELECT id, space_id FROM " + table + " WHERE space_id IS NULL"
+                        + (recheck ? " OR space_id = " + seedOwnerId
+                            + " OR (space_id <> 0 AND space_id NOT IN"
+                            + " (SELECT id FROM sys_user WHERE account_type = 'OWNER'))" : ""),
+                    QUARANTINE_SPACE_ID, recheck ? "legacy_recheck" : "quarantine");
+        }
         return changed;
     }
 
@@ -399,8 +350,8 @@ public class DatabaseInitializer implements InitializingBean {
     }
 
     /**
-     * 迁移前备份（PR #67 第二轮 CR）：把当前数据库文件复制为同目录
-     * .pre-space-v2.bak；只备一次，已有备份不覆盖（保留最早的迁移前状态）。
+     * 迁移前备份（PR #67 第二轮 CR）：使用 SQLite VACUUM INTO 生成一致快照至同目录
+     * .pre-space-v3.bak；只备一次，已有备份不覆盖（保留最早的迁移前状态）。
      * 备份失败抛异常中止迁移，避免无备份动存量归属。
      */
     private void backupDatabaseFileOnce() throws Exception {
@@ -413,7 +364,7 @@ public class DatabaseInitializer implements InitializingBean {
             return;
         }
         java.io.File db = new java.io.File(path);
-        java.io.File backup = new java.io.File(path + ".pre-space-v2.bak");
+        java.io.File backup = new java.io.File(path + ".pre-space-v3.bak");
         if (!db.exists()) {
             return;
         }
@@ -421,7 +372,19 @@ public class DatabaseInitializer implements InitializingBean {
             log.info("空间迁移：备份已存在，沿用 {}", backup.getAbsolutePath());
             return;
         }
-        java.nio.file.Files.copy(db.toPath(), backup.toPath());
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile(
+                backup.toPath().toAbsolutePath().getParent(), "space-backup-", ".tmp");
+        try {
+            // SQLite VACUUM INTO accepts an empty file and produces a consistent
+            // database snapshot, including committed data in a WAL.
+            try (Connection conn = dataSource.getConnection();
+                 java.sql.Statement st = conn.createStatement()) {
+                st.execute("VACUUM INTO '" + tmp.toString().replace("'", "''") + "'");
+            }
+            java.nio.file.Files.move(tmp, backup.toPath());
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
         log.info("空间迁移：已备份迁移前数据库到 {}", backup.getAbsolutePath());
     }
 

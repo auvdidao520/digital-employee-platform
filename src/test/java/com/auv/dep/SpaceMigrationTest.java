@@ -32,7 +32,7 @@ import static org.junit.Assert.assertTrue;
  * 2. 子数据跟随父任务，绩效跟随任务，定时运行记录跟随定时任务；
  *    孤儿行与无 task 的绩效无证据 → 隔离；
  * 3. 无创建者信息的表按种子指纹归属：命中 seed 显式 id 的归种子空间，指纹外 → 隔离；
- * 4. 迁移前生成 .pre-space-v2.bak 备份，逐行归属决定写入 space_attribution_log 清单；
+ * 4. 迁移前生成 .pre-space-v3.bak 备份，逐行归属决定写入 space_attribution_log 清单；
  * 5. 隔离数据对种子主人与另一 OWNER 的服务层查询均不可见；
  * 6. 记录一条不丢，迁移后无任何未归属行；重启再跑迁移结果不变（幂等）。
  */
@@ -125,27 +125,27 @@ public class SpaceMigrationTest {
     }
 
     @Test
-    public void fingerprintTablesSplitBetweenSeedAndQuarantine() throws Exception {
-        // 命中种子指纹（seed.sql 显式 id）→ 种子空间
-        assertEquals(Integer.valueOf(1), spaceOf("digital_employee", 1));
-        assertEquals(Integer.valueOf(1), spaceOf("score_rule", 1));
-        assertEquals(Integer.valueOf(1), spaceOf("knowledge_entry", 1));
-        assertEquals(Integer.valueOf(1), spaceOf("scheduled_task", 1));
-        assertEquals(Integer.valueOf(1), spaceOf("scheduled_task_run", 1)); // 跟随其定时任务
+    public void historicalPrimaryKeysDoNotEstablishOwnership() throws Exception {
+        // 即使命中种子主键，也不能证明旧记录属于种子空间
+        assertEquals(Integer.valueOf(0), spaceOf("digital_employee", 1));
+        assertEquals(Integer.valueOf(0), spaceOf("score_rule", 1));
+        assertEquals(Integer.valueOf(0), spaceOf("knowledge_entry", 1));
+        assertEquals(Integer.valueOf(0), spaceOf("scheduled_task", 1));
+        assertEquals(Integer.valueOf(0), spaceOf("scheduled_task_run", 1)); // 跟随其定时任务
         // 指纹外（旧共享库里其他用户可能创建的行）→ 隔离，不归种子
         assertEquals(Integer.valueOf(0), spaceOf("digital_employee", 9));
         assertEquals(Integer.valueOf(0), spaceOf("knowledge_entry", 9));
         assertEquals(Integer.valueOf(0), spaceOf("scheduled_task", 9));
         assertEquals(Integer.valueOf(0), spaceOf("scheduled_task_run", 2)); // 跟随被隔离的定时任务 9
-        // 智能体配置跟随员工：员工 1 的配置归种子，员工 9 的配置随员工隔离
-        assertEquals(Integer.valueOf(1), spaceOf("agent_config", 1));
+        // 智能体配置跟随员工：配置跟随已隔离的员工
+        assertEquals(Integer.valueOf(0), spaceOf("agent_config", 1));
         assertEquals(Integer.valueOf(0), spaceOf("agent_config", 2));
     }
 
     @Test
     public void backupAndAttributionLogProduced() throws Exception {
         assertTrue("迁移前应生成数据库备份",
-                new File(dbFile.getAbsolutePath() + ".pre-space-v2.bak").exists());
+                new File(dbFile.getAbsolutePath() + ".pre-space-v3.bak").exists());
         DataSource ds = ctx.getBean(DataSource.class);
         try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
             assertTrue("归属清单应记录 creator 依据",
@@ -154,10 +154,9 @@ public class SpaceMigrationTest {
             assertTrue("归属清单应记录隔离决定",
                     count(st, "SELECT COUNT(*) FROM space_attribution_log"
                             + " WHERE to_space_id = 0") >= 8);
-            assertTrue("归属清单应记录种子指纹依据",
-                    count(st, "SELECT COUNT(*) FROM space_attribution_log"
-                            + " WHERE basis = 'seed_fingerprint'") >= 4);
-            assertEquals("迁移版本号应落为 2", 2,
+            assertEquals("禁止使用主键猜测归属", 0,
+                    count(st, "SELECT COUNT(*) FROM space_attribution_log WHERE basis = 'seed_fingerprint'"));
+            assertEquals("迁移版本号应落为 3", 3,
                     count(st, "SELECT CAST(config_value AS INT) FROM sys_config"
                             + " WHERE config_key = 'space_migration_version'"));
         }

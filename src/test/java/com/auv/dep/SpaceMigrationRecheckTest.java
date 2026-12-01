@@ -64,9 +64,10 @@ public class SpaceMigrationRecheckTest {
         assertEquals(Integer.valueOf(2), spaceOf("task", 102)); // creator=alice
         assertEquals(Integer.valueOf(2), spaceOf("task_step", 1)); // 跟随任务 102
         assertEquals(Integer.valueOf(2), spaceOf("performance_record", 1)); // 跟随任务 102
-        assertEquals(Integer.valueOf(1), spaceOf("digital_employee", 1)); // 种子指纹
-        assertEquals(Integer.valueOf(1), spaceOf("knowledge_entry", 1)); // 种子指纹
-        assertEquals(Integer.valueOf(1), spaceOf("agent_config", 1)); // 跟随员工 1
+        assertEquals(Integer.valueOf(0), spaceOf("digital_employee", 1)); // 主键不能证明归属
+        assertEquals(Integer.valueOf(2), spaceOf("digital_employee", 2)); // 保留已归属其他 OWNER 的记录
+        assertEquals(Integer.valueOf(0), spaceOf("knowledge_entry", 1)); // 种子指纹
+        assertEquals(Integer.valueOf(0), spaceOf("agent_config", 1)); // 跟随员工 1
     }
 
     @Test
@@ -90,7 +91,7 @@ public class SpaceMigrationRecheckTest {
             assertTrue("复核应留痕 from_space_id=1 的纠正记录",
                     count(st, "SELECT COUNT(*) FROM space_attribution_log"
                             + " WHERE from_space_id = 1 AND to_space_id = 0") >= 5);
-            assertEquals(2, count(st, "SELECT CAST(config_value AS INT) FROM sys_config"
+            assertEquals(3, count(st, "SELECT CAST(config_value AS INT) FROM sys_config"
                     + " WHERE config_key = 'space_migration_version'"));
         }
     }
@@ -108,7 +109,7 @@ public class SpaceMigrationRecheckTest {
         assertEquals(Integer.valueOf(1), spaceOf("task", 101));
         DataSource ds2 = ctx.getBean(DataSource.class);
         try (Connection conn = ds2.getConnection(); Statement st = conn.createStatement()) {
-            assertEquals("版本号达 2 后重启不应再产生新的归属变更",
+            assertEquals("版本号达 3 后重启不应再产生新的归属变更",
                     logRowsBefore, count(st, "SELECT COUNT(*) FROM space_attribution_log"));
         }
     }
@@ -207,7 +208,8 @@ public class SpaceMigrationRecheckTest {
                     + " (4, 'opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用')",
             "INSERT INTO digital_employee (id, space_id, name, role_type, skills, status) VALUES"
                     + " (1, 1, '小新', '编码', 'Java', '空闲'),"
-                    + " (9, 1, '他人旧员工', '编码', 'Python', '空闲')",
+                    + " (9, 1, '他人旧员工', '编码', 'Python', '空闲'),"
+                    + " (2, 2, '爱丽丝已归属员工', '编码', 'Java', '空闲')",
             "INSERT INTO agent_config (id, space_id, employee_id, system_prompt) VALUES"
                     + " (1, 1, 1, '种子配置'), (2, 1, 9, '他人旧配置')",
             "INSERT INTO task (id, space_id, title, status, creator_id, assignee_id) VALUES"
