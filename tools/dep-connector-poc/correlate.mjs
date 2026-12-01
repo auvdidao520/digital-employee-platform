@@ -82,7 +82,7 @@ export function correlate(state, activities) {
       // 候选唯一才绑定；多个候选并存时顺序不能证明对应关系，不绑定、
       // 不占用该 seq，全部候选保持未确认（歧义口径，PR #73 CR 修订）。
       const candidates = Object.values(state.events)
-        .filter((rec) => !rec.inboundSeq && rec.emittedAt
+        .filter((rec) => rec.confirmation === 'unconfirmed' && !rec.inboundSeq && rec.emittedAt
           && expectedSourceRef(rec.envelope.instance, rec.envelope.subject) === activity.sourceRef)
         .sort((a, b) => a.emittedAt - b.emittedAt);
       if (candidates.length === 0) {

@@ -437,6 +437,16 @@ async function s12() {
   check(S, 'corrupt queue file quarantined as .invalid',
     fs.existsSync(path.join(dir, 'queue', 'broken.json.invalid')));
   await daemon.stop();
+  const legacyDir = tempState();
+  const legacyEvent = { ...state.events['dep-task-12999-a1'].envelope, id: 'legacy-recovered-event' };
+  fs.writeFileSync(path.join(legacyDir, 'queue.json.processing-previous'), JSON.stringify([legacyEvent]));
+  const recoveredDaemon = await boot(legacyDir);
+  try {
+    await recoveredDaemon.waitForEvent(frame => frame.id === legacyEvent.id);
+    check(S, 'legacy claimed queue survives connector restart', Boolean(readState(legacyDir).events[legacyEvent.id]));
+    check(S, 'legacy claimed file removed only after state commit',
+      !fs.existsSync(path.join(legacyDir, 'queue.json.processing-previous')));
+  } finally { await recoveredDaemon.stop(); }
   // 状态文件损坏：fail closed —— 拒绝启动、退出码非 0、旧账原样保留
   for (const [label, content] of [['garbage', 'not json{{{'], ['wrong-shape', '42']]) {
     const badDir = tempState();
@@ -537,6 +547,10 @@ async function s13() {
     check(S, 'epoch change resets cursor (poll with after=0 seen again)', resetObserved,
       `epoch=${state.activityEpoch} afters=${JSON.stringify(seenAfters.slice(seenBefore))}`);
     check(S, 'epoch reset noted in state', state.notes.some((n) => n.kind === 'activity-epoch-reset'));
+    check(S, 'old epoch association preserved as history, not reused',
+      Object.keys(state.boundSeqs).length === 0
+      && state.events['dep-task-13001-a1'].confirmation === 'reconciliation-required'
+      && state.observationHistory.some(h => h.epoch === 'e1' && h.bindings['77'] === 'dep-task-13001-a1'));
     check(S, 'stdout purity', daemon.stdoutViolations.length === 0, daemon.stdoutViolations.join(';'));
   } finally {
     await daemon.stop();

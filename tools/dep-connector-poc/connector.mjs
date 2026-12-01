@@ -147,16 +147,20 @@ export function messageIdFor(taskId, attempt) {
 function mergeQueue() {
   const envelopes = [];
   const cleanup = [];
+  // Recover all previously claimed legacy queue files, including those
+  // left by a crash or a failed transaction in another process generation.
   if (fs.existsSync(QUEUE_FILE)) {
-    const processing = `${QUEUE_FILE}.processing-${process.pid}`;
-    try {
-      fs.renameSync(QUEUE_FILE, processing);
-      const legacy = JSON.parse(fs.readFileSync(processing, 'utf8'));
-      if (Array.isArray(legacy)) envelopes.push(...legacy);
-      cleanup.push(processing);
-    } catch (error) {
-      log('ERROR legacy queue file unreadable, left in place:', error.message);
+    const processing = `${QUEUE_FILE}.processing-${process.pid}-${Date.now()}`;
+    fs.renameSync(QUEUE_FILE, processing);
+  }
+  for (const name of fs.readdirSync(STATE_DIR).filter(n => n.startsWith('queue.json.processing-'))) {
+    const processing = path.join(STATE_DIR, name);
+    const legacy = JSON.parse(fs.readFileSync(processing, 'utf8'));
+    if (!Array.isArray(legacy) || legacy.some(e => !e || typeof e.id !== 'string')) {
+      throw new Error(`invalid legacy queue ${name}; manual recovery required`);
     }
+    envelopes.push(...legacy);
+    cleanup.push(processing);
   }
   let files = [];
   try {
@@ -176,7 +180,7 @@ function mergeQueue() {
     envelopes.push(envelope);
     cleanup.push(full);
   }
-  if (envelopes.length === 0) return;
+  if (envelopes.length === 0 && cleanup.length === 0) return;
   transact(() => {
     for (const envelope of envelopes) {
       const existing = state.events[envelope.id];
@@ -259,23 +263,44 @@ async function pollActivity() {
       if (typeof feed.epoch === 'string' && feed.epoch) {
         if (state.activityEpoch && feed.epoch !== state.activityEpoch && !epochResetDone) {
           log('activity epoch changed:', state.activityEpoch, '->', feed.epoch, '; resetting cursor');
+          transact(() => {
           state.notes.push({
             kind: 'activity-epoch-reset',
             detail: `activity epoch 由 ${state.activityEpoch} 变为 ${feed.epoch}，游标重置为 0 重新观测`,
           });
+          // Preserve historical links but never match a new epoch against
+          // an old seq. Freeze previously emitted events for manual reconciliation.
+          state.observationHistory ??= [];
+          state.observationHistory.push({
+            epoch: state.activityEpoch,
+            cursor: state.activityCursor,
+            bindings: { ...state.boundSeqs },
+            events: Object.values(state.events).filter(e => e.emittedAt).map(e => ({
+              eventId: e.envelope.id, inboundSeq: e.inboundSeq,
+              taskId: e.taskId, confirmation: e.confirmation,
+            })),
+          });
+          state.boundSeqs = {};
+          for (const rec of Object.values(state.events)) {
+            if (!rec.emittedAt) continue;
+            rec.inboundSeq = null;
+            rec.taskId = null;
+            rec.binding = null;
+            rec.confirmation = 'reconciliation-required';
+          }
           state.activityCursor = 0;
           state.activityEpoch = feed.epoch;
+          });
           epochResetDone = true;
-          saveState();
           continue;
         }
         if (feed.epoch !== state.activityEpoch) {
-          state.activityEpoch = feed.epoch;
-          saveState();
+          transact(() => { state.activityEpoch = feed.epoch; });
         }
       }
       const activities = Array.isArray(feed.activities) ? feed.activities : [];
       if (activities.length === 0) return;
+      transact(() => {
       const firstId = activities[0].id ?? 0;
       if (firstId > state.activityCursor + 1) {
         state.notes.push({
@@ -287,7 +312,7 @@ async function pollActivity() {
       correlate(state, activities);
       const maxId = Math.max(...activities.map((a) => a.id ?? 0));
       if (maxId > state.activityCursor) state.activityCursor = maxId;
-      saveState();
+      });
       if (!feed.hasNewer) return;
     }
   } catch (error) {
