@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>绩效考核（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, M = window.MOCK;
+  var main = DS.pageShell({ active: "performance", title: "绩效考核", user: M.me.name + " · " + M.me.role, upd: "更新于 09:52:10" });
+  function dimCell(v) {
+    return h("td", null, String(v), h("div", { "class": "dimbar" }, h("i", { style: "width:" + v + "%" })));
+  }
+  function delta(d) {
+    if (d > 0) return h("span", { "class": "delta up", text: "▲" + d });
+    if (d < 0) return h("span", { "class": "delta down", text: "▼" + (-d) });
+    return h("span", { "class": "delta flat", text: "—" });
+  }
+  var tbody = h("tbody", null);
+  M.ranking.forEach(function (e, i) {
+    tbody.appendChild(h("tr", i === 0 ? { "class": "sel" } : null,
+      h("td", null, String(i + 1), delta(e.delta)),
+      h("td", null, h("b", { text: e.name })),
+      h("td", { text: e.role }),
+      dimCell(e.q), dimCell(e.e), dimCell(e.b), dimCell(e.c), dimCell(e.cost),
+      h("td", null, h("b", { style: "color:var(--accent)", text: String(e.total) }))));
+  });
+  var panel = h("div", { "class": "panel rv" },
+    h("h3", { text: "员工排行榜（当前权重：质量 35 · 效率 20 · 业务 20 · 合规 15 · 成本 10）" }),
+    h("div", { "class": "table-wrap" },
+      h("table", null,
+        h("thead", null, h("tr", null, ["名次", "员工", "岗位", "质量", "效率", "业务", "合规", "成本", "综合分"].map(function (x) { return h("th", { text: x }); }))),
+        tbody)));
+  main.appendChild(panel);
+  main.appendChild(h("section", { "class": "grid2" },
+    h("div", { "class": "panel rv" }, h("h3", { text: "个人五维画像" }), DS.stateEmpty("图表区（结构稿占位）", "实现时接 ECharts 雷达图，容器高度 300。")),
+    h("div", { "class": "panel rv" }, h("h3", { text: "绩效趋势（历次结算综合分）" }), DS.stateEmpty("图表区（结构稿占位）", "实现时接 ECharts 折线图，容器高度 300。"))));
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>
