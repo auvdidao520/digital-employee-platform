@@ -61,8 +61,16 @@ public class TaskController {
     @PostMapping("/api/tasks")
     @ResponseBody
     public ApiResult create(@RequestBody Task task, HttpSession session) {
+        // 最小入参校验（Issue #53）：title 必填，避免空标题打到数据库 NOT NULL 约束穿透为 500
+        if (task == null || task.getTitle() == null || task.getTitle().trim().isEmpty()) {
+            return ApiResult.fail("任务标题不能为空");
+        }
         SysUser user = (SysUser) session.getAttribute("loginUser");
-        return ApiResult.ok(taskService.create(task, user.getId()));
+        try {
+            return ApiResult.ok(taskService.create(task, user.getId()));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     @PostMapping("/api/tasks/{id}/dispatch")
@@ -70,7 +78,7 @@ public class TaskController {
     public ApiResult dispatch(@PathVariable Integer id) {
         try {
             return ApiResult.ok(taskService.dispatch(id));
-        } catch (IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -85,7 +93,7 @@ public class TaskController {
                 return ApiResult.fail("缺少 employeeId");
             }
             return ApiResult.ok(taskService.assign(id, Integer.valueOf(String.valueOf(employeeId))));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -94,7 +102,15 @@ public class TaskController {
     @PostMapping("/api/tasks/{id}/sync-vika")
     @ResponseBody
     public ApiResult syncVika(@PathVariable Integer id) {
-        return ApiResult.ok(vikaSyncService.syncTask(id));
+        // 与 detail 同口径（Issue #53）：任务不存在先返回业务错误，不把同步服务的说明文案当成功
+        if (taskService.detail(id) == null) {
+            return ApiResult.fail("任务不存在：" + id);
+        }
+        try {
+            return ApiResult.ok(vikaSyncService.syncTask(id));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     /** 状态流转：body {action, businessScore?, deliverable?, assigneeId?} */
@@ -109,7 +125,7 @@ public class TaskController {
             Integer assigneeId = body.get("assigneeId") == null
                     ? null : Integer.valueOf(String.valueOf(body.get("assigneeId")));
             return ApiResult.ok(taskService.changeStatus(id, action, businessScore, deliverable, assigneeId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -138,7 +154,7 @@ public class TaskController {
         }
         try {
             return ApiResult.ok(taskService.addStep(id, content.trim()));
-        } catch (IllegalArgumentException e) {
+        } catch (com.auv.dep.common.TaskInputException e) {
             return ApiResult.fail(e.getMessage());
         }
     }

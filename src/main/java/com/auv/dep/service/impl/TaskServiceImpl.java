@@ -91,7 +91,7 @@ public class TaskServiceImpl implements TaskService {
     public DispatchResultVO dispatch(Integer taskId) {
         Task task = requireTask(taskId);
         if (!"待派发".equals(task.getStatus())) {
-            throw new IllegalStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
+            throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
         }
         // Router 派单自带事务，先提交；本方法不包事务，避免 Vika 下发的 HTTP 长调用占用数据库连接
         DispatchResultVO result = routerService.dispatch(task);
@@ -105,11 +105,11 @@ public class TaskServiceImpl implements TaskService {
     public Task assign(Integer taskId, Integer employeeId) {
         Task task = requireTask(taskId);
         if (!"待派发".equals(task.getStatus())) {
-            throw new IllegalStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
+            throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
         }
         DigitalEmployee employee = employeeMapper.findById(employeeId);
         if (employee == null) {
-            throw new IllegalArgumentException("智能体不存在：" + employeeId);
+            throw new com.auv.dep.common.TaskInputException("智能体不存在：" + employeeId);
         }
         // 原子段（独立事务）：容量校验 → 生成配置快照 → 更新负责人/状态 → 落快照与留痕；
         // 本方法不包事务，提交后再走 Vika 下发，避免 HTTP 长调用占用连接（与 dispatch 同构）
@@ -160,14 +160,14 @@ public class TaskServiceImpl implements TaskService {
                 break;
             case "转交":
                 if (!"待接单".equals(task.getStatus()) && !"执行中".equals(task.getStatus())) {
-                    throw new IllegalStateException("当前状态「" + task.getStatus() + "」不能执行「转交」");
+                    throw new com.auv.dep.common.TaskStateException("当前状态「" + task.getStatus() + "」不能执行「转交」");
                 }
                 if (newAssigneeId == null) {
-                    throw new IllegalArgumentException("转交必须指定新负责人 newAssigneeId");
+                    throw new com.auv.dep.common.TaskInputException("转交必须指定新负责人 newAssigneeId");
                 }
                 DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
                 if (newAssignee == null) {
-                    throw new IllegalArgumentException("智能体不存在：" + newAssigneeId);
+                    throw new com.auv.dep.common.TaskInputException("智能体不存在：" + newAssigneeId);
                 }
                 // 转交同样受新智能体容量约束，并按其配置换新快照（Issue #24，随本事务一起提交）
                 AgentTaskContext transferCtx = agentService.prepareContext(task, newAssignee, "任务转交");
@@ -179,7 +179,7 @@ public class TaskServiceImpl implements TaskService {
                 agentService.saveContext(transferCtx);
                 break;
             default:
-                throw new IllegalArgumentException("未知操作：" + action);
+                throw new com.auv.dep.common.TaskInputException("未知操作：" + action);
         }
         return taskMapper.findById(taskId);
     }
@@ -213,14 +213,14 @@ public class TaskServiceImpl implements TaskService {
     private Task requireTask(Integer taskId) {
         Task task = taskMapper.findById(taskId);
         if (task == null) {
-            throw new IllegalArgumentException("任务不存在：" + taskId);
+            throw new com.auv.dep.common.TaskInputException("任务不存在：" + taskId);
         }
         return task;
     }
 
     private void requireStatus(Task task, String expected, String action) {
         if (!expected.equals(task.getStatus())) {
-            throw new IllegalStateException(
+            throw new com.auv.dep.common.TaskStateException(
                     "当前状态「" + task.getStatus() + "」不能执行「" + action + "」，需要状态「" + expected + "」");
         }
     }
