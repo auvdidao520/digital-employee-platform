@@ -8,7 +8,8 @@ import { resolve } from "node:path";
 
 const data = resolve(process.env.DEP_RUNTIME_DATA || "/runtime/data");
 const queue = resolve(data, "dep-state");
-const engineUrl = "http://127.0.0.1:18497";
+const engineUrl = process.env.DEP_ENGINE_URL || "http://127.0.0.1:18497";
+const port = Number(process.env.DEP_BRIDGE_PORT || 18498);
 const token = process.env.DEP_BRIDGE_TOKEN || "";
 if (token.length < 32) throw new Error("DEP_BRIDGE_TOKEN must be at least 32 characters");
 const native = new DatabaseSync(resolve(data, "superagent.sqlite3"), { readOnly: true });
@@ -58,7 +59,11 @@ function existingEnvelope(key) {
   const recorded = connectorState().events?.[id]?.envelope;
   if (recorded) return recorded;
   try { return JSON.parse(readFileSync(resolve(queue, "queue", id + ".json"), "utf8")); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  catch (error) {
+    // Consumption commits state before removing the queue file; re-read to close the race.
+    if (error.code === "ENOENT") return connectorState().events?.[id]?.envelope || null;
+    throw error;
+  }
 }
 createServer(async (request, response) => {
   try {
@@ -100,4 +105,4 @@ createServer(async (request, response) => {
     send(response, error instanceof SyntaxError || error instanceof RangeError ? 400 : 503,
       { error: "Vika bridge request unavailable" });
   }
-}).listen(18498, "127.0.0.1");
+}).listen(port, "127.0.0.1");

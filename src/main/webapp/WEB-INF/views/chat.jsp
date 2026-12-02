@@ -81,12 +81,12 @@
 <%-- 服务端值只经隐藏 DOM 节点传递，脚本以 textContent 读取真实字符串：
      fn:escapeXml 是 HTML 上下文转义，不能当 JavaScript 字符串编码使用（CR #75-2） --%>
 <span id="bootCtx" hidden>${fn:escapeXml(ctx)}</span>
-<span id="bootMe" hidden>${fn:escapeXml(sessionScope.loginUser.realName)}</span>
+<span id="bootMe" data-owner="${sessionScope.loginUser.id}" hidden>${fn:escapeXml(sessionScope.loginUser.realName)}</span>
 <script>
 const CTX = document.getElementById("bootCtx").textContent;
 const ME = document.getElementById("bootMe").textContent;
-const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
-const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
+const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
+const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100,"待核对":70,"待答复":60,"执行受阻":60,"执行失败":0,"已停止":0,"已关闭":0};
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
 let pendingLabel = "";
@@ -418,12 +418,22 @@ function showNew() {
 }
 
 // Keep one stable key per unchanged submission across transport failures.
-let pendingHomeRequest = null;
-let pendingFormRequest = null;
-function requestFor(previous, data) {
-  const serialized = JSON.stringify(data);
-  if (previous && previous.data === serialized) return previous;
-  return { data: serialized, key: crypto.randomUUID() };
+const requestOwner=document.getElementById("bootMe").dataset.owner;
+async function requestFor(kind,data) {
+  if (!window.crypto?.subtle || !window.crypto?.randomUUID) throw new Error("派工需要 HTTPS 或本机安全访问地址");
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(data)));
+  const digest=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+  const slot="dep.request."+requestOwner+"."+kind;
+  try {
+    const old=JSON.parse(sessionStorage.getItem(slot)||"null");
+    if(old?.digest===digest && old.key) return old.key;
+    const key=crypto.randomUUID();
+    sessionStorage.setItem(slot,JSON.stringify({digest,key}));
+    return key;
+  } catch(e) { throw new Error("无法保存请求标识，未提交；请启用会话存储后重试"); }
+}
+function clearRequest(kind) {
+  try { sessionStorage.removeItem("dep.request."+requestOwner+"."+kind); } catch(e) { }
 }
 async function createTask() {
   if (pendingLabel) return;
@@ -435,12 +445,12 @@ async function createTask() {
   try {
     const payload = { title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
       priority: document.getElementById("nPriority").value };
-    pendingFormRequest = requestFor(pendingFormRequest, payload);
+    const requestId = await requestFor("form",payload);
     const task = await api("/api/chat/leader/work-orders", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({...payload, requestId: pendingFormRequest.key})
+      body: JSON.stringify({...payload, requestId})
     });
-    pendingFormRequest = null;
+    clearRequest("form");
     toast("工单已登记，等待数字领导派工");
     await loadSessions(task.id);
   } catch (error) {
@@ -474,12 +484,12 @@ async function sendComment() {
     document.querySelector(".chat-empty")?.remove();
     appendBubble(textMessage("me", "我", text) + waitingMessage());
     try {
-      pendingHomeRequest = requestFor(pendingHomeRequest, {text});
+      const requestId = await requestFor("home",{text});
       await api("/api/chat/leader", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, requestId: pendingHomeRequest.key })
+        body: JSON.stringify({ text, requestId })
       });
-      pendingHomeRequest = null;
+      clearRequest("home");
     } catch (error) {
       toast(error.message);
       if (homeMode && !input.value) input.value = text;

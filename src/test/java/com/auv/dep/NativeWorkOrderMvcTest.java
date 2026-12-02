@@ -32,6 +32,7 @@ public class NativeWorkOrderMvcTest {
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final AtomicInteger submissions=new AtomicInteger();
     private static volatile boolean delivered;
+    private static volatile String currentBinding=BINDING;
     private static HttpServer server;
     private static ClassPathXmlApplicationContext root;
     private static XmlWebApplicationContext web;
@@ -47,12 +48,15 @@ public class NativeWorkOrderMvcTest {
                 Map<String,Object> data=new LinkedHashMap<>();
                 int code=200;
                 if (!("Bearer "+TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) code=401;
-                else if ("/health".equals(path)) {data.put("ready",true);data.put("binding",BINDING);}
-                else if (!BINDING.equals(exchange.getRequestHeaders().getFirst("X-DEP-Binding"))) code=409;
+                else if ("/health".equals(path)) {data.put("ready",true);data.put("binding",currentBinding);}
+                else if (!currentBinding.equals(exchange.getRequestHeaders().getFirst("X-DEP-Binding"))) code=409;
                 else if ("POST".equals(exchange.getRequestMethod())) {
                     JsonNode body=JSON.readTree(exchange.getRequestBody());
-                    submissions.incrementAndGet();
-                    data.put("key",body.path("key").asText());data.put("binding",BINDING);data.put("queued",true);
+                    if ("bad transport".equals(body.path("title").asText())) code=400;
+                    else {
+                        submissions.incrementAndGet();
+                        data.put("key",body.path("key").asText());data.put("binding",currentBinding);data.put("queued",true);
+                    }
                 } else {
                     String key=path.substring(path.lastIndexOf('/')+1);
                     data.put("binding",BINDING);data.put("key",key);
@@ -93,6 +97,8 @@ public class NativeWorkOrderMvcTest {
             user.getPwdVersion()==null?0:user.getPwdVersion());return s;
     }
     @Test public void controlledDemoAuthorizationAndEvidenceGates() throws Exception {
+        delivered=false;
+        int before=submissions.get();
         String request=UUID.randomUUID().toString();
         String payload="{\"text\":\"compute 17 + 26\",\"requestId\":\""+request+"\"}";
         for(int i=0;i<2;i++) mvc.perform(post("/api/chat/leader").session(session(owner))
@@ -110,7 +116,7 @@ public class NativeWorkOrderMvcTest {
             .content("{\"action\":\"审核通过\"}")).andExpect(status().isForbidden());
         VikaNativeWorkOrderService work=root.getBean(VikaNativeWorkOrderService.class);
         work.synchronize();
-        assertEquals(1,submissions.get());
+        assertEquals(before+1,submissions.get());
         assertEquals("delivery-unconfirmed",db.queryForObject("SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,id));
         assertEquals("待核对",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertNull(db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
@@ -120,11 +126,42 @@ public class NativeWorkOrderMvcTest {
         delivered=true;
         db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
         work.synchronize();
-        assertEquals(1,submissions.get());
+        assertEquals(before+1,submissions.get());
         String latest=(String)work.evidence(id,owner.getId()).get("snapshot");
         assertNotEquals(snapshot,latest);
         work.confirmDelivery(id,owner.getId(),latest,Collections.singletonList("final-key"),true);
         assertEquals("待审核",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertEquals("43",db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
+    }
+    @Test public void fairSchedulingAndBindingChange() {
+        VikaNativeWorkOrderService work=root.getBean(VikaNativeWorkOrderService.class);
+        java.util.List<Integer> ids=new ArrayList<>();
+        try {
+            for(int i=0;i<23;i++) {
+                com.auv.dep.entity.Task draft=new com.auv.dep.entity.Task();
+                draft.setTitle(i==0?"bad transport":"queue-"+i);
+                draft.setContent("synthetic task");draft.setPriority("中");
+                ids.add(work.enqueue(draft,owner.getId(),UUID.randomUUID().toString(),false).getId());
+            }
+            for(int i=0;i<4;i++) work.synchronize();
+            assertEquals("reconciliation-required",db.queryForObject("SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,ids.get(0)));
+            for(int i=1;i<ids.size();i++)
+                assertNotEquals("pending",db.queryForObject("SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,ids.get(i)));
+            com.auv.dep.entity.Task draft=new com.auv.dep.entity.Task();draft.setTitle("generation change");draft.setContent("test");draft.setPriority("中");
+            int id=work.enqueue(draft,owner.getId(),UUID.randomUUID().toString(),false).getId();
+            ids.add(id);
+            int before=submissions.get();
+            currentBinding="bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+            work.synchronize();
+            assertEquals("reconciliation-required",db.queryForObject("SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,id));
+            assertEquals(before,submissions.get());
+        } finally {
+            currentBinding=BINDING;
+            for(Integer id:ids) {
+                db.update("DELETE FROM native_vika_order WHERE platform_task_id=?",id);
+                db.update("DELETE FROM task_step WHERE task_id=?",id);
+                db.update("DELETE FROM task WHERE id=?",id);
+            }
+        }
     }
 }
