@@ -53,6 +53,10 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsTables();
         ensureScheduleTables();
         ensureKnowledgeTable();
+        ResourceDatabasePopulator chatMigration = new ResourceDatabasePopulator();
+        chatMigration.setSqlScriptEncoding("UTF-8");
+        chatMigration.addScript(new ClassPathResource("sql/leader-chat.sql"));
+        chatMigration.execute(dataSource);
         ensurePasswordHashes();
     }
 

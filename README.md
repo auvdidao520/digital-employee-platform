@@ -4,7 +4,7 @@
 
 平台以 OpenViking SuperAgent（OVSA）为数字员工原型：一名数字员工即一个 OVSA 实例。整体分四层：
 
-1. **交互层 — 数字领导 Bot 会话（首页）**：用户登录后进入会话页，向「数字领导」（管理型数字员工）交代需求；数字领导确认派单、同步进度、汇报结果与绩效。一条会话对应一个任务，会话列表即任务列表。任务详情页是数字领导与数字员工的协作记录（派单记录、执行步骤、留言、审核）。
+1. **交互层 — 数字领导会话（首页）**：用户向 Vika Router 提交任务，由 Vika Worker 执行。右侧工单列表进入任务详情，查看派单、执行步骤、留言和审核记录。
 2. **管理层 — 本平台（SSM）**：Router 派单（技能匹配、当前负载、历史绩效加权）、任务状态机（待派发 → 待接单 → 执行中 → 待审核 → 已完成）、全流程留痕（子任务、执行步骤、留言、产出），以及数据总览与绩效看板。
 3. **执行底层 — Vika（OVSA）**：已绑定的数字员工即 Vika 实例，任务经 VikingBot Gateway 的 Chat API 下发执行、执行事件回流，上下文由 OpenViking 承载；未绑定员工走平台内流转（见下「Vika 接入」一节）。
 4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**本系统并未集成 DeepEval 本体**，结算是 QLExpress 公式引擎按可配置公式执行的。
@@ -32,6 +32,17 @@
 3. 数据文件落在 Tomcat 工作目录的 `data/dep.db`，重启不丢；想恢复初始数据，停服后删掉该文件再启动即可（会自动重新建表灌种子）。
 
 为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，十六张表的结构语义不变（建表与种子脚本以 `src/main/resources/sql/schema.sql`、`seed.sql` 为唯一事实源，换方言时改此二文件；仓库根目录的旧副本已于 Issue #52 删除）。
+
+## 数字领导的原生工单接入
+
+数字领导是 Vika Router。网页提交需求后，平台登记工单，通过 External Connector 0.2 交给 Router。Vika Worker 执行，平台按实际状态和产出更新工单。网页对话按账号保存在 SQLite。
+
+在 Tomcat 的 `conf/dep-vika.properties` 中配置环回桥接进程和获准派工的网页登录账号。
+
+```properties
+dep.vika.bridge-url=http://127.0.0.1:18498
+dep.vika.username=admin
+```
 
 ## 测试
 

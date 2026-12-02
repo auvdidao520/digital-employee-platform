@@ -10,7 +10,70 @@
     iconPending = true;
     requestAnimationFrame(function () { iconPending = false; icons(); });
   }
+  // 普通工作台共用收起偏好，窄屏默认使用图标栏。
+  function setupWorkspaceNav() {
+    var sidebar = document.querySelector(".sess-col, .sidebar");
+    if (!sidebar || !sidebar.querySelector('nav a[href$="/chat"]')) return;
+    var chat = sidebar.classList.contains("sess-col");
+    var brand = sidebar.querySelector(".sess-brand, .logo");
+    if (!brand) return;
+
+    sidebar.classList.add("workspace-sidebar");
+    sidebar.id = "workspaceSidebar";
+    if (!chat) document.body.classList.add("with-workspace-sidebar");
+
+    var links = sidebar.querySelectorAll("nav a");
+    links.forEach(function (link) {
+      var name = link.textContent.trim();
+      link.setAttribute("aria-label", name);
+      link.title = name;
+      if (link.classList.contains("active")) link.setAttribute("aria-current", "page");
+    });
+
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "panel-toggle workspace-toggle";
+    toggle.setAttribute("aria-controls", sidebar.id);
+    toggle.innerHTML = '<i data-lucide="panel-left"></i>';
+    brand.prepend(toggle);
+
+    var desktop = matchMedia("(min-width: 901px)");
+    var preference;
+    try { preference = localStorage.getItem("dep.navCollapsed"); } catch (e) { /* 会话内仍可切换 */ }
+
+    function setCollapsed(collapsed) {
+      sidebar.classList.toggle("is-collapsed", collapsed);
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      var label = collapsed ? "展开左侧栏" : "收起左侧栏";
+      toggle.setAttribute("aria-label", label);
+      toggle.title = label;
+    }
+
+    setCollapsed(!desktop.matches || preference === "true");
+    toggle.addEventListener("click", function () {
+      var collapsed = !sidebar.classList.contains("is-collapsed");
+      setCollapsed(collapsed);
+      if (desktop.matches) {
+        preference = String(collapsed);
+        try { localStorage.setItem("dep.navCollapsed", preference); } catch (e) { /* 当前页面已生效 */ }
+      }
+    });
+    desktop.addEventListener("change", function () { setCollapsed(!desktop.matches || preference === "true"); });
+    sidebar.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !sidebar.classList.contains("is-collapsed")) {
+        setCollapsed(true);
+        toggle.focus();
+      }
+    });
+    if (chat) {
+      sidebar.addEventListener("click", function (event) {
+        if (!desktop.matches && event.target.closest(".sess-new")) setCollapsed(true);
+      });
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    setupWorkspaceNav();
     icons();
     if (document.body) {
       new MutationObserver(scheduleIcons).observe(document.body, { childList: true, subtree: true });

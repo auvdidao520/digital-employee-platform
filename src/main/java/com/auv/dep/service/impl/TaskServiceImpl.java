@@ -90,6 +90,9 @@ public class TaskServiceImpl implements TaskService {
     @Override
     public DispatchResultVO dispatch(Integer taskId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null) {
+            throw new com.auv.dep.common.TaskStateException("该工单由数字领导派工");
+        }
         if (!"待派发".equals(task.getStatus())) {
             throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
         }
@@ -104,6 +107,9 @@ public class TaskServiceImpl implements TaskService {
     @Override
     public Task assign(Integer taskId, Integer employeeId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null) {
+            throw new com.auv.dep.common.TaskStateException("该工单由数字领导派工");
+        }
         if (!"待派发".equals(task.getStatus())) {
             throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
         }
@@ -123,6 +129,9 @@ public class TaskServiceImpl implements TaskService {
     public Task changeStatus(Integer taskId, String action, Double businessScore,
                              String deliverable, Integer newAssigneeId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null && !"审核通过".equals(action)) {
+            throw new com.auv.dep.common.TaskStateException("该工单的执行状态由数字员工回传");
+        }
         Task update = new Task();
         update.setId(taskId);
         switch (action) {

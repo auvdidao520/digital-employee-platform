@@ -1,0 +1,83 @@
+package com.auv.dep.controller;
+
+import com.auv.dep.common.ApiResult;
+import com.auv.dep.common.TaskInputException;
+import com.auv.dep.entity.SysUser;
+import com.auv.dep.entity.Task;
+import com.auv.dep.service.ChatHistoryService;
+import com.auv.dep.service.VikaNativeWorkOrderService;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseBody;
+
+import javax.servlet.http.HttpSession;
+
+@Controller
+public class LeaderChatController {
+    private static final int MAX_MESSAGE_CHARS = 4_000;
+    private final VikaNativeWorkOrderService work;
+    private final ChatHistoryService conversations;
+
+    public LeaderChatController(VikaNativeWorkOrderService work, ChatHistoryService conversations) {
+        this.work = work;
+        this.conversations = conversations;
+    }
+
+    @GetMapping("/api/chat/leader")
+    @ResponseBody
+    public ApiResult history(HttpSession session) {
+        SysUser user = user(session);
+        work.requireAccess(user.getUsername());
+        return ApiResult.ok(conversations.history(user.getId()));
+    }
+
+    @PostMapping(value = "/api/chat/leader", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public ApiResult chat(@RequestBody Message message, HttpSession session) {
+        SysUser user = user(session);
+        work.requireAccess(user.getUsername());
+        return ApiResult.ok(conversations.chat(user.getId(), required(message.text, "消息")));
+    }
+
+    @PostMapping(value = "/api/chat/leader/work-orders", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public ApiResult createWorkOrder(@RequestBody WorkOrder order, HttpSession session) {
+        SysUser user = user(session);
+        work.requireAccess(user.getUsername());
+        Task task = new Task();
+        task.setTitle(required(order.title, "任务标题"));
+        task.setContent(required(order.content, "需求说明"));
+        task.setPriority(order.priority);
+        task.setRequiredSkill(order.requiredSkill);
+        work.requireReady();
+        return ApiResult.ok(work.enqueue(task, user.getId(), null));
+    }
+
+    private SysUser user(HttpSession session) {
+        return (SysUser) session.getAttribute("loginUser");
+    }
+
+    private String required(String value, String field) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new TaskInputException(field + "不能为空");
+        }
+        if (value.length() > MAX_MESSAGE_CHARS) {
+            throw new TaskInputException(field + "最多允许 " + MAX_MESSAGE_CHARS + " 个字符");
+        }
+        return value.trim();
+    }
+
+    public static class Message {
+        public String text;
+    }
+
+    public static class WorkOrder {
+        public String title;
+        public String content;
+        public String requiredSkill;
+        public String priority;
+    }
+}

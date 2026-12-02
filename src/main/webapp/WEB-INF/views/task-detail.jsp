@@ -17,7 +17,7 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
@@ -55,7 +55,7 @@ function load() {
     const STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
     const stageIdx = STAGES.indexOf(t.status);
     const DIMS = [["质量", "qualityScore"], ["效率", "efficiencyScore"], ["业务结果", "businessScore"], ["合规", "complianceScore"], ["成本", "costScore"]];
-    const actionHtml = {
+    const manualActions = {
       "待派发": `<button onclick="post(CTX+'/api/tasks/'+TASK_ID+'/dispatch').then(r=>{if(r.code!==0){alert(r.msg);return;}toast(r.data.reason);load()})"><i data-lucide="sparkles"></i>Router 自动派单</button>`,
       "待接单": `<button onclick="act('接单')"><i data-lucide="check"></i>接单</button>`,
       "执行中": `<input id="inDeliverable" placeholder="产出物（提交时填写）" size="26">
@@ -68,6 +68,9 @@ function load() {
       "已完成": `<select id="inKbCat"><option>复盘经验</option><option>编码规范</option><option>常见 Bug 模式</option><option>接口约定</option></select>
                  <button onclick="post(CTX+'/api/knowledge/from-task/'+TASK_ID,{category:document.getElementById('inKbCat').value}).then(r=>{if(r.code!==0){alert(r.msg);return;}toast('已沉淀到知识库')})"><i data-lucide="library"></i>沉淀到知识库</button>`
     }[t.status] || "";
+    const actionHtml = t.nativeStage && t.status !== "已完成"
+      ? (t.status === "待审核" ? `<button onclick="act('审核通过')"><i data-lucide="badge-check"></i>审核通过</button>` : "")
+      : manualActions;
     const p = d.performance;
     app.innerHTML = `
       <div class="topbar"><div><h2>\${esc(t.title)}</h2>
@@ -75,7 +78,7 @@ function load() {
       <span class="tag \${esc(STATUS_CLASS[t.status])}" style="font-size:14px;padding:5px 14px">\${esc(t.status)}</span></div>
       <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${esc(t.content ?? "")}</p>
       <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${esc(t.creatorName ?? "—")} · 优先级：\${esc(t.priority)} · 所需技能：\${esc(t.requiredSkill ?? "—")} ·
-      负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单")}</p>
+      负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : t.nativeStage ? "Vika Worker" : "尚未派单")}</p>
       \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${esc(t.assigneeName)}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${esc(t.assigneeId)}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
       <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
