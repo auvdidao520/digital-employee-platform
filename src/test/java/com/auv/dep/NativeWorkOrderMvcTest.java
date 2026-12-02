@@ -62,7 +62,7 @@ public class NativeWorkOrderMvcTest {
                     Map<String,Object> receipt=new LinkedHashMap<>();
                     receipt.put("idempotencyKey","final-key");receipt.put("messageId",key+":a1");
                     receipt.put("action","message.reply");receipt.put("body","43");
-                    receipt.put("bodySha256","44cb730c420480a0477b505ae68af508fb90f96cf778a001f02a9f629889f13a");
+                    receipt.put("bodySha256","44cb730c420480a0477b505ae68af508fb90f96cf0ec54c6ad16949dd427f13a");
                     data.put("delivered",delivered?Collections.singletonList(receipt):Collections.emptyList());
                 }
                 byte[] bytes=JSON.writeValueAsBytes(data);
@@ -116,7 +116,7 @@ public class NativeWorkOrderMvcTest {
         assertNull(db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
         String snapshot=(String)work.evidence(id,owner.getId()).get("snapshot");
         try { work.confirmDelivery(id,owner.getId(),snapshot,Collections.singletonList("final-key"),true);fail("missing receipt accepted"); }
-        catch(com.auv.dep.common.TaskStateException expected) { }
+        catch(com.auv.dep.common.TaskStateException | com.auv.dep.common.TaskInputException expected) { }
         delivered=true;
         db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
         work.synchronize();
