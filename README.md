@@ -42,7 +42,10 @@
 ```properties
 dep.vika.bridge-url=http://127.0.0.1:18498
 dep.vika.username=admin
+dep.vika.bridge-token=<与桥接进程 DEP_BRIDGE_TOKEN 一致的至少32字符随机值>
 ```
+
+桥接进程必须配置 `DEP_BRIDGE_TOKEN`，不提交真实 token；它是平台与桥接之间的认证凭据，不是 Vika/OV 凭据。运行时数据目录内 `.dep-binding-id` 随同原生数据库保存，替换/恢复数据库时必须轮换标记；旧工单禁止跨绑定重投。工单已登记不代表已建单，原生 SQLite `done`、草稿与未分类回传仅为待核对证据，暂不自动进入待审核，后续人工确认机制须另行验证。
 
 ## 测试
 

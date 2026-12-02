@@ -39,7 +39,7 @@ public class LeaderChatController {
     public ApiResult chat(@RequestBody Message message, HttpSession session) {
         SysUser user = user(session);
         work.requireAccess(user.getUsername());
-        return ApiResult.ok(conversations.chat(user.getId(), required(message.text, "消息")));
+        return ApiResult.ok(conversations.chat(user.getId(), required(message.text, "消息"), message.requestId));
     }
 
     @PostMapping(value = "/api/chat/leader/work-orders", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -53,8 +53,7 @@ public class LeaderChatController {
         task.setPriority(order.priority == null ? "中" : order.priority);
         if (!java.util.Arrays.asList("高", "中", "低").contains(task.getPriority())) throw new TaskInputException("优先级不合法");
         task.setRequiredSkill(optionalSkill(order.requiredSkill));
-        work.requireReady();
-        return ApiResult.ok(work.enqueue(task, user.getId(), null));
+        return ApiResult.ok(work.enqueue(task, user.getId(), order.requestId, false));
     }
 
     private SysUser user(HttpSession session) {
@@ -81,9 +80,11 @@ public class LeaderChatController {
 
     public static class Message {
         public String text;
+        public String requestId;
     }
 
     public static class WorkOrder {
+        public String requestId;
         public String title;
         public String content;
         public String requiredSkill;

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS leader_chat_turn (
 CREATE INDEX IF NOT EXISTS leader_chat_by_user ON leader_chat_turn(user_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS leader_chat_one_pending ON leader_chat_turn(user_id) WHERE status = 'pending';
 
--- 容器重启后保留已经发送的用户消息，并给出上一次请求的真实状态。
+-- 旧版未原子登记的 pending turn 没有可确认的工单；新版 turn 与工单同一事务提交。
 UPDATE leader_chat_turn SET status = 'failed', reply = '回复因服务重启中断，请重试'
 WHERE status = 'pending';
 

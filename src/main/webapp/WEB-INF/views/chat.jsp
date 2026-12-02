@@ -416,6 +416,14 @@ function showNew() {
   document.getElementById("nTitle").focus();
 }
 
+// Keep one stable key per unchanged submission across transport failures.
+let pendingHomeRequest = null;
+let pendingFormRequest = null;
+function requestFor(previous, data) {
+  const serialized = JSON.stringify(data);
+  if (previous && previous.data === serialized) return previous;
+  return { data: serialized, key: crypto.randomUUID() };
+}
 async function createTask() {
   if (pendingLabel) return;
   const title = document.getElementById("nTitle").value.trim();
@@ -424,11 +432,14 @@ async function createTask() {
   pendingLabel = "正在登记工单";
   updateLeaderStatus();
   try {
+    const payload = { title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
+      priority: document.getElementById("nPriority").value };
+    pendingFormRequest = requestFor(pendingFormRequest, payload);
     const task = await api("/api/chat/leader/work-orders", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
-        priority: document.getElementById("nPriority").value })
+      body: JSON.stringify({...payload, requestId: pendingFormRequest.key})
     });
+    pendingFormRequest = null;
     toast("工单已登记，等待数字领导派工");
     await loadSessions(task.id);
   } catch (error) {
@@ -462,10 +473,12 @@ async function sendComment() {
     document.querySelector(".chat-empty")?.remove();
     appendBubble(textMessage("me", "我", text) + waitingMessage());
     try {
+      pendingHomeRequest = requestFor(pendingHomeRequest, {text});
       await api("/api/chat/leader", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text })
+        body: JSON.stringify({ text, requestId: pendingHomeRequest.key })
       });
+      pendingHomeRequest = null;
     } catch (error) {
       toast(error.message);
       if (homeMode && !input.value) input.value = text;
@@ -478,6 +491,7 @@ async function sendComment() {
     return;
   }
   if (!currentId) return;
+  if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
   input.value = "";
   appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
