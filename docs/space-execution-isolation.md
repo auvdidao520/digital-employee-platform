@@ -1,5 +1,7 @@
 # 个人空间 → Vika 实例与 OpenViking 记忆的隔离契约（设计）
 
+> **2026-12-02 决策更新（#88）**：用户确认一空间多实例、每员工独立 Vika。E1、E2、E5 的粒度按 [新设计](employee-vika-instance-architecture.md) 更新，旧一空间唯一绑定和共享员工实例口径不再作为实施依据；权威身份、ACL、凭据、代际和实测门槛继续适用。
+
 > 对应 Issue #70。本文只做设计，不含生产实现代码；实施 PR 的拆分建议在第 9 节，待 #57/#60 设计确认与 #64 归属边界（PR #67）落定后再拆，本任务不拆实现 Issue。
 > 源码基线（与 #60 同）：上游 `volcengine/OpenViking` 分支 `feat/vika`，commit `96c5e6c9e0efbb2f36176859b633126ce87dba22`；用户 fork `auvdidao520/OpenViking` 的 `feat/dingtalk-dws-group@00cb1156ec133c81fb1930ba89e886c7584856fb`。本次已逐文件核对隔离相关源码（见第 2 节与附录索引）：身份核心文件 `ov-connection.mjs`、`ov-isolation.mjs` 在两份基线间逐字节一致；`config.mjs`、`ecosystem.config.cjs`、`config.example.json` 内容有差异，但每实例独立 `dataDir`/`workspace`/`ovConfig`/`port`、每 dataDir 独立 SQLite 与锁、每实例独立进程映射等隔离语义在两份基线中均成立（fork 侧已抽验对应行）。
 > 凡论断均指回源码路径；核对不到的写「未核实」。**本文不声称任何真实实例验证**：双空间隔离测试计划在第 8 节，其中标注为「必须真实实例验证」的条目目前全部未验证（与 #69 的 BLOCKED 状态一致）。
