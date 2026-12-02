@@ -19,7 +19,6 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules" class="active"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>

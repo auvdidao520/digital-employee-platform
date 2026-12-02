@@ -17,7 +17,7 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
@@ -33,7 +33,7 @@
 <script>
 const CTX = "${ctx}";
 const TASK_ID = ${taskId};
-const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
+const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done", "待核对":"t-review", "待答复":"t-wait", "执行受阻":"t-pending", "执行失败":"t-pending", "已停止":"t-pending", "已关闭":"t-pending" };
 let employees = [];
 function fmt(dt) { return dt ? String(dt).replace("T", " ").slice(0, 16) : "—"; }
 function post(url, body) {
@@ -44,18 +44,59 @@ function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
     .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
 }
+async function showEvidence() {
+  const box = document.getElementById("nativeEvidence");
+  if (!box) return;
+  try {
+    const response=await fetch(CTX+"/api/chat/leader/work-orders/"+TASK_ID+"/evidence").then(r=>r.json());
+    if (response.code!==0) throw new Error(response.msg);
+    const e=response.data;
+    box.replaceChildren();
+    const title=document.createElement("h3"); title.textContent="原生执行证据（未分类）"; box.append(title);
+    for (const order of e.orders||[]) {
+      const line=document.createElement("p");
+      line.textContent="工单 "+order.id+" · "+order.status+" · 草稿（非交付）";
+      const pre=document.createElement("pre"); pre.textContent=order.draft||order.question||"—";
+      box.append(line,pre);
+    }
+    for (const receipt of e.delivered||[]) {
+      const line=document.createElement("label");
+      const check=document.createElement("input"); check.type="checkbox"; check.className="receipt-choice";
+      check.value=receipt.idempotencyKey||""; check.disabled=!check.value||!receipt.body||receipt.action!=="message.reply";
+      line.append(check,document.createTextNode(" 选择实际最终成果（需人工核实）"));
+      const pre=document.createElement("pre"); pre.textContent=receipt.body||"—";
+      box.append(line,pre);
+    }
+    if(e.confirmation){const audit=document.createElement("p");audit.textContent="已人工核对，选定回传："+(e.confirmation.receiptKeys||[]).join("、");box.append(audit);}
+    if (e.stage==="delivery-unconfirmed" && e.snapshot && (e.delivered||[]).length) {
+      const button=document.createElement("button"); button.textContent="确认选定交付，提交业务审核";
+      button.onclick=async ()=>{
+        const keys=Array.from(box.querySelectorAll(".receipt-choice:checked"),n=>n.value);
+        if (!keys.length || !confirm("请先在原生侧核对全部工单已结束、选定回传确为最终成果。确认后进入业务审核，不自动结算绩效。")) return;
+        button.disabled=true;
+        try {
+          const result=await post(CTX+"/api/chat/leader/work-orders/"+TASK_ID+"/confirm-delivery",
+            {snapshot:e.snapshot,keys,attested:true});
+          if (result.code!==0) throw new Error(result.msg);
+          load();
+        } catch(err) { alert(err.message); showEvidence(); }
+      };
+      box.append(button);
+    }
+  } catch(e) { box.textContent="证据读取失败："+e.message; }
+}
 function load() {
   Promise.all([
     fetch(CTX + "/api/tasks/" + TASK_ID).then(r => r.json()),
     fetch(CTX + "/api/employees").then(r => r.json())
   ]).then(([res, empRes]) => {
-    if (res.code !== 0) { app.innerHTML = "<p>" + res.msg + "</p>"; return; }
+    if (res.code !== 0) { app.innerHTML = "<p>" + esc(res.msg) + "</p>"; return; }
     employees = empRes.data;
     const d = res.data, t = d.task;
     const STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
     const stageIdx = STAGES.indexOf(t.status);
     const DIMS = [["质量", "qualityScore"], ["效率", "efficiencyScore"], ["业务结果", "businessScore"], ["合规", "complianceScore"], ["成本", "costScore"]];
-    const actionHtml = {
+    const manualActions = {
       "待派发": `<button onclick="post(CTX+'/api/tasks/'+TASK_ID+'/dispatch').then(r=>{if(r.code!==0){alert(r.msg);return;}toast(r.data.reason);load()})"><i data-lucide="sparkles"></i>Router 自动派单</button>`,
       "待接单": `<button onclick="act('接单')"><i data-lucide="check"></i>接单</button>`,
       "执行中": `<input id="inDeliverable" placeholder="产出物（提交时填写）" size="26">
@@ -68,6 +109,9 @@ function load() {
       "已完成": `<select id="inKbCat"><option>复盘经验</option><option>编码规范</option><option>常见 Bug 模式</option><option>接口约定</option></select>
                  <button onclick="post(CTX+'/api/knowledge/from-task/'+TASK_ID,{category:document.getElementById('inKbCat').value}).then(r=>{if(r.code!==0){alert(r.msg);return;}toast('已沉淀到知识库')})"><i data-lucide="library"></i>沉淀到知识库</button>`
     }[t.status] || "";
+    const actionHtml = t.nativeStage && t.status !== "已完成"
+      ? (t.status === "待审核" && t.nativeStage === "delivery-confirmed" ? `<button onclick="act('审核通过')"><i data-lucide="badge-check"></i>审核通过</button>` : "")
+      : manualActions;
     const p = d.performance;
     app.innerHTML = `
       <div class="topbar"><div><h2>\${esc(t.title)}</h2>
@@ -75,17 +119,17 @@ function load() {
       <span class="tag \${esc(STATUS_CLASS[t.status])}" style="font-size:14px;padding:5px 14px">\${esc(t.status)}</span></div>
       <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">\${esc(t.content ?? "")}</p>
       <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${esc(t.creatorName ?? "—")} · 优先级：\${esc(t.priority)} · 所需技能：\${esc(t.requiredSkill ?? "—")} ·
-      负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : "尚未派单")}</p>
+      负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : t.nativeStage ? "Vika Worker" : "尚未派单")}</p>
       \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${esc(t.assigneeName)}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${esc(t.assigneeId)}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
       <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">
-        <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
+        <div class="panel"><h3>执行步骤（平台观测与留痕）</h3><div class="timeline">
           \${d.steps.map(s => `<div><span class="tt">\${fmt(s.stepTime)}</span>\${esc(s.content)}\${s.source === "Vika 同步" ? ' <span class="tag" style="font-size:11px">来源：Vika 同步</span>' : ""}</div>`).join("") || "暂无记录"}</div>
           \${t.vikaSessionId ? `<div class="actions"><span style="font-size:12.5px;color:var(--muted)">Vika 会话：\${esc(t.vikaSessionId)}</span>
             <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/sync-vika').then(r=>{alert(r.data || r.msg);load()})"><i data-lucide="refresh-cw"></i>同步 Vika 记录</button></div>` : ""}
-          <div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
-            <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>
+          \${t.nativeStage ? '': `<div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
+            <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>`}
           <h3 style="margin-top:16px">协作留言</h3>
           \${d.comments.map(c => `<div class="cmt"><b>\${esc(c.authorName)}</b><span>\${fmt(c.createTime)}</span><br>\${esc(c.content)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
           <textarea class="ta" id="inComment" placeholder="写一条协作留言" style="margin-top:10px"></textarea>
@@ -98,6 +142,7 @@ function load() {
             历史上下文：\${esc(d.agentContext.historyContext)}</p></div>` : ""}
           <div class="panel"><h3>子任务</h3><ul class="check">
             \${d.subtasks.map(s => `<li class="\${esc(s.done ? "done" : "")}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${esc(s.name)}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
+          \${t.nativeStage ? '<div class="panel" id="nativeEvidence">正在读取原生观测证据…</div>' : ""}
           <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${esc(t.deliverable ?? "尚未提交")}</p></div>
           \${p ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3>
             \${DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${esc(p[k])}"></div></div><b data-count="\${esc(p[k])}">0</b></div>`).join("")}
@@ -105,6 +150,7 @@ function load() {
         </div>
       </div>`;
     animateBars(app);
+    if (t.nativeStage) showEvidence();
   });
 }
 load();

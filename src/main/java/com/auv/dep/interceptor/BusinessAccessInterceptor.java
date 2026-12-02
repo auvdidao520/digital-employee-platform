@@ -18,6 +18,12 @@ import javax.servlet.http.HttpSession;
  */
 public class BusinessAccessInterceptor implements HandlerInterceptor {
 
+    private com.auv.dep.service.VikaNativeWorkOrderService nativeWork;
+
+    public void setNativeWork(com.auv.dep.service.VikaNativeWorkOrderService nativeWork) {
+        this.nativeWork = nativeWork;
+    }
+
     /** 角色判定与 OpsInterceptor 同口径 */
     public static boolean isOpsAdmin(Object loginUser) {
         return loginUser instanceof SysUser
@@ -30,7 +36,13 @@ public class BusinessAccessInterceptor implements HandlerInterceptor {
         HttpSession session = request.getSession(false);
         Object loginUser = session == null ? null : session.getAttribute("loginUser");
         if (!isOpsAdmin(loginUser)) {
-            return true;
+            if (nativeWork == null || nativeWork.businessAccessAllowed(loginUser)) return true;
+            // Temporary single-owner deployment fence, NOT per-space isolation.
+            // Block all business routes, including indirect views and knowledge exports.
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"msg\":\"当前部署仅允许指定演示账号访问业务数据\",\"data\":null}");
+            return false;
         }
         String uri = request.getRequestURI();
         if (uri.contains("/api/")) {

@@ -57,7 +57,9 @@
             <mvc:exclude-mapping path="/ops/**"/>
             <mvc:exclude-mapping path="/api/ops/**"/>
             <mvc:exclude-mapping path="/assets/**"/>
-            <bean class="com.auv.dep.interceptor.BusinessAccessInterceptor"/>
+            <bean class="com.auv.dep.interceptor.BusinessAccessInterceptor">
+                <property name="nativeWork" ref="vikaNativeWorkOrderService"/>
+            </bean>
         </mvc:interceptor>
     </mvc:interceptors>
 </beans>

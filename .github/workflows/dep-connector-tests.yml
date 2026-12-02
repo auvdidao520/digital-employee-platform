@@ -28,3 +28,5 @@ jobs:
           node-version: "22"
       - name: Run fake Core protocol regression (not real Vika integration)
         run: node test/run-regression.mjs
+      - name: Run bridge authorization and binding regression (synthetic SQLite)
+        run: node test/platform-bridge.test.mjs

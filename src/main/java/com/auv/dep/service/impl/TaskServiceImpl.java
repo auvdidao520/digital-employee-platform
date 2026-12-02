@@ -90,6 +90,9 @@ public class TaskServiceImpl implements TaskService {
     @Override
     public DispatchResultVO dispatch(Integer taskId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null) {
+            throw new com.auv.dep.common.TaskStateException("该工单由数字领导派工");
+        }
         if (!"待派发".equals(task.getStatus())) {
             throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以派单，当前状态：" + task.getStatus());
         }
@@ -104,6 +107,9 @@ public class TaskServiceImpl implements TaskService {
     @Override
     public Task assign(Integer taskId, Integer employeeId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null) {
+            throw new com.auv.dep.common.TaskStateException("该工单由数字领导派工");
+        }
         if (!"待派发".equals(task.getStatus())) {
             throw new com.auv.dep.common.TaskStateException("只有「待派发」任务可以手动指派，当前状态：" + task.getStatus());
         }
@@ -123,6 +129,10 @@ public class TaskServiceImpl implements TaskService {
     public Task changeStatus(Integer taskId, String action, Double businessScore,
                              String deliverable, Integer newAssigneeId) {
         Task task = requireTask(taskId);
+        if (task.getNativeStage() != null
+                && (!"审核通过".equals(action) || !"delivery-confirmed".equals(task.getNativeStage()))) {
+            throw new com.auv.dep.common.TaskStateException("原生工单须先核对实际交付，其他执行操作暂不支持");
+        }
         Task update = new Task();
         update.setId(taskId);
         switch (action) {
@@ -149,7 +159,8 @@ public class TaskServiceImpl implements TaskService {
                 addStep(taskId, "主管审核通过");
                 // 验收即结算：绩效引擎在 Issue #6 落地五维评分与公式计算
                 Task finished = taskMapper.findById(taskId);
-                performanceService.settle(finished, businessScore);
+                if (task.getNativeStage() == null) performanceService.settle(finished, businessScore);
+                else addStep(taskId, "原生工单已人工验收，绩效待岗位映射与真实评估");
                 break;
             case "打回":
                 requireStatus(task, "待审核", action);

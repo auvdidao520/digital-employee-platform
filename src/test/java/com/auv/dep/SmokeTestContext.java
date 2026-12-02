@@ -15,11 +15,16 @@ final class SmokeTestContext {
     private SmokeTestContext() {}
 
     static ClassPathXmlApplicationContext open(File directory) {
+        return open(directory, Collections.<String,Object>emptyMap());
+    }
+
+    static ClassPathXmlApplicationContext open(File directory, java.util.Map<String,Object> overrides) {
         String url = "jdbc:sqlite:" + new File(directory, "smoke.db").getAbsolutePath();
         ClassPathXmlApplicationContext ctx = new ClassPathXmlApplicationContext();
         ctx.setConfigLocation("spring.xml");
-        ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
-                "smokeTestOverrides", Collections.<String, Object>singletonMap("vika.enabled", "false")));
+        java.util.Map<String,Object> properties = new java.util.HashMap<>(overrides);
+        properties.put("vika.enabled", "false");
+        ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("smokeTestOverrides", properties));
         ctx.addBeanFactoryPostProcessor(factory -> {
             // Set literal URLs before any singleton can initialize, independent of placeholder precedence.
             factory.getBeanDefinition("dataDirCreator").getPropertyValues().add("jdbcUrl", url);

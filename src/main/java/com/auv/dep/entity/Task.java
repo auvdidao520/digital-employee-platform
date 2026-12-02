@@ -37,6 +37,7 @@ public class Task {
     private String creatorName;
     private String assigneeName;
     private String assigneeRole;
+    private String nativeStage;
 
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -74,6 +75,8 @@ public class Task {
     public void setCreatorName(String creatorName) { this.creatorName = creatorName; }
     public String getAssigneeName() { return assigneeName; }
     public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
+    public String getNativeStage() { return nativeStage; }
+    public void setNativeStage(String nativeStage) { this.nativeStage = nativeStage; }
     public String getAssigneeRole() { return assigneeRole; }
     public void setAssigneeRole(String assigneeRole) { this.assigneeRole = assigneeRole; }
 }
