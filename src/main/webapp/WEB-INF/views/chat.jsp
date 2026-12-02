@@ -406,10 +406,10 @@ function showNew() {
   document.getElementById("composer").style.display = "none";
   document.getElementById("chatFlow").innerHTML =
     '<div class="new-sess rv"><h3>新建工单</h3>' +
-    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" placeholder="如：订单服务代码审查"></div>' +
+    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" maxlength="200" placeholder="如：订单服务代码审查"></div>' +
     '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" maxlength="4000" placeholder="描述任务和期望结果，数字领导会安排数字员工执行"></textarea></div>' +
     '<div class="form-grid">' +
-    '<div class="field"><label>所需技能</label><input id="nSkill" placeholder="如：数据汇总"></div>' +
+    '<div class="field"><label>所需技能</label><input id="nSkill" maxlength="100" placeholder="如：数据汇总"></div>' +
     '<div class="field"><label>优先级</label><select id="nPriority"><option>高</option><option selected>中</option><option>低</option></select></div></div>' +
     '<button class="btn" style="margin-top:16px" onclick="createTask()"><i data-lucide="send"></i>创建并派工</button></div>';
   icons(document.getElementById("chatFlow"));

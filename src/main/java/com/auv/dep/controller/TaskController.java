@@ -103,10 +103,12 @@ public class TaskController {
     @ResponseBody
     public ApiResult syncVika(@PathVariable Integer id) {
         // 与 detail 同口径（Issue #53）：任务不存在先返回业务错误，不把同步服务的说明文案当成功
-        if (taskService.detail(id) == null) {
+        com.auv.dep.vo.TaskDetailVO detail = taskService.detail(id);
+        if (detail == null) {
             return ApiResult.fail("任务不存在：" + id);
         }
         try {
+            if (detail.getTask().getNativeStage() != null) return ApiResult.fail("原生工单不使用旧网关同步");
             return ApiResult.ok(vikaSyncService.syncTask(id));
         } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
@@ -153,6 +155,8 @@ public class TaskController {
             return ApiResult.fail("步骤内容不能为空");
         }
         try {
+            com.auv.dep.vo.TaskDetailVO detail = taskService.detail(id);
+            if (detail != null && detail.getTask().getNativeStage() != null) return ApiResult.fail("原生工单执行记录仅由系统生成，请使用协作留言");
             return ApiResult.ok(taskService.addStep(id, content.trim()));
         } catch (com.auv.dep.common.TaskInputException e) {
             return ApiResult.fail(e.getMessage());

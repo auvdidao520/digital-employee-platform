@@ -45,6 +45,32 @@ public class VikaNativeWorkOrderService {
         this.bridge = new RestTemplate(transport);
     }
 
+    /**
+     * Until #67 is merged, all business views share the legacy DB.
+     * With native mode configured, or any native history present even after
+     * disabling it, allow only the same designated OWNER. Changing the
+     * configured username cannot transfer existing task data.
+     */
+    public boolean businessAccessAllowed(Object login) {
+        Integer count = db.queryForObject("SELECT COUNT(*) FROM native_vika_order", Integer.class);
+        if (baseUrl.isEmpty() && username.isEmpty() && count != null && count == 0) return true;
+        if (!(login instanceof com.auv.dep.entity.SysUser)) return false;
+        com.auv.dep.entity.SysUser user = (com.auv.dep.entity.SysUser) login;
+        if (!com.auv.dep.entity.SysUser.TYPE_OWNER.equals(user.getAccountType())
+                || !username.equals(user.getUsername())) return false;
+        Integer mismatched = db.queryForObject("SELECT COUNT(*) FROM native_vika_order n"
+                + " LEFT JOIN task t ON t.id=n.platform_task_id"
+                + " WHERE t.id IS NULL OR t.creator_id IS NULL OR t.creator_id<>?", Integer.class, user.getId());
+        return mismatched != null && mismatched == 0;
+    }
+
+    private boolean authorizedOwner(int userId) {
+        Integer count = db.queryForObject("SELECT COUNT(*) FROM sys_user WHERE id=? AND username=?"
+                + " AND account_type='OWNER' AND status='启用' AND COALESCE(must_change_pwd,0)=0",
+                Integer.class, userId, username);
+        return count != null && count == 1;
+    }
+
     public void requireAccess(String loginName) {
         if (username.isEmpty()) {
             throw new TaskStateException("数字领导的派工服务暂时不可用");
@@ -68,6 +94,7 @@ public class VikaNativeWorkOrderService {
 
     @Transactional
     public Task enqueue(Task draft, int userId, String chatRequestId) {
+        if (!authorizedOwner(userId)) throw new TaskInputException("当前账号没有派工权限");
         Task task = tasks.create(draft, userId);
         db.update("INSERT INTO native_vika_order (platform_task_id, chat_request_id, queued_at_ms) VALUES (?, ?, ?)",
                 task.getId(), chatRequestId, System.currentTimeMillis());
@@ -85,12 +112,15 @@ public class VikaNativeWorkOrderService {
 
     @Scheduled(fixedDelay = 2500)
     public void synchronize() {
-        if (baseUrl.isEmpty()) return;
+        if (baseUrl.isEmpty() || username.isEmpty()) return;
         List<Pending> pending = db.query("SELECT platform_task_id, chat_request_id, stage, queued_at_ms"
                         + " FROM native_vika_order WHERE finished=0 ORDER BY platform_task_id LIMIT 20",
                 (row, index) -> new Pending(row.getInt(1), row.getString(2), row.getString(3), row.getLong(4)));
         for (Pending item : pending) {
             try {
+                com.auv.dep.vo.TaskDetailVO detail = tasks.detail(item.id);
+                if (detail == null || detail.getTask().getCreatorId() == null
+                        || !authorizedOwner(detail.getTask().getCreatorId())) continue;
                 if ("pending".equals(item.stage)) submit(item);
                 JsonNode result = bridge.getForObject(baseUrl + "/work-orders/" + item.id, JsonNode.class);
                 if (result != null) synchronize(item, result.path("orders"));

@@ -49,7 +49,7 @@ function load() {
     fetch(CTX + "/api/tasks/" + TASK_ID).then(r => r.json()),
     fetch(CTX + "/api/employees").then(r => r.json())
   ]).then(([res, empRes]) => {
-    if (res.code !== 0) { app.innerHTML = "<p>" + res.msg + "</p>"; return; }
+    if (res.code !== 0) { app.innerHTML = "<p>" + esc(res.msg) + "</p>"; return; }
     employees = empRes.data;
     const d = res.data, t = d.task;
     const STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
@@ -83,12 +83,12 @@ function load() {
       <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">
-        <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
+        <div class="panel"><h3>执行步骤（平台观测与留痕）</h3><div class="timeline">
           \${d.steps.map(s => `<div><span class="tt">\${fmt(s.stepTime)}</span>\${esc(s.content)}\${s.source === "Vika 同步" ? ' <span class="tag" style="font-size:11px">来源：Vika 同步</span>' : ""}</div>`).join("") || "暂无记录"}</div>
           \${t.vikaSessionId ? `<div class="actions"><span style="font-size:12.5px;color:var(--muted)">Vika 会话：\${esc(t.vikaSessionId)}</span>
             <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/sync-vika').then(r=>{alert(r.data || r.msg);load()})"><i data-lucide="refresh-cw"></i>同步 Vika 记录</button></div>` : ""}
-          <div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
-            <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>
+          \${t.nativeStage ? '': `<div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
+            <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>`}
           <h3 style="margin-top:16px">协作留言</h3>
           \${d.comments.map(c => `<div class="cmt"><b>\${esc(c.authorName)}</b><span>\${fmt(c.createTime)}</span><br>\${esc(c.content)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
           <textarea class="ta" id="inComment" placeholder="写一条协作留言" style="margin-top:10px"></textarea>

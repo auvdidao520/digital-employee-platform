@@ -158,7 +158,8 @@ public class TaskServiceImpl implements TaskService {
                 addStep(taskId, "主管审核通过");
                 // 验收即结算：绩效引擎在 Issue #6 落地五维评分与公式计算
                 Task finished = taskMapper.findById(taskId);
-                performanceService.settle(finished, businessScore);
+                if (task.getNativeStage() == null) performanceService.settle(finished, businessScore);
+                else addStep(taskId, "原生工单已人工验收，绩效待岗位映射与真实评估");
                 break;
             case "打回":
                 requireStatus(task, "待审核", action);

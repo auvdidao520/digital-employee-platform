@@ -48,10 +48,11 @@ public class LeaderChatController {
         SysUser user = user(session);
         work.requireAccess(user.getUsername());
         Task task = new Task();
-        task.setTitle(required(order.title, "任务标题"));
+        task.setTitle(required(order.title, "任务标题", 200));
         task.setContent(required(order.content, "需求说明"));
-        task.setPriority(order.priority);
-        task.setRequiredSkill(order.requiredSkill);
+        task.setPriority(order.priority == null ? "中" : order.priority);
+        if (!java.util.Arrays.asList("高", "中", "低").contains(task.getPriority())) throw new TaskInputException("优先级不合法");
+        task.setRequiredSkill(optionalSkill(order.requiredSkill));
         work.requireReady();
         return ApiResult.ok(work.enqueue(task, user.getId(), null));
     }
@@ -61,11 +62,19 @@ public class LeaderChatController {
     }
 
     private String required(String value, String field) {
+        return required(value, field, MAX_MESSAGE_CHARS);
+    }
+
+    private String optionalSkill(String value) {
+        return value == null || value.trim().isEmpty() ? null : required(value, "所需技能", 100);
+    }
+
+    private String required(String value, String field, int limit) {
         if (value == null || value.trim().isEmpty()) {
             throw new TaskInputException(field + "不能为空");
         }
-        if (value.length() > MAX_MESSAGE_CHARS) {
-            throw new TaskInputException(field + "最多允许 " + MAX_MESSAGE_CHARS + " 个字符");
+        if (value.length() > limit) {
+            throw new TaskInputException(field + "最多允许 " + limit + " 个字符");
         }
         return value.trim();
     }
