@@ -129,8 +129,9 @@ public class TaskServiceImpl implements TaskService {
     public Task changeStatus(Integer taskId, String action, Double businessScore,
                              String deliverable, Integer newAssigneeId) {
         Task task = requireTask(taskId);
-        if (task.getNativeStage() != null && !"审核通过".equals(action)) {
-            throw new com.auv.dep.common.TaskStateException("该工单的执行状态由数字员工回传");
+        if (task.getNativeStage() != null
+                && (!"审核通过".equals(action) || !"delivery-confirmed".equals(task.getNativeStage()))) {
+            throw new com.auv.dep.common.TaskStateException("原生工单须先核对实际交付，其他执行操作暂不支持");
         }
         Task update = new Task();
         update.setId(taskId);

@@ -129,9 +129,18 @@ public class NativeWorkOrderMvcTest {
         assertEquals(before+1,submissions.get());
         String latest=(String)work.evidence(id,owner.getId()).get("snapshot");
         assertNotEquals(snapshot,latest);
+        try { work.confirmDelivery(id,owner.getId(),snapshot,Collections.singletonList("final-key"),true);fail("stale observation accepted"); }
+        catch(com.auv.dep.common.TaskStateException expected) { }
         work.confirmDelivery(id,owner.getId(),latest,Collections.singletonList("final-key"),true);
+        String confirmation=db.queryForObject("SELECT confirmation FROM native_vika_order WHERE platform_task_id=?",String.class,id);
+        assertEquals("owner-attestation",JSON.readTree(confirmation).path("type").asText());
+        assertEquals("final-key",JSON.readTree(confirmation).path("receiptKeys").get(0).asText());
         assertEquals("待审核",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertEquals("43",db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
+        mvc.perform(post("/api/tasks/"+id+"/status").session(session(owner)).contentType("application/json")
+            .content("{\"action\":\"审核通过\"}")).andExpect(content().string(org.hamcrest.CoreMatchers.containsString("\"code\":0")));
+        assertEquals("已完成",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM performance_record WHERE task_id=?",Integer.class,id).intValue());
     }
     @Test public void fairSchedulingAndBindingChange() {
         VikaNativeWorkOrderService work=root.getBean(VikaNativeWorkOrderService.class);

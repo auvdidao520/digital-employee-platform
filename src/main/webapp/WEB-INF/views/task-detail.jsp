@@ -67,6 +67,7 @@ async function showEvidence() {
       const pre=document.createElement("pre"); pre.textContent=receipt.body||"—";
       box.append(line,pre);
     }
+    if(e.confirmation){const audit=document.createElement("p");audit.textContent="已人工核对，选定回传："+(e.confirmation.receiptKeys||[]).join("、");box.append(audit);}
     if (e.stage==="delivery-unconfirmed" && e.snapshot && (e.delivered||[]).length) {
       const button=document.createElement("button"); button.textContent="确认选定交付，提交业务审核";
       button.onclick=async ()=>{
@@ -109,7 +110,7 @@ function load() {
                  <button onclick="post(CTX+'/api/knowledge/from-task/'+TASK_ID,{category:document.getElementById('inKbCat').value}).then(r=>{if(r.code!==0){alert(r.msg);return;}toast('已沉淀到知识库')})"><i data-lucide="library"></i>沉淀到知识库</button>`
     }[t.status] || "";
     const actionHtml = t.nativeStage && t.status !== "已完成"
-      ? (t.status === "待审核" ? `<button onclick="act('审核通过')"><i data-lucide="badge-check"></i>审核通过</button>` : "")
+      ? (t.status === "待审核" && t.nativeStage === "delivery-confirmed" ? `<button onclick="act('审核通过')"><i data-lucide="badge-check"></i>审核通过</button>` : "")
       : manualActions;
     const p = d.performance;
     app.innerHTML = `

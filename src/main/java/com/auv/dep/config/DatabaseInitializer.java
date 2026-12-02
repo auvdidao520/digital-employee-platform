@@ -66,12 +66,15 @@ public class DatabaseInitializer implements InitializingBean {
         ensureColumn("native_vika_order", "request_skill", "TEXT");
         ensureColumn("native_vika_order", "next_poll_at", "INTEGER NOT NULL DEFAULT 0");
         ensureColumn("native_vika_order", "observation", "TEXT");
+        ensureColumn("native_vika_order", "confirmation", "TEXT");
         try (Connection conn = dataSource.getConnection(); java.sql.Statement st = conn.createStatement()) {
             st.execute("CREATE UNIQUE INDEX IF NOT EXISTS native_request_unique ON native_vika_order(request_id)");
             st.execute("CREATE UNIQUE INDEX IF NOT EXISTS native_event_unique ON native_vika_order(event_key)");
             // Legacy rows have no generation/event proof. Freeze, never reconstruct their IDs.
-            st.execute("UPDATE task SET status='待核对' WHERE id IN (SELECT platform_task_id FROM native_vika_order WHERE finished=0 AND event_key IS NULL)");
-            st.execute("UPDATE native_vika_order SET stage='reconciliation-required',finished=1 WHERE finished=0 AND event_key IS NULL");
+            st.execute("UPDATE task SET status='待核对' WHERE status<>'已完成' AND id IN"
+                    + " (SELECT platform_task_id FROM native_vika_order WHERE event_key IS NULL)");
+            st.execute("UPDATE native_vika_order SET stage='reconciliation-required',finished=1 WHERE event_key IS NULL"
+                    + " AND platform_task_id IN (SELECT id FROM task WHERE status<>'已完成')");
         }
         ensurePasswordHashes();
     }

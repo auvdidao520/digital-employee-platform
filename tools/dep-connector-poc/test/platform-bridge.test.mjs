@@ -48,6 +48,6 @@ try {
   assert.equal((await fetch(url+"/work-orders/"+key,{headers:auth})).status,409);
   console.log("bridge authorization, generation, idempotency, synthetic order correlation: PASS");
 } finally {
-  child.kill();await once(child,"exit").catch(()=>{});
+  if(child.exitCode===null && child.signalCode===null){child.kill();await once(child,"exit").catch(()=>{});}
   engine.close();db.close();rmSync(data,{recursive:true,force:true});
 }

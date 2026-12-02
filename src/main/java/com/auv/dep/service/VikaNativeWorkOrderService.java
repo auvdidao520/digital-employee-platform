@@ -212,7 +212,7 @@ public class VikaNativeWorkOrderService {
             return;
         }
         List<String> ids = new ArrayList<>(), questions = new ArrayList<>(), drafts = new ArrayList<>();
-        boolean running = false, queued = false, waiting = false, blocked = false;
+        boolean running = false, queued = false, waiting = false, blocked = false, unknown = false;
         boolean failed = false, dropped = false, stopped = false;
         for (JsonNode order : orders) {
             ids.add(order.path("id").asText());
@@ -225,11 +225,13 @@ public class VikaNativeWorkOrderService {
                 case "failed": failed = true; break;
                 case "dropped": dropped = true; break;
                 case "stopped": stopped = true; break;
-                default: running = true;
+                case "working": case "running": running = true; break;
+                default: unknown = true;
             }
         }
         String stage, status, message;
-        if (waiting) { stage="waiting"; status="待答复"; message="数字员工需要补充信息。网页暂不支持续跑，请在原生侧处理。\n" + String.join("\n", questions); }
+        if (unknown) { stage="unconfirmed"; status="待核对"; message="发现未知原生状态，请核对部署版本。"; }
+        else if (waiting) { stage="waiting"; status="待答复"; message="数字员工需要补充信息。网页暂不支持续跑，请在原生侧处理。\n" + String.join("\n", questions); }
         else if (blocked) { stage="blocked"; status="执行受阻"; message="原生工单执行受阻，等待原生侧处理。"; }
         else if (running || queued) { stage=running?"running":"assigned"; status=running?"执行中":"待接单"; message="原生工单仍在执行或排队。"; }
         else if (failed || stopped || dropped) {
@@ -302,6 +304,7 @@ public class VikaNativeWorkOrderService {
             JsonNode snapshot=parseObservation(raw);
             view.put("orders",snapshot.path("orders"));
             view.put("delivered",snapshot.path("delivered"));
+            if (row.get("confirmation")!=null) view.put("confirmation",parseObservation((String)row.get("confirmation")));
         }
         return view;
     }
@@ -341,11 +344,19 @@ public class VikaNativeWorkOrderService {
             selected.add(valid.get(receiptKey));
         }
         String output=String.join("\n\n---\n\n",selected);
+        Map<String,Object> audit=new LinkedHashMap<>();
+        audit.put("type","owner-attestation");
+        audit.put("ownerId",owner);
+        audit.put("confirmedAtMs",System.currentTimeMillis());
+        audit.put("snapshotSha256",snapshot);
+        audit.put("receiptKeys",new ArrayList<>(keys));
+        audit.put("outputSha256",sha256(output));
+        String confirmation=new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(audit).toString();
         tx.execute(status -> {
             if (!authorizedOwner(owner)) throw new TaskInputException("派工授权已撤销");
-            int changed=db.update("UPDATE native_vika_order SET stage='delivery-confirmed',finished=1"
+            int changed=db.update("UPDATE native_vika_order SET stage='delivery-confirmed',finished=1,confirmation=?"
                             + " WHERE platform_task_id=? AND stage='delivery-unconfirmed' AND finished=0"
-                            + " AND binding_id=? AND observation=?",id,binding,raw);
+                            + " AND binding_id=? AND observation=?",confirmation,id,binding,raw);
             if (changed!=1) throw new TaskStateException("证据已变化，请刷新");
             if (db.update("UPDATE task SET status='待审核',deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
                     output,id,owner)!=1) throw new TaskStateException("工单状态已变化");
