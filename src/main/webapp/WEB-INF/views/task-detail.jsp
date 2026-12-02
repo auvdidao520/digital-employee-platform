@@ -33,7 +33,7 @@
 <script>
 const CTX = "${ctx}";
 const TASK_ID = ${taskId};
-const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
+const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done", "待核对":"t-review", "待答复":"t-wait", "执行受阻":"t-pending", "执行失败":"t-pending", "已停止":"t-pending", "已关闭":"t-pending" };
 let employees = [];
 function fmt(dt) { return dt ? String(dt).replace("T", " ").slice(0, 16) : "—"; }
 function post(url, body) {
@@ -43,6 +43,46 @@ function post(url, body) {
 function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
     .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
+}
+async function showEvidence() {
+  const box = document.getElementById("nativeEvidence");
+  if (!box) return;
+  try {
+    const response=await fetch(CTX+"/api/chat/leader/work-orders/"+TASK_ID+"/evidence").then(r=>r.json());
+    if (response.code!==0) throw new Error(response.msg);
+    const e=response.data;
+    box.replaceChildren();
+    const title=document.createElement("h3"); title.textContent="原生执行证据（未分类）"; box.append(title);
+    for (const order of e.orders||[]) {
+      const line=document.createElement("p");
+      line.textContent="工单 "+order.id+" · "+order.status+" · 草稿（非交付）";
+      const pre=document.createElement("pre"); pre.textContent=order.draft||order.question||"—";
+      box.append(line,pre);
+    }
+    for (const receipt of e.delivered||[]) {
+      const line=document.createElement("label");
+      const check=document.createElement("input"); check.type="checkbox"; check.className="receipt-choice";
+      check.value=receipt.idempotencyKey||""; check.disabled=!check.value||!receipt.body||receipt.action!=="message.reply";
+      line.append(check,document.createTextNode(" 选择实际最终成果（需人工核实）"));
+      const pre=document.createElement("pre"); pre.textContent=receipt.body||"—";
+      box.append(line,pre);
+    }
+    if (e.stage==="delivery-unconfirmed" && e.snapshot && (e.delivered||[]).length) {
+      const button=document.createElement("button"); button.textContent="确认选定交付，提交业务审核";
+      button.onclick=async ()=>{
+        const keys=Array.from(box.querySelectorAll(".receipt-choice:checked"),n=>n.value);
+        if (!keys.length || !confirm("请先在原生侧核对全部工单已结束、选定回传确为最终成果。确认后进入业务审核，不自动结算绩效。")) return;
+        button.disabled=true;
+        try {
+          const result=await post(CTX+"/api/chat/leader/work-orders/"+TASK_ID+"/confirm-delivery",
+            {snapshot:e.snapshot,keys,attested:true});
+          if (result.code!==0) throw new Error(result.msg);
+          load();
+        } catch(err) { alert(err.message); showEvidence(); }
+      };
+      box.append(button);
+    }
+  } catch(e) { box.textContent="证据读取失败："+e.message; }
 }
 function load() {
   Promise.all([
@@ -101,6 +141,7 @@ function load() {
             历史上下文：\${esc(d.agentContext.historyContext)}</p></div>` : ""}
           <div class="panel"><h3>子任务</h3><ul class="check">
             \${d.subtasks.map(s => `<li class="\${esc(s.done ? "done" : "")}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${esc(s.name)}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
+          \${t.nativeStage ? '<div class="panel" id="nativeEvidence">正在读取原生观测证据…</div>' : ""}
           <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${esc(t.deliverable ?? "尚未提交")}</p></div>
           \${p ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3>
             \${DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${esc(p[k])}"></div></div><b data-count="\${esc(p[k])}">0</b></div>`).join("")}
@@ -108,6 +149,7 @@ function load() {
         </div>
       </div>`;
     animateBars(app);
+    if (t.nativeStage) showEvidence();
   });
 }
 load();

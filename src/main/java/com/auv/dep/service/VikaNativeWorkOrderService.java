@@ -213,11 +213,10 @@ public class VikaNativeWorkOrderService {
         }
         List<String> ids = new ArrayList<>(), questions = new ArrayList<>(), drafts = new ArrayList<>();
         boolean running = false, queued = false, waiting = false, blocked = false;
-        boolean failed = false, dropped = false, stopped = false, allDone = true;
+        boolean failed = false, dropped = false, stopped = false;
         for (JsonNode order : orders) {
             ids.add(order.path("id").asText());
             String state = order.path("status").asText();
-            allDone &= "done".equals(state);
             switch (state) {
                 case "done": if (!order.path("draft").asText().trim().isEmpty()) drafts.add(order.path("draft").asText()); break;
                 case "queued": queued = true; break;
@@ -265,6 +264,95 @@ public class VikaNativeWorkOrderService {
                     message.length()>500?message.substring(0,500):message,"Vika 原生观测");
             if (item.chatRequestId!=null) db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
                     heading(item.id)+message,item.chatRequestId);
+            return null;
+        });
+    }
+
+    private static String sha256(String text) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte value : bytes) hex.append(String.format("%02x", value & 255));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private Map<String,Object> evidenceRow(int id,int owner) {
+        if (!authorizedOwner(owner)) throw new TaskInputException("当前账号没有核对权限");
+        List<Map<String,Object>> rows=db.queryForList("SELECT n.* FROM native_vika_order n JOIN task t"
+                + " ON t.id=n.platform_task_id WHERE n.platform_task_id=? AND t.creator_id=?",id,owner);
+        if (rows.isEmpty()) throw new TaskInputException("原生工单不存在");
+        return rows.get(0);
+    }
+
+    private JsonNode parseObservation(String raw) {
+        try { return new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw); }
+        catch (Exception e) { throw new TaskStateException("观测证据不可读取，请人工核对"); }
+    }
+
+    /** Evidence is explicitly unclassified. Only the owner can attest to a selected durable reply. */
+    public Map<String,Object> evidence(int id,int owner) {
+        Map<String,Object> row=evidenceRow(id,owner);
+        String raw=(String)row.get("observation");
+        Map<String,Object> view=new LinkedHashMap<>();
+        view.put("stage",row.get("stage"));
+        if (raw!=null) {
+            view.put("snapshot",sha256(raw));
+            JsonNode snapshot=parseObservation(raw);
+            view.put("orders",snapshot.path("orders"));
+            view.put("delivered",snapshot.path("delivered"));
+        }
+        return view;
+    }
+
+    public void confirmDelivery(int id,int owner,String snapshot,List<String> keys,boolean attested) {
+        if (!attested || keys==null || keys.isEmpty() || keys.size()>100 || keys.contains(null)
+                || new java.util.HashSet<>(keys).size()!=keys.size())
+            throw new TaskInputException("请核实原生工单与成果，并选择实际交付回传");
+        Map<String,Object> row=evidenceRow(id,owner);
+        String raw=(String)row.get("observation"), binding=(String)row.get("binding_id"), key=(String)row.get("event_key");
+        if (!"delivery-unconfirmed".equals(row.get("stage")) || raw==null || binding==null || key==null
+                || !sha256(raw).equals(snapshot))
+            throw new TaskStateException("证据已变化或尚不可核对，请刷新");
+        JsonNode observed=parseObservation(raw);
+        JsonNode latest;
+        try { latest=call(org.springframework.http.HttpMethod.GET,"/work-orders/"+key,null,binding); }
+        catch (RestClientException e) { throw new TaskStateException("无法重新核对原生状态，请稍后再试"); }
+        if (latest==null || !observed.equals(latest) || !binding.equals(latest.path("binding").asText())
+                || !key.equals(latest.path("key").asText()))
+            throw new TaskStateException("原生证据已变化，请等待同步后重新核对");
+        JsonNode orders=latest.path("orders"), delivered=latest.path("delivered");
+        if (!orders.isArray() || orders.size()==0 || !delivered.isArray())
+            throw new TaskStateException("缺少原生工单或持久化回传证据");
+        for (JsonNode order:orders) if (!"done".equals(order.path("status").asText()))
+            throw new TaskStateException("仍有未结束工单");
+        Map<String,String> valid=new LinkedHashMap<>();
+        for (JsonNode receipt:delivered) {
+            String receiptKey=receipt.path("idempotencyKey").asText(""), body=receipt.path("body").asText("");
+            if (!receiptKey.isEmpty() && !body.trim().isEmpty() && "message.reply".equals(receipt.path("action").asText())
+                    && (key+":a1").equals(receipt.path("messageId").asText())
+                    && sha256(body).equals(receipt.path("bodySha256").asText()))
+                valid.put(receiptKey,body);
+        }
+        List<String> selected=new ArrayList<>();
+        for (String receiptKey:keys) {
+            if (!valid.containsKey(receiptKey)) throw new TaskInputException("所选回传无可靠持久化证据");
+            selected.add(valid.get(receiptKey));
+        }
+        String output=String.join("\n\n---\n\n",selected);
+        tx.execute(status -> {
+            if (!authorizedOwner(owner)) throw new TaskInputException("派工授权已撤销");
+            int changed=db.update("UPDATE native_vika_order SET stage='delivery-confirmed',finished=1"
+                            + " WHERE platform_task_id=? AND stage='delivery-unconfirmed' AND finished=0"
+                            + " AND binding_id=? AND observation=?",id,binding,raw);
+            if (changed!=1) throw new TaskStateException("证据已变化，请刷新");
+            if (db.update("UPDATE task SET status='待审核',deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
+                    output,id,owner)!=1) throw new TaskStateException("工单状态已变化");
+            db.update("INSERT INTO task_step(task_id,content,source) VALUES (?,?,?)",id,
+                    "空间主人已人工核实选定回传与原生工单结束情况；待业务审核。","人工核对");
+            db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
+                    heading(id)+"成果经人工核对，等待业务审核。\n\n"+output,row.get("chat_request_id"));
             return null;
         });
     }

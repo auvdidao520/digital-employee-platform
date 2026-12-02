@@ -289,6 +289,7 @@ async function refreshHomeHistory(followLatest) {
     }
   } catch (error) {
     if (version !== historyRequest || !homeMode) return;
+    historyTimer = setTimeout(() => refreshHomeHistory(false), 10000);
     if (!flow.querySelector(".msg")) flow.innerHTML = textMessage("bot", "加载会话失败", error.message);
     else toast(error.message);
   }

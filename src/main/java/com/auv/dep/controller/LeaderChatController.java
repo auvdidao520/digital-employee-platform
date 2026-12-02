@@ -56,6 +56,30 @@ public class LeaderChatController {
         return ApiResult.ok(work.enqueue(task, user.getId(), order.requestId, false));
     }
 
+    @GetMapping("/api/chat/leader/work-orders/{id}/evidence")
+    @ResponseBody
+    public ApiResult evidence(@org.springframework.web.bind.annotation.PathVariable int id, HttpSession session) {
+        SysUser user=user(session);
+        work.requireAccess(user.getUsername());
+        return ApiResult.ok(work.evidence(id,user.getId()));
+    }
+
+    @PostMapping("/api/chat/leader/work-orders/{id}/confirm-delivery")
+    @ResponseBody
+    public ApiResult confirmDelivery(@org.springframework.web.bind.annotation.PathVariable int id,
+                                     @RequestBody Confirmation body,HttpSession session) {
+        SysUser user=user(session);
+        work.requireAccess(user.getUsername());
+        work.confirmDelivery(id,user.getId(),body.snapshot,body.keys,body.attested);
+        return ApiResult.ok("成果已人工核对");
+    }
+
+    public static class Confirmation {
+        public String snapshot;
+        public java.util.List<String> keys;
+        public boolean attested;
+    }
+
     private SysUser user(HttpSession session) {
         return (SysUser) session.getAttribute("loginUser");
     }
