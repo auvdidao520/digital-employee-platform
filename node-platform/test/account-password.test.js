@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { passwordRecord } from "../src/auth.js";
+import { passwordRecord, tokenDigest } from "../src/auth.js";
 import { createPlatformServer } from "../src/server.js";
 import { openStore } from "../src/store.js";
 
@@ -35,10 +35,9 @@ function session(response) {
 
 test("changing one's password invalidates both sessions and survives restart without affecting another owner", async t => {
   const path = mkdtempSync(join(tmpdir(), "dep-password-fixture-"));
-  t.after(() => rmSync(path, { recursive: true, force: true }));
   const file = join(path, "users.sqlite");
   let store = openStore(file), app = await listen(store);
-  t.after(async () => { await app.close(); store.close(); });
+  t.after(async () => { await app.close(); store.close(); rmSync(path, { recursive: true, force: true }); });
   assert.ok(store.createAccount("fixture.owner", "Owner", await passwordRecord(oldPassword)));
   assert.ok(store.createAccount("fixture.other", "Other", await passwordRecord(oldPassword)));
   const first = session(await app.login("fixture.owner", oldPassword));
@@ -78,7 +77,6 @@ test("login based on a previous password snapshot cannot revive a revoked sessio
   t.after(() => store.close());
   const recordNew = await passwordRecord(newPassword);
   assert.ok(store.createAccount("fixture.owner", "Owner", await passwordRecord(oldPassword)));
-  const { tokenDigest } = await import("../src/auth.js");
   let staleDigest, changeNow = false;
   const app = await listen({ ...store, accountCredentials(username) {
     const current = store.accountCredentials(username);
@@ -96,4 +94,25 @@ test("login based on a previous password snapshot cannot revive a revoked sessio
   assert.equal(stale.status, 401);
   assert.equal(stale.headers.get("set-cookie"), null);
   session(await app.login("fixture.owner", newPassword));
+});
+
+test("a revoked session during password verification cannot claim it changed the password", async t => {
+  const store = openStore(":memory:");
+  assert.ok(store.createAccount("fixture.owner", "Owner", await passwordRecord(oldPassword)));
+  const app = await listen({ ...store, changePassword(account, digest, record, now) {
+    store.revokeSession(digest);
+    return store.changePassword(account, digest, record, now);
+  } });
+  t.after(async () => { await app.close(); store.close(); });
+  const original = session(await app.login("fixture.owner", oldPassword));
+  const aborted = await app.request("/account/password", {
+    cookie: original, body: { currentPassword: oldPassword, newPassword, confirmPassword: newPassword }
+  });
+  assert.equal(aborted.status, 409);
+  assert.match(aborted.headers.get("set-cookie"), /Max-Age=0/);
+  const text = await aborted.text();
+  assert.match(text, /本次未修改密码/);
+  assert.doesNotMatch(text, /fixture-owner-new|fixture-owner-old/);
+  assert.equal((await app.login("fixture.owner", newPassword)).status, 401);
+  session(await app.login("fixture.owner", oldPassword));
 });

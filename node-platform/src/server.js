@@ -189,8 +189,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
         return show(400, "当前密码不正确");
       }
       const record = await passwordRecord(next);
-      if (!store.changePassword(account, digest, record, Date.now())) return redirect(response, "/login");
+      const changed = store.changePassword(account, digest, record, Date.now());
       response.setHeader("Set-Cookie", sessionCookie(cookieName));
+      if (!changed) return html(response, 409, loginPage("登录状态已变化，本次未修改密码，请重新登录后重试"));
       return redirect(response, "/login");
     });
   }
