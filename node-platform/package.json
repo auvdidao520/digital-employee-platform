@@ -8,6 +8,7 @@
     "account:add": "node src/main.js create-account",
     "member:add": "node src/main.js register-member",
     "member:check-bridge": "node src/main.js check-member-bridge",
+    "member:check-inventory": "node src/main.js check-member-inventory",
     "vika:check-inventory": "node src/main.js check-vika-inventory",
     "test": "node --test"
   }

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,4 +122,73 @@ test("admin command checks account ownership before contacting a bridge", async 
   } finally { check.close(); }
   assert.equal(requests, 1);
   assert.equal(proxyRequests, 0);
+});
+
+test("inventory preflight selects only the registered instance and refuses stale or conflicting state", { timeout: 15_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "dep-member-preflight-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, "platform.sqlite");
+  const inventory = join(dir, "inventory.json");
+  const store = openStore(filename);
+  try {
+    for (const own of ["owner.a", "owner.b"]) {
+      assert.equal(store.createAccount(own, own, { salt: Buffer.alloc(16), hash: Buffer.alloc(64) }), true);
+      assert.equal(store.registerMember(own, "employee", own, "worker." + own.at(-1)), true);
+    }
+  } finally { store.close(); }
+
+  const observed = [];
+  let archiveDuringProbe = false;
+  let marker = original;
+  const targetPort = await listen(t, (req, res) => {
+    observed.push(["a", req.url]);
+    if (req.headers.authorization !== "Bearer " + token) return res.writeHead(401).end();
+    if (archiveDuringProbe) {
+      const db = new DatabaseSync(filename);
+      try { db.exec("UPDATE vika_bindings SET state = 'archived' WHERE binding_key = 'worker.a'"); }
+      finally { db.close(); }
+    }
+    res.end(JSON.stringify({ ready: true, binding: marker }));
+  });
+  const otherPort = await listen(t, (req, res) => {
+    observed.push(["b", req.url]);
+    res.writeHead(401).end();
+  });
+  const rows = [["b", otherPort, replacement], ["a", targetPort, original]].map(([suffix, bridgePort, expectedBinding]) => {
+    const workspace = join(dir, suffix + "-work"), dataDir = join(dir, suffix + "-data");
+    mkdirSync(workspace);
+    mkdirSync(dataDir);
+    return { bindingKey: "worker." + suffix, runtimeId: suffix + "-runtime", workspace, dataDir, bridgePort, expectedBinding };
+  });
+  const save = (instances = rows) => writeFileSync(inventory, JSON.stringify({ version: 1, instances }));
+  const run = (owner = "owner.a", credential = token) => promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../src/main.js", import.meta.url)), "check-member-inventory", owner, "worker.a", inventory],
+    { env: { ...process.env, DEP_NODE_DB: filename, DEP_BRIDGE_TOKEN: credential } });
+  const safe = (output, forbidden) => forbidden.every(raw => !output.includes(raw));
+  const absent = await run("owner.b").catch(error => error);
+  assert.match(absent.stderr, /该账号没有登记此实例标识/);
+  assert.deepEqual(observed, []);
+
+  save([rows[0]]);
+  await assert.rejects(run(), /部署清单没有登记此实例标识/);
+  save([rows[0], { ...rows[1], workspace: rows[0].dataDir }]);
+  await assert.rejects(run(), /目录重叠/);
+  assert.deepEqual(observed, []);
+
+  save();
+  const before = readFileSync(filename);
+  assert.equal((await run()).stdout.trim(), "bridge-confirmed");
+  assert.deepEqual(observed, [["a", "/health"]]);
+  assert.deepEqual(readFileSync(filename), before);
+  await assert.rejects(run("owner.a", token + "-wrong"), error => error.stdout.trim() === "authorization-failed");
+
+  marker = replacement;
+  await assert.rejects(run(), error => error.stdout.trim() === "binding-mismatch");
+  assert.deepEqual(readFileSync(filename), before);
+
+  marker = original;
+  archiveDuringProbe = true;
+  await assert.rejects(run(), error => error.stdout.trim() === "" &&
+    /该账号没有登记此实例标识/.test(error.stderr) && safe(error.stderr, [dir, original, replacement, token]));
+  assert.deepEqual(observed, Array.from({ length: 4 }, () => ["a", "/health"]));
 });

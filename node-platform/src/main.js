@@ -6,7 +6,7 @@ import { createPlatformServer } from "./server.js";
 import { openStore, readMemberBinding } from "./store.js";
 import { probeVikaBridge } from "./vika-health.js";
 import { validBindingKey } from "./vika-identifiers.js";
-import { checkVikaInventory } from "./vika-inventory.js";
+import { bridgeFromVikaInventory, checkVikaInventory } from "./vika-inventory.js";
 
 const defaultDatabase = fileURLToPath(new URL("../data/platform.sqlite", import.meta.url));
 const legacyDatabase = fileURLToPath(new URL("../../data/dep.db", import.meta.url));
@@ -26,6 +26,17 @@ async function readPassword() {
     chunks.push(chunk);
   }
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)).replace(/\r?\n$/, "");
+}
+
+function requirePendingBinding(owner, binding) {
+  if (!readMemberBinding(filename, owner, binding)) throw new Error("该账号没有登记此实例标识");
+}
+
+async function checkMemberBridge(owner, binding, config) {
+  const result = await probeVikaBridge({ ...config, token: process.env.DEP_BRIDGE_TOKEN });
+  if (result === "bridge-confirmed") requirePendingBinding(owner, binding);
+  console.log(result);
+  if (result !== "bridge-confirmed") process.exitCode = 1;
 }
 
 async function run() {
@@ -60,13 +71,16 @@ async function run() {
         !/^\d{1,5}$/.test(port ?? "") || !expectedBinding || extra.length) {
       throw new Error("用法：npm run member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
     }
-    if (!readMemberBinding(filename, owner, binding)) throw new Error("该账号没有登记此实例标识");
-    const result = await probeVikaBridge({
-      port: Number(port), expectedBinding, token: process.env.DEP_BRIDGE_TOKEN
-    });
-    console.log(result);
-    if (result !== "bridge-confirmed") process.exitCode = 1;
-    return;
+    requirePendingBinding(owner, binding);
+    return checkMemberBridge(owner, binding, { port: Number(port), expectedBinding });
+  }
+  if (command === "check-member-inventory") {
+    const [owner, binding, inventory, ...extra] = args;
+    if (!validUsername(owner) || !validBindingKey(binding) || !inventory || extra.length) {
+      throw new Error("用法：npm run member:check-inventory -- <账号> <实例标识> <部署清单.json>");
+    }
+    requirePendingBinding(owner, binding);
+    return checkMemberBridge(owner, binding, bridgeFromVikaInventory(inventory, binding));
   }
   if (command === "create-account") {
     const [username, displayName, ...extra] = args;

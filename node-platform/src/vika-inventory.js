@@ -89,7 +89,7 @@ export function overlapsBacking(a, b) {
   return a.device === b.device && (inside(a.path, b.path) || inside(b.path, a.path));
 }
 
-export function checkVikaInventory(filename) {
+function validatedInstances(filename) {
   if (process.platform !== "linux") throw new Error("部署清单预检目前仅支持 Linux 宿主的普通目录");
   let mounts;
   try {
@@ -125,5 +125,16 @@ export function checkVikaInventory(filename) {
       dirs.push(dir);
     }
   }
-  return inventory.instances.length;
+  return inventory.instances;
+}
+
+export function checkVikaInventory(filename) {
+  return validatedInstances(filename).length;
+}
+
+// Use the same validated snapshot for endpoint selection; do not reread the file.
+export function bridgeFromVikaInventory(filename, bindingKey) {
+  const instance = validatedInstances(filename).find(row => row.bindingKey === bindingKey);
+  if (!instance) throw new Error("部署清单没有登记此实例标识");
+  return { port: instance.bridgePort, expectedBinding: instance.expectedBinding };
 }
