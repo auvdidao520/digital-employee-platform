@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
-import { loginPage, spacePage, teamPage, tasksPage } from "./views.js";
+import { loginPage, spacePage, teamPage, tasksPage, conversationsPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -142,6 +142,8 @@ export function createPlatformServer(store) {
       }
       return html(response, 200, tasksPage(principal, drafts));
     }) }],
+    ["/conversations", { GET: requireSession(({ response, principal }) =>
+      html(response, 200, conversationsPage(principal, store.conversationsForSpace(principal.spaceId)))) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
     ["/api/space", { GET: requireSession(({ response, principal }) =>

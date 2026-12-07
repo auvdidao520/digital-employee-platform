@@ -367,6 +367,59 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
   assert.equal((await getTasks(cookieA)).headers.get("Location"), "/login");
 });
 
+
+test("会话派工动态只显示本人已有接收回执的记录", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const accounts = ["甲", "乙"].map((displayName, i) => ({
+    username: "conversation." + i, displayName, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of accounts) assert.equal(addAccount(file, account).status, 0);
+  const app = await start(t, file);
+  const cookies = await Promise.all(accounts.map(async account => readCookie(await app.login(account))));
+  const load = cookie => app.http("/conversations", { cookie });
+  assert.equal((await load()).headers.get("Location"), "/login");
+  assert.match(await (await load(cookies[0])).text(), /暂无已接收的派工记录/);
+
+  const store = openStore(file);
+  const bridgeBinding = randomUUID();
+  let accepted;
+  try {
+    for (const [i, account] of accounts.entries()) {
+      assert.equal(store.registerMember(account.username, "employee", account.displayName + "方员工", "qa-conversation-" + i), true);
+    }
+    const draft = (spaceId, title) => store.recordDispatchIntent(spaceId, {
+      memberId: spaceId, requestId: randomUUID(), title, instruction: "私有执行指令"
+    }).intent;
+    draft(1, "仅在任务看板的草稿");
+    accepted = draft(1, "甲方 <已接收>");
+    for (const intent of [accepted, draft(2, "乙方已接收")]) {
+      const attempt = { intentId: intent.id, bindingGeneration: intent.bindingGeneration, attemptKey: intent.attemptKey, bridgeBinding };
+      assert.equal(store.recordDispatchAcceptance(intent.spaceId, attempt), "recorded");
+      if (intent.spaceId === 1) assert.equal(store.recordDispatchResult(1, attempt, {
+        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要", draft: "私有报告正文"
+      }), "recorded");
+    }
+  } finally { store.close(); }
+
+  const response = await load(cookies[0]);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const html = await response.text();
+  assert.match(html, /href="\/conversations" aria-current="page"/);
+  assert.match(html, /href="\/tasks">查看派工草稿/);
+  assert.match(html, /甲方 &lt;已接收&gt;.*甲方员工.*实例已接收.*平台已记录报告/s);
+  assert.match(html, new RegExp('href="#dispatch-' + accepted.id + '"'));
+  assert.match(html, /href="#conversation-list">返回派工动态/);
+  assert.doesNotMatch(html, /乙方|私有|仅在任务看板的草稿|<textarea|type="file"/);
+  for (const value of [bridgeBinding, accepted.attemptKey, accepted.requestId]) assert.equal(html.includes(value), false);
+
+  const other = await (await load(cookies[1])).text();
+  assert.match(other, /乙方已接收.*暂无已记录报告/s);
+  assert.doesNotMatch(other, /甲方|平台已记录报告|私有/);
+  assert.equal((await app.http("/conversations?spaceId=2", { cookie: cookies[0] })).status, 400);
+  assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 405);
+});
+
 test("任务看板读取失败时保留导航并给出可重试提示", async t => {
   const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
   let failing = true;
@@ -407,7 +460,8 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const server = createPlatformServer({
     principalForSession: () => session,
     membersForSpace: () => [],
-    dispatchDraftsForSpace: () => []
+    dispatchDraftsForSpace: () => [],
+    conversationsForSpace: () => []
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server.listen(0, "127.0.0.1"), "listening");
@@ -415,7 +469,7 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const origin = "http://127.0.0.1:" + port;
   const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
 
-  for (const path of ["/login", "/space", "/team", "/tasks"]) {
+  for (const path of ["/login", "/space", "/team", "/tasks", "/conversations"]) {
     const headers = path === "/login" ? {} : { Cookie: cookie };
     const response = await fetch(origin + path, { headers, redirect: "manual" });
     assert.equal(response.status, 200, path);

@@ -34,6 +34,15 @@ export function dispatchResultStore(db, transaction, findIntent) {
     WHERE i.space_id = ? AND i.id = ?
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
+  const conversations = db.prepare(`
+    SELECT i.id, i.title, m.name AS assignee, r.intent_id IS NOT NULL AS hasReport
+    FROM dispatch_intents i
+    JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
+    JOIN dispatch_acceptances a ON a.intent_id = i.id
+    LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
+    WHERE i.space_id = ?
+    ORDER BY i.id DESC LIMIT 50
+  `);
 
   function boundIntent(spaceId, { intentId, bindingGeneration, attemptKey }) {
     const intent = findIntent(spaceId, intentId);
@@ -42,6 +51,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
   }
 
   return {
+    conversationsForSpace: spaceId => conversations.all(spaceId),
     recordDispatchAcceptance(spaceId, attempt) {
       if (!validBridgeBinding(attempt?.bridgeBinding)) return "invalid-evidence";
       return transaction(() => {
