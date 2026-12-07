@@ -243,14 +243,24 @@ export function createPlatformServer(store, approvals = []) {
     }, "请填写员工名称、岗位和用途，名称不超过 60 字，用途不超过 300 字。"));
   }
 
+  function reviewFailure(response, principal, error) {
+    console.error("增员审批暂不可用", error);
+    return html(response, 500, expansionReviewPage(principal, null, "暂时无法完成审批操作，请返回审批队列后重试。"));
+  }
+
   function reviewQueue(response, principal, status = 200, message = "") {
-    const requests = store.expansionReviewQueue(principal.accountId);
+    let requests;
+    try { requests = store.expansionReviewQueue(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
     if (requests === null) throw new RequestError(403, "没有增员审批权限");
     return html(response, status, expansionReviewPage(principal, requests, message));
   }
 
   async function submitExpansionReview({ request, response, principal }) {
-    if (!store.canReviewExpansion(principal.accountId)) throw new RequestError(403, "没有增员审批权限");
+    let authorized;
+    try { authorized = store.canReviewExpansion(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
+    if (!authorized) throw new RequestError(403, "没有增员审批权限");
     const form = await readForm(request, 1024);
     const raw = form?.get("id");
     const id = /^\d{1,15}$/.test(raw ?? "") ? Number(raw) : NaN;
@@ -258,7 +268,9 @@ export function createPlatformServer(store, approvals = []) {
     if (form?.size !== 2 || !Number.isSafeInteger(id) || id <= 0 || !validExpansionDecision(decision)) {
       return reviewQueue(response, principal, 400, "请选择有效的申请和审批结果。");
     }
-    const outcome = store.reviewExpansion(principal.accountId, id, decision);
+    let outcome;
+    try { outcome = store.reviewExpansion(principal.accountId, id, decision); }
+    catch (error) { return reviewFailure(response, principal, error); }
     if (outcome === "forbidden") throw new RequestError(403, "没有增员审批权限");
     if (validExpansionDecision(outcome)) return redirect(response, "/team/review");
     return reviewQueue(response, principal, 409, "该申请已被处理或当前无法审批，未新增员工。");

@@ -151,7 +151,7 @@ export function expansionReviewPage(principal, requests, error = "") {
     <button class="btn" type="submit" name="decision" value="approved">批准</button>
     <button class="mini" type="submit" name="decision" value="rejected">驳回</button>
   </form>`;
-  const contents = requests.length ? `<ul class="conversation-entries">${requests.map(item =>
+  const contents = requests === null ? '<p><a href="/team/review">重新打开审批队列</a></p>' : requests.length ? `<ul class="conversation-entries">${requests.map(item =>
     `<li><div class="expansion-record"><strong>${escape(item.name)}</strong> <span>${employeeRoles[item.role]}</span>
     <p>申请账号：${escape(item.username)}</p><p>${quotaText(item)}</p><p>用途：${escape(item.purpose)}</p>
     ${controls(item)}</div></li>`).join("")}</ul>` : '<p class="empty-state">没有待审批的增员申请。</p>';

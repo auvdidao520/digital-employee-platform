@@ -944,3 +944,40 @@ test("网页增员审批需要独立授权，不能自审，撤权及并发提�
   assert.equal((await submit(adminCookie, newId, "approved")).status, 403);
   assert.equal(store.pendingExpansionRequests(owner.username)[0].id, newId);
 });
+
+
+test("审批队列与写入暂不可用时保留工作台和明确恢复入口", async t => {
+  const principal = { accountId: 1, spaceId: 1, username: "operator.test", displayName: "独立审批员" };
+  let queueUnavailable = true;
+  const error = new Error("internal approval fixture");
+  t.mock.method(console, "error", () => {});
+  const server = createPlatformServer({
+    principalForSession: () => principal,
+    expansionReviewQueue: () => { if (queueUnavailable) throw error; return []; },
+    canReviewExpansion: () => true,
+    reviewExpansion: () => { throw error; }
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const port = server.address().port;
+  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+  const url = "http://127.0.0.1:" + port + "/team/review";
+  const get = () => fetch(url, { headers: { Cookie: cookie } });
+  async function checkFailure(response) {
+    const result = await response;
+    assert.equal(result.status, 500);
+    const body = await result.text();
+    assert.match(body, /我的团队/);
+    assert.match(body, /暂时无法完成审批操作/);
+    assert.match(body, /href="\/team\/review">重新打开审批队列/);
+    assert.doesNotMatch(body, /internal approval fixture|没有待审批/);
+  }
+  await checkFailure(get());
+  queueUnavailable = false;
+  await checkFailure(fetch(url, {
+    method: "POST", headers: { Cookie: cookie }, body: new URLSearchParams({ id: "1", decision: "approved" })
+  }));
+  const recovered = await get();
+  assert.equal(recovered.status, 200);
+  assert.match(await recovered.text(), /没有待审批/);
+});
