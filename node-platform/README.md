@@ -181,7 +181,14 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 可选的 `DEP_NODE_LEADER_ACCESS` 指向宿主私有的 0600 JSON 文件，逐条包含 `spaceId`、`memberId`、`generation`、`bindingKey`、专属于该领导工具的随机 `token`。该令牌不是 Vika bridge token，也不使用用户登录 Cookie。平台每次查询都重新核对当前领导绑定；撤销或更换代际后旧令牌不能继续读取。模型不传空间、路径或任意工具名称。不要把授权文件、令牌或实例配置放进仓库。
 
 在独立领导的 Pi 工作区通过 MCP 项目配置加载 `tools/dep-leader-poc/leader-mcp.mjs`，仅向其进程提供 `DEP_LEADER_TOOL_PORT` 与 `DEP_LEADER_TOOL_TOKEN`。使用真实 Vika 版本的隔离验收脚本 `node tools/dep-leader-poc/leader-pi-smoke.mjs /path/to/pinned/superagent`，该脚本只使用一次性账号、局部数据库、合成模型和只读工具；不会启动用户的 Vika 实例。
-### 人工验收或退回报告
+#### 数字领导有界派工（独立选择启用）
+
+- 默认关闭。为要试用的空间配置 `DEP_NODE_LEADER_PLAN_ACCESS`，字段同只读授权文件，但必须使用不同的随机令牌；向该空间的领导 MCP 另给 `DEP_LEADER_PLAN_TOOL_TOKEN`，不得与桥接、知识库或只读凭据复用。
+- 空间所有者从「我的团队 → 数字领导 → 派工计划」新建目标和最大步骤数（1–8）。领导用 `list_assignment_goals` 找目标、用 `propose_assignment` 提交草稿。服务端检查账号内的员工、原绑定、步骤数、依赖存在和无循环。
+- 用户看到当前版本后批准，批准后的步骤、员工和请求编号固定。领导用 `assign_employee` 逐步推进，用户也能手动推进。同一条重试复用原编号，原实例失效时不会改派。依赖以平台已核验的实际报告为准，接收回执不能解除等待。
+- `get_assignments` 显示进度，详细任务仍在任务看板。此功能不运行未批准的新目标，不替用户验收结果，也不根据一个接收回执声称交付完成。
+
+## 人工验收或退回报告
 
 只有本人空间中已落入可信报告的任务详情才提供「人工验收」。每份报告只保存一次处理结论、理由和时间；退回必填理由，不自动重新派工，也不改变原始报告。重复提交相同结论与理由返回原结果，冲突提交不覆盖记录。保存失败时原页面保留理由。刷新成功后的详情只读记录，不会重放提交。
 

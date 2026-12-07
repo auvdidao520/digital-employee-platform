@@ -5,7 +5,7 @@ import { triageFilters, triageHref } from "./task-triage.js";
 import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
-import { createLeaderReadOnly } from "./leader-readonly.js";
+import { createLeaderAuthorizer, createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
 import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, knowledgeSearchText, validKnowledgeFile } from "./private-knowledge.js";
@@ -20,7 +20,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, leaderPlansPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -111,11 +111,20 @@ async function credentials(request) {
 }
 
 export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = [],
-  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false } = {}) {
+  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false, leaderPlanAccess = [] } = {}) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
-  const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, [
-    ...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)
-  ]);
+  const reservedTokens = [...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)];
+  const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, reservedTokens);
+  const authorizeLeaderPlan = createLeaderAuthorizer(store, leaderPlanAccess, [...reservedTokens, ...leaderAccess.map(row => row.token)]);
+  const planGrants = new Map(leaderPlanAccess.map(row => [row.spaceId, row]));
+  const plansEnabled = spaceId => {
+    const grant = planGrants.get(spaceId);
+    return grant !== undefined && authorizeLeaderPlan("Bearer " + grant.token).status === 200;
+  };
+  const approvedEmployees = spaceId => dispatch.employees(spaceId).flatMap(({ memberId }) => {
+    const approval = dispatch.scheduleTarget(spaceId, memberId);
+    return approval ? [approval] : [];
+  });
   let loginWindowEnd = 0;
   let loginAttempts = 0;
   let activeLogins = 0;
@@ -454,8 +463,16 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const history = params?.get("history") ?? null;
     const triage = params?.get("triage") ?? null;
     const schedule = params?.get("schedule") ?? null;
-    if ([employee,history,triage,schedule].filter(value => value !== null).length > 1) {
+    const leaderGoal = params?.get("leaderGoal") ?? null;
+    if ([employee,history,triage,schedule,leaderGoal].filter(value => value !== null).length > 1) {
       throw new RequestError(400, "只允许一个返回入口");
+    }
+    if (leaderGoal !== null) {
+      if (params.getAll("leaderGoal").length !== 1 || !validDispatchRequestId(leaderGoal)) {
+        throw new RequestError(400, "无效的派工计划返回入口");
+      }
+      params.delete("leaderGoal");
+      return { name:"leaderGoal", value:leaderGoal, href:leaderPlanPath+"?id="+leaderGoal, label:"返回派工计划" };
     }
     if (schedule !== null) {
       if (params.getAll("schedule").length !== 1 || schedule !== "runs") throw new RequestError(400, "无效的计划返回入口");
@@ -760,11 +777,111 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   function showLeaderSummary({ response, principal }) {
     try {
       const summary = store.leaderSummaryForSpace(principal.spaceId);
-      return html(response, summary ? 200 : 404, leaderSummaryPage(principal, summary));
+      return html(response, summary ? 200 : 404, leaderSummaryPage(principal, summary, false, plansEnabled(principal.spaceId)));
     } catch (error) {
       console.error("领导汇总读取失败", error);
       return html(response, 503, leaderSummaryPage(principal, null, true));
     }
+  }
+
+  const leaderPlanPath = "/team/leader/plans";
+  function renderLeaderPlans(response, principal, id = null, status = 200, error = "") {
+    if (!plansEnabled(principal.spaceId)) return html(response, 404,
+      leaderPlansPage(principal, { unavailable: true, error: "此空间尚未启用派工计划。" }));
+    const goal = id === null ? null : store.leaderGoalForSpace(principal.spaceId, id);
+    if (id !== null && !goal) return html(response, 404,
+      leaderPlansPage(principal, { unavailable: true, error: "计划不存在或不可访问。" }));
+    return html(response, status, leaderPlansPage(principal, {
+      goal, error, goals: id === null ? store.leaderGoalsForSpace(principal.spaceId) : [],
+      employeeNames: goal ? new Map(store.membersForSpace(principal.spaceId).map(({id,name})=>[id,name])) : null
+    }));
+  }
+
+  async function saveLeaderGoal({request,response,principal}) {
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const form = await readForm(request, 4096);
+    if (form?.size === 2 && form.has("title") && /^[1-8]$/.test(form.get("budget") ?? "")) {
+      const result = store.createLeaderGoal(principal, { title: form.get("title")?.trim(), budget: Number(form.get("budget")) }, Date.now());
+      if (result.state === "recorded") return redirect(response, leaderPlanPath + "?id=" + result.id);
+    }
+    return renderLeaderPlans(response, principal, null, 400, "请填写目标，并选择 1 至 8 步。");
+  }
+
+  async function approveLeaderPlan({request,response,principal}) {
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const form = await readForm(request, 1024);
+    const id = form?.get("id");
+    const version = Number(form?.get("version"));
+    if (form?.size !== 2 || !validDispatchRequestId(id) || !positiveSafeInteger(version) ||
+        String(version) !== form.get("version")) return renderLeaderPlans(response, principal, null, 400, "无效的方案版本。");
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const result = store.approveLeaderSteps(principal, id, version, approvedEmployees(principal.spaceId), planGrants.get(principal.spaceId));
+    if (result.state === "approved") return redirect(response, leaderPlanPath + "?id=" + id);
+    return renderLeaderPlans(response, principal, id, 409,
+      result.state === "stale" ? "方案已更新或已批准，请核对当前版本。" :
+      result.state === "leader-unavailable" ? "领导绑定已变更，请由当前领导重新拟定。" : "方案或原员工不可用，请重新拟定。");
+  }
+
+  async function deliverLeaderStep(spaceId, id, stepId) {
+    const current = store.leaderStepForExecution(spaceId, id, stepId);
+    if (!current.step) return { state:current.state };
+    const { employee, target, requestId, text } = current.step;
+    const result = await dispatch.submit(spaceId, {
+      memberId:employee, requestId, instruction:text
+    }, { memberId:employee, ...target });
+    return { state:result.state };
+  }
+
+  async function runLeaderPlanStep({request,response,principal}) {
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const form = await readForm(request, 1024);
+    const id = form?.get("id"), stepId = form?.get("step");
+    if (form?.size !== 2 || !validDispatchRequestId(id) || typeof stepId !== "string" || stepId.length > 32) {
+      return renderLeaderPlans(response, principal, null, 400, "无效的派工步骤。");
+    }
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const result = await deliverLeaderStep(principal.spaceId, id, stepId);
+    if (result.state === "missing") return renderLeaderPlans(response, principal, id, 404, "步骤不存在或方案尚未批准。");
+    if (result.state === "blocked") return renderLeaderPlans(response, principal, id, 409, "先核验前置步骤的交付报告。");
+    if (!["accepted","reported","ended"].includes(result.state)) {
+      return renderLeaderPlans(response, principal, id, 409, result.state === "target-unavailable" ?
+        "原员工绑定不可用，未改派。" : "未确认接收。若生成了工单，重试仍使用原工单。");
+    }
+    return redirect(response, leaderPlanPath + "?id=" + id);
+  }
+
+  async function leaderPlanTool({request,response,url}, mode = "read") {
+    const access = authorizeLeaderPlan(request.headers.authorization);
+    if (access.status !== 200) return json(response, access.status, { error: "派工计划工具未授权" });
+    if (mode === "read") {
+      if (!url.search) return json(response, 200, { goals: store.leaderGoalsForSpace(access.spaceId) });
+      const id = url.searchParams.get("id");
+      if (url.searchParams.size !== 1 || !validDispatchRequestId(id)) return json(response, 400, { error: "无效的计划编号" });
+      const goal = store.leaderGoalForSpace(access.spaceId, id);
+      return goal ? json(response, 200, { goal }) : json(response, 404, { error: "计划不存在" });
+    }
+    if (url.search || request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return json(response, 415, { error: "需要提交 JSON 方案" });
+    }
+    const bytes = await boundedBody(request, 300 * 1024);
+    let payload;
+    try { payload = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes)); }
+    catch { return json(response, 400, { error: "无效的方案 JSON" }); }
+    if (!payload || Object.keys(payload).length !== 2 || !validDispatchRequestId(payload.id) ||
+        (mode === "dispatch" ? typeof payload.step !== "string" || payload.step.length > 32 : !Array.isArray(payload.steps))) {
+      return json(response, 400, { error: "无效的计划编号或步骤" });
+    }
+    // The request body may arrive after the original leader binding rotates.
+    const latest = authorizeLeaderPlan(request.headers.authorization);
+    if (latest.status !== 200) return json(response, latest.status, { error: "派工计划工具未授权" });
+    if (mode === "dispatch") {
+      const result = await deliverLeaderStep(latest.spaceId, payload.id, payload.step);
+      const status = {missing:404,accepted:200,reported:200,ended:200}[result.state] ?? 409;
+      return json(response, status, result);
+    }
+    const result = store.proposeLeaderSteps(latest.spaceId, payload.id, payload.steps, approvedEmployees(latest.spaceId), planGrants.get(latest.spaceId));
+    const status = {recorded:200,missing:404,locked:409,"employee-unavailable":409,"leader-unavailable":403}[result.state] ?? 400;
+    return json(response, status, result);
   }
 
   function readLeaderTool(response, authorization, name) {
@@ -870,6 +987,20 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       canReview: store.canReviewExpansion(principal.accountId)
     })) }],
     ["/team/leader", { GET: requireSession(showLeaderSummary) }],
+    [leaderPlanPath, { query:true, GET:requireSession(({response,principal,url}) => {
+      const id = url.searchParams.get("id");
+      if (url.search && (url.searchParams.size !== 1 || !validDispatchRequestId(id))) {
+        return renderLeaderPlans(response, principal, null, 400, "无效的计划编号。");
+      }
+      return renderLeaderPlans(response, principal, id);
+    }), POST:requireSession(context => {
+      if (context.url.search) throw new RequestError(400, "无效的计划地址");
+      return saveLeaderGoal(context);
+    }) }],
+    [leaderPlanPath + "/approve", { POST:requireSession(approveLeaderPlan) }],
+    [leaderPlanPath + "/dispatch", { POST:requireSession(runLeaderPlanStep) }],
+    ["/api/leader/plans", { query:true, GET: context => leaderPlanTool(context), POST: context => leaderPlanTool(context, "propose") }],
+    ["/api/leader/plans/dispatch", { POST: context => leaderPlanTool(context, "dispatch") }],
     ["/team/evidence", { query: true, GET: requireSession(showEmployeeEvidence) }],
     ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
     ["/team/review", {

@@ -164,7 +164,7 @@ function leaderEvidenceCounts(counts) {
     `<div><dt>${label}</dt><dd>${counts[key]}</dd></div>`).join("")}</dl>`;
 }
 
-export function leaderSummaryPage(principal, summary, failed = false) {
+export function leaderSummaryPage(principal, summary, failed = false, plansEnabled = false) {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取汇总。</p><a class="conversation-link" href="/team/leader">重试读取</a>'
     : !summary ? '<p class="empty-state">此空间尚未登记数字领导。</p>'
     : `<h2>${escape(summary.leader.name)}</h2>
@@ -176,7 +176,47 @@ export function leaderSummaryPage(principal, summary, failed = false) {
       <p class="list-note">汇总不展示工单正文，也不根据接收回执判断完成。详细工单仍在任务看板。</p>
       <p><a class="conversation-link" href="${escape(summary.tasksPath)}">查看任务看板</a></p>`;
   return workspacePage(principal, "/team", "数字领导 · 团队进度", `<section class="panel task-evidence">
-    ${contents}<a class="conversation-link" href="/team">返回我的团队</a></section>`);
+    ${contents}${summary && plansEnabled ? '<p><a class="conversation-link" href="/team/leader/plans">打开派工计划</a></p>' : ""}<a class="conversation-link" href="/team">返回我的团队</a></section>`);
+}
+
+export function leaderPlansPage(principal, { goals = [], goal = null, unavailable = false, error = "", employeeNames = null } = {}) {
+  const link = "/team/leader/plans";
+  const note = error ? `<p class="error" role="alert">${escape(error)}</p>` : "";
+  const stepLabels = {
+    ready:"待派工", blocked:"等待前置报告", unconfirmed:"接收未确认",
+    accepted:"已接收，待报告", reported:"已核验报告", ended:"已结束，未报告"
+  };
+  const sections = unavailable ? "" : goal ? `<h2>${escape(goal.title)}</h2>
+    <p>最多 ${goal.budget} 步 · ${goal.approved ? "已批准" : (goal.steps.length ? "待批准 · 版本 " + goal.version : "等待领导提交方案")}</p>
+    ${goal.steps.length ? `<ol>${goal.steps.map(step => `<li class="panel task-evidence">
+      <strong>${escape(step.id)} · ${escape(employeeNames?.get(step.employee) ?? "员工编号 " + step.employee)}</strong>
+      <p>${escape(step.text)}</p><p>依赖：${step.dependsOn.length ? escape(step.dependsOn.join("、")) : "无"}</p>
+      ${step.state ? `<p>${stepLabels[step.state]}</p>` : ""}
+      ${step.anchor ? `<p><a class="conversation-link" href="/tasks/detail?anchor=${escape(step.anchor)}&amp;leaderGoal=${escape(goal.id)}">查看原工单</a></p>` : ""}
+      ${["ready","unconfirmed"].includes(step.state) ? `<form method="post" action="${link}/dispatch">
+        <input type="hidden" name="id" value="${escape(goal.id)}"><input type="hidden" name="step" value="${escape(step.id)}">
+        <button type="submit">${step.state === "ready" ? "派发这一步" : "重试原工单"}</button>
+      </form>` : ""}
+      </li>`).join("")}</ol>` : ""}
+    ${!goal.approved && goal.steps.length ? `<form method="post" action="${link}/approve">
+      <input type="hidden" name="id" value="${escape(goal.id)}"><input type="hidden" name="version" value="${goal.version}">
+      <button type="submit">批准这个版本</button>
+      <p class="list-note">批准后，数字领导可按此版本派工。平台只在前置步骤有核验报告后放行后续步骤，不会更换指定员工。</p></form>` : ""}
+    <p><a class="conversation-link" href="${link}">返回派工计划</a></p>` : `
+    <form method="post" action="${link}" class="dispatch-compose">
+      <div class="field"><label for="leader-goal-title">要完成什么</label>
+      <textarea id="leader-goal-title" name="title" maxlength="240" rows="3" required></textarea></div>
+      <div class="field"><label for="leader-goal-budget">最多分几步</label>
+      <input id="leader-goal-budget" name="budget" type="number" min="1" max="8" step="1" value="3" required></div>
+      <button type="submit">新建目标</button>
+    </form>
+    <h2>最近计划</h2>${goals.length ? `<ul class="board-grid">${goals.map(item =>
+      `<li class="panel task-evidence"><a class="conversation-link" href="${link}?id=${escape(item.id)}">${escape(item.title)}</a>
+      <p>${item.approved ? "已批准" : item.hasDraft ? "待批准" : "等待方案"}</p></li>`).join("")}</ul>`
+      : '<p class="empty-state">还没有派工计划。</p>'}`;
+  return workspacePage(principal, "/team", "数字领导 · 派工计划", `<section class="panel task-evidence">
+    ${note}${sections}<p><a class="conversation-link" href="/team/leader">返回团队进度</a></p>
+  </section>`);
 }
 
 export function employeeEvidencePage(principal, data, error, retryHref = "/team/evidence") {

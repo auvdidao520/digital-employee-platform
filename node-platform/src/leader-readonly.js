@@ -22,13 +22,13 @@ export function readLeaderAccess(filename) {
   } catch { throw new Error("领导工具授权需要独立凭据和有效的当前领导绑定"); }
 }
 
-export function createLeaderReadOnly(store, listApprovedEmployees, grants, reservedTokens = []) {
+export function createLeaderAuthorizer(store, grants, reservedTokens = []) {
   const usedByOtherServices = new Set(reservedTokens);
   if (grants.some(grant => usedByOtherServices.has(grant.token))) {
     throw new Error("领导工具必须使用单独令牌，不得复用员工桥接或知识库凭据");
   }
   const byToken = new Map(grants.map(({ token, ...binding }) => [tokenDigest(token), binding]));
-  function authorizedSpace(authorization) {
+  return function authorizedSpace(authorization) {
     const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
     const grant = bearer.test(token) ? byToken.get(tokenDigest(token)) : null;
     if (!grant) return { status:401 };
@@ -36,7 +36,11 @@ export function createLeaderReadOnly(store, listApprovedEmployees, grants, reser
     if (!current || current.memberId !== grant.memberId || current.generation !== grant.generation ||
         current.bindingKey !== grant.bindingKey) return { status:403 };
     return { status:200, spaceId:grant.spaceId };
-  }
+  };
+}
+
+export function createLeaderReadOnly(store, listApprovedEmployees, grants, reservedTokens = []) {
+  const authorizedSpace = createLeaderAuthorizer(store, grants, reservedTokens);
   return {
     summary(authorization) {
       const access = authorizedSpace(authorization);
