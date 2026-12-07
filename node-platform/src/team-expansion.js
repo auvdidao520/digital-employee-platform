@@ -40,7 +40,7 @@ export const teamExpansionReviewMigration = `
 
 export const validExpansionDecision = value => value === "approved" || value === "rejected";
 
-export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }) {
+export function teamExpansionStore(db, transaction, { ownerSpace, insertMember, audit }) {
   const capacityColumns = `q.quota, (
     SELECT COUNT(*) FROM team_members m WHERE m.space_id = s.id AND m.role = 'employee'
   ) AS used`;
@@ -81,19 +81,22 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
     WHERE r.id = ? AND s.owner_id <> ?
   `);
   const canReview = accountId => Boolean(reviewer.get(accountId));
-  function applyDecision(request, spaceId, decision) {
+  function applyDecision(request, spaceId, decision, actorId = null) {
     if (!request || request.state !== "pending") return null;
     let memberId = null;
+    let changedQuota = null;
     if (decision === "approved") {
       const { used, quota } = capacity.get(spaceId);
       // Approval grants one slot if necessary. Consume it by creating only this employee in the same transaction.
       if (quota !== null && used >= quota) {
         if (!validEmployeeQuota(used + 1)) return null;
-        setQuota.run(spaceId, used + 1);
+        changedQuota = used + 1;
+        setQuota.run(spaceId, changedQuota);
       }
       memberId = insertMember(spaceId, "employee", request.name).id;
     }
     finish.run(decision, memberId, spaceId, request.id);
+    audit.record("request." + decision, spaceId, { actorId, requestId: request.id, memberId, quota: changedQuota });
     return { state: decision, memberId };
   }
   const validDecisionInput = (id, decision) => Number.isSafeInteger(id) && id > 0 && validExpansionDecision(decision);
@@ -107,8 +110,13 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
       return transaction(() => {
         if (!validEmployeeQuota(quota)) return false;
         const spaceId = ownerSpace(owner);
-        if (spaceId === undefined || quota < capacity.get(spaceId).used) return false;
-        setQuota.run(spaceId, quota);
+        if (spaceId === undefined) return false;
+        const current = capacity.get(spaceId);
+        if (quota < current.used) return false;
+        if (quota !== current.quota) {
+          setQuota.run(spaceId, quota);
+          audit.record("quota.set", spaceId, { quota });
+        }
         return true;
       });
     },
@@ -140,7 +148,8 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
         const spaceId = ownerSpace(owner);
         if (spaceId === undefined) return false;
         const { accountId } = reviewerForSpace.get(spaceId);
-        (enabled ? grant : revoke).run(accountId);
+        const operation = (enabled ? grant : revoke).run(accountId);
+        if (operation.changes) audit.record(enabled ? "reviewer.granted" : "reviewer.revoked", spaceId);
         return true;
       });
     },
@@ -153,7 +162,7 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
         // Recheck the dedicated grant while holding the same write lock as the approval.
         if (!canReview(accountId)) return "forbidden";
         const request = reviewTarget.get(id, accountId);
-        return applyDecision(request, request?.spaceId, decision)?.state ?? "unavailable";
+        return applyDecision(request, request?.spaceId, decision, accountId)?.state ?? "unavailable";
       });
     }
   };

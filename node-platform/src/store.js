@@ -1,3 +1,4 @@
+import { listTeamAudit, teamAuditMigration, teamAuditWriter } from "./team-audit.js";
 import { teamExpansionMigration, teamExpansionReviewMigration, teamExpansionStore } from "./team-expansion.js";
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
@@ -53,7 +54,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -78,7 +79,7 @@ function checkDatabaseHeader(filename) {
   }
 }
 
-export function readMemberBinding(filename, owner, binding) {
+function withCurrentReadDatabase(filename, action) {
   checkDatabaseHeader(filename);
   const db = new DatabaseSync(filename, { readOnly: true });
   try {
@@ -86,15 +87,32 @@ export function readMemberBinding(filename, owner, binding) {
         db.prepare("PRAGMA user_version").get().user_version !== migrations.length) {
       throw new Error(incompatibleDatabase);
     }
+    return action(db);
+  } finally { db.close(); }
+}
+
+export function readMemberBinding(filename, owner, binding) {
+  return withCurrentReadDatabase(filename, db => {
     const query = db.prepare(`
       SELECT 1 FROM vika_bindings b JOIN team_members m ON m.id = b.member_id
       JOIN spaces s ON s.id = m.space_id JOIN accounts a ON a.id = s.owner_id
       WHERE a.username = ? AND b.binding_key = ? AND b.state = 'pending_verification'
     `);
     return Boolean(query.get(owner, binding));
-  } finally {
-    db.close();
-  }
+  });
+}
+
+function ownerSpaceLookup(db) {
+  const find = db.prepare("SELECT s.id FROM spaces s JOIN accounts a ON a.id = s.owner_id WHERE a.username = ?");
+  return owner => find.get(owner)?.id;
+}
+
+export function readTeamAdminAudit(filename, owner, before) {
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return null;
+  return withCurrentReadDatabase(filename, db => {
+    const spaceId = ownerSpaceLookup(db)(owner);
+    return spaceId === undefined ? null : listTeamAudit(db, spaceId, before);
+  });
 }
 
 export function openStore(filename) {
@@ -145,7 +163,6 @@ export function openStore(filename) {
     const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
     const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
     const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
-    const findOwnerSpace = db.prepare("SELECT s.id FROM spaces s JOIN accounts a ON a.id = s.owner_id WHERE a.username = ?");
     const insertMember = db.prepare(`
       INSERT INTO team_members (space_id, role, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id
     `);
@@ -175,9 +192,10 @@ export function openStore(filename) {
     `);
 
     const intents = dispatchIntentStore(db, transaction);
-    const ownerSpace = owner => findOwnerSpace.get(owner)?.id;
+    const ownerSpace = ownerSpaceLookup(db);
     const addMember = (...args) => insertMember.get(...args);
-    const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember });
+    const audit = teamAuditWriter(db);
+    const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember, audit });
     const results = dispatchResultStore(db, transaction, intents.dispatchIntentForSpace);
     return {
       ...intents,
@@ -205,6 +223,7 @@ export function openStore(filename) {
           const member = addMember(space, role, name);
           if (!member) return false;
           insertBinding.run(member.id, binding);
+          audit.record("member.registered", space, { memberId: member.id });
           return true;
         });
       },
@@ -213,6 +232,7 @@ export function openStore(filename) {
           const space = ownerSpace(owner);
           if (space === undefined || !findUnboundEmployee.get(space, memberId) || findBindingKey.get(binding)) return false;
           insertBinding.run(memberId, binding);
+          audit.record("employee.bound", space, { memberId });
           return true;
         });
       },

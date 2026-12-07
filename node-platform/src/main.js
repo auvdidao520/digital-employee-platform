@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { readDispatchApprovals } from "./dispatch-approvals.js";
 import { createPlatformServer } from "./server.js";
-import { openStore, readMemberBinding } from "./store.js";
+import { openStore, readMemberBinding, readTeamAdminAudit } from "./store.js";
 import { validEmployeeQuota } from "./team-expansion.js";
 import { probeVikaBridge } from "./vika-health.js";
 import { validBindingKey } from "./vika-identifiers.js";
@@ -41,6 +41,8 @@ async function checkMemberBridge(owner, binding, config) {
   if (result !== "bridge-confirmed") process.exitCode = 1;
 }
 
+const adminNumber = value => /^\d{1,16}$/.test(value ?? "") ? Number(value) : NaN;
+
 async function run() {
   process.umask(0o077);
   if (command === "check-vika-inventory") {
@@ -50,6 +52,17 @@ async function run() {
     return;
   }
   if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
+  if (command === "list-admin-audit") {
+    const [owner, cursor, ...extra] = args;
+    const before = cursor === undefined ? undefined : adminNumber(cursor);
+    if (!validUsername(owner) || extra.length || (cursor !== undefined && (!Number.isSafeInteger(before) || before < 1))) {
+      throw new Error("只需指定有效账号和可选分页游标");
+    }
+    const audit = readTeamAdminAudit(filename, owner, before);
+    if (!audit) throw new Error("账号不存在");
+    console.log(JSON.stringify(audit));
+    return;
+  }
   if (command === "register-member") {
     const [owner, role, name, binding, ...extra] = args;
     if (!owner || !validUsername(owner) || !["leader", "employee"].includes(role) ||
@@ -69,7 +82,7 @@ async function run() {
   }
   if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
     const [owner, value, option, ...extra] = args;
-    const integer = /^\d{1,15}$/.test(value ?? "") ? Number(value) : NaN;
+    const integer = adminNumber(value);
     if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
     const store = openStore(filename);
     try {
