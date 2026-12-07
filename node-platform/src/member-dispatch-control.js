@@ -1,3 +1,5 @@
+import { advanceAfterEmployeePause } from "./daily-schedules.js";
+
 export const memberDispatchControlMigration = `
   CREATE TABLE member_dispatch_pauses (
     space_id INTEGER NOT NULL,
@@ -23,13 +25,14 @@ export function memberDispatchControlStore(db,transaction) {
     AND b.generation=? AND b.state='pending_verification'`);
   const insert=db.prepare("INSERT OR IGNORE INTO member_dispatch_pauses VALUES(?,?,?,?)");
   const remove=db.prepare("DELETE FROM member_dispatch_pauses WHERE space_id=? AND member_id=? AND generation=?");
+  const missed=advanceAfterEmployeePause(db);
   return {
     setMemberDispatchPaused(principal,memberId,generation,paused,now) {
       return transaction(()=>{
         const {spaceId,accountId}=principal;
         if(!active.get(spaceId,accountId,memberId,generation))return false;
         if(paused)insert.run(spaceId,memberId,generation,now);
-        else remove.run(spaceId,memberId,generation);
+        else if(remove.run(spaceId,memberId,generation).changes) missed(spaceId,memberId,generation,now);
         return true;
       });
     }

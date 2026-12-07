@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canceledUnsentScheduleLookup } from "./daily-schedules.js";
 import { dispatchPauseLookup } from "./member-dispatch-control.js";
 import { dispatchAnchor, insertDispatchAnchorStatement } from "./dispatch-anchors.js";
 import { serializeVikaOrder } from "./vika-submit-order.js";
@@ -70,6 +71,7 @@ export function dispatchIntentStore(db, transaction) {
     ORDER BY m.id
   `);
   const paused=dispatchPauseLookup(db);
+  const canceledSchedule=canceledUnsentScheduleLookup(db);
   const destination = db.prepare(`
     SELECT d.bridge_port AS port, d.bridge_binding AS binding, a.bridge_binding AS accepted
     FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
@@ -77,11 +79,14 @@ export function dispatchIntentStore(db, transaction) {
   `);
   const insertAnchor = insertDispatchAnchorStatement(db);
   const reservedByAnchor = db.prepare(`
-    SELECT i.id, m.name AS assignee, a.intent_id IS NOT NULL AS accepted
+    SELECT i.id, m.name AS assignee, a.intent_id IS NOT NULL AS accepted,
+      paused.member_id IS NOT NULL AS dispatchPaused
     FROM dispatch_public_anchors k JOIN dispatch_destinations p ON p.intent_id = k.intent_id
     JOIN dispatch_intents i ON i.id = p.intent_id
     JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
     LEFT JOIN dispatch_acceptances a ON a.intent_id = p.intent_id
+    LEFT JOIN member_dispatch_pauses paused ON paused.space_id=i.space_id AND paused.member_id=i.member_id
+      AND paused.generation=i.binding_generation
     WHERE i.space_id = ? AND k.anchor = ?
   `);
   const attachmentFor = db.prepare("SELECT name, content FROM dispatch_attachments WHERE intent_id = ?");
@@ -104,7 +109,7 @@ export function dispatchIntentStore(db, transaction) {
     reservedDispatchForAnchor(spaceId, anchor) {
       const record = reservedByAnchor.get(spaceId, anchor);
       return record ? { ...toIntent(byId.get(spaceId, record.id)), assignee: record.assignee,
-        accepted: record.accepted, attachment: attachmentFor.get(record.id) || null } : null;
+        accepted: record.accepted, dispatchPaused:Boolean(record.dispatchPaused), attachment: attachmentFor.get(record.id) || null } : null;
     },
     dispatchReportDestination(spaceId, intentId) {
       if (!byId.get(spaceId, intentId)) return null;
@@ -146,6 +151,7 @@ export function dispatchIntentStore(db, transaction) {
           }
           return { state: "already-recorded", intent: toIntent(previous) };
         }
+        if (approval && canceledSchedule(spaceId,requestId)) return {state:"target-unavailable"};
         // Calculate the exact key under the write lock before reserving any row.
         const { id } = nextId.get();
         const nonce = randomUUID();

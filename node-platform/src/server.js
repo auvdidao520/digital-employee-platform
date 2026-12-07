@@ -260,7 +260,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     };
     const [status, error] = messages[result.state];
     const retryable = result.state === "unconfirmed" || result.state === "authorization-failed";
-    if (input.back) return showPendingDispatch(response, principal, input.anchor, input.back, status, error);
+    if (input.anchor) return showPendingDispatch(response, principal, input.anchor, input.back, status, error);
     const records = readCollection(store.conversationsForSpace, principal.spaceId);
     return html(response, records === null ? 500 : status, conversationPage(principal, records, {
       memberId: input.memberId,
@@ -268,7 +268,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       instruction: input.instruction?.slice(0, 6000), error,
       attachmentName: input.attachment?.name,
       retryAnchor: retryable ? result.anchor : undefined,
-      locked: !["invalid-order", "invalid-attachment"].includes(result.state) || Boolean(input.anchor)
+      locked: !["invalid-order", "invalid-attachment"].includes(result.state)
     }));
   }
 
@@ -301,9 +301,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
     if (!record) return html(response, 404, pendingDispatchPage(principal, null, back));
     if (record.accepted) return redirect(response, back ? taskDetailHref(anchor, back) : "/conversations#" + anchor);
-    const { title, assignee, instruction, attachment } = record;
+    const { title, assignee, instruction, attachment, dispatchPaused } = record;
     return html(response, code, pendingDispatchPage(principal,
-      { title, assignee, instruction, anchor, attachmentName: attachment?.name }, back, error));
+      { title, assignee, instruction, anchor, attachmentName: attachment?.name, dispatchPaused }, back, error));
   }
 
   function pendingDispatchDetail({ response, principal, url }) {

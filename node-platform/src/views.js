@@ -732,7 +732,7 @@ export function pendingDispatchPage(principal, record, back, error = "") {
     <summary>查看派工原文</summary>
     <pre>\n${escape(record.instruction)}</pre>
   </details>
-  ${retryDispatchForm(record.anchor,back)}` : '<p class="empty-state">派工记录不存在或不可访问。</p>';
+  ${record.dispatchPaused ? '<p class="list-note">员工已暂停接收新工单；恢复后可重试原派工。</p>' : retryDispatchForm(record.anchor,back)}` : '<p class="empty-state">派工记录不存在或不可访问。</p>';
   return workspacePage(principal, back ? "/tasks" : "/conversations", back ? "待确认派工" : "会话", `
 <section class="panel">${detail}
   <a class="conversation-link" href="${escape(back?.href ?? "/conversations")}">${escape(back?.label ?? "返回派工动态")}</a>

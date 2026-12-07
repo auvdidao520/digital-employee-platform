@@ -17,9 +17,11 @@ test("each owner can pause or resume the current worker without a sidebar shift"
     return {username,displayName:username,accountId:i+1,spaceId:i+1,session:randomBytes(32).toString("base64url")};
   });
   const sessions=new Map(users.map(user=>[tokenDigest(user.session),user]));
-  const server=createPlatformServer({...store,principalForSession:digest=>sessions.get(digest)},[
-    {spaceId:1,memberId:1,generation:1,bindingKey:"alpha-worker",port:31000,expectedBinding:randomUUID(),token:randomUUID()+randomUUID()}
-  ]);
+  const approval={spaceId:1,memberId:1,generation:1,bindingKey:"alpha-worker",port:31000,expectedBinding:randomUUID(),token:randomUUID()+randomUUID()};
+  assert.equal(store.recordDispatchIntent(1,{memberId:1,requestId:randomUUID(),title:"Pending workplace",
+    instruction:"Pending workplace"},approval).state,"recorded");
+  const original=store.conversationsForSpace(1)[0].anchor;
+  const server=createPlatformServer({...store,principalForSession:digest=>sessions.get(digest)},[approval]);
   await once(server.listen(0,"127.0.0.1"),"listening");
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const port=server.address().port,base="http://127.0.0.1:"+port;
@@ -44,6 +46,13 @@ test("each owner can pause or resume the current worker without a sidebar shift"
       assert.equal(await owner.getByRole("link",{name:"向alpha worker发起派工"}).count(),0);
       assert.equal((await owner.goto(base+"/conversations?employee=1")).status(),404);
       assert.match(await owner.locator("main").innerText(),/当前不可派工/);
+      assert.equal((await owner.goto(base+"/conversations/detail?anchor="+original)).status(),200);
+      assert.match(await owner.locator("main").innerText(),/恢复后可重试原派工/);
+      assert.equal(await owner.getByRole("button",{name:"重试本次派工"}).count(),0);
+      const retry=await owner.request.post(base+"/conversations/retry",{headers:{Origin:base},form:{anchor:original}});
+      assert.equal(retry.status(),403);
+      assert.match(await retry.text(),/Pending workplace/);
+
       assert.equal((await owner.goto(base+"/team")).status(),200);
       const denied=await other.request.post(base+"/team/availability",
         {headers:{Origin:base},form:{member:"1",generation:"1",action:"resume"}});
