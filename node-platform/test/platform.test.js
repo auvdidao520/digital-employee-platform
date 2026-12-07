@@ -400,3 +400,41 @@ test("任务看板读取失败时保留导航并给出可重试提示", async t 
   assert.equal(recovered.status, 200);
   assert.match(await recovered.text(), /目前没有派工草稿/);
 });
+
+
+test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯一控件", async t => {
+  const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
+  const server = createPlatformServer({
+    principalForSession: () => session,
+    membersForSpace: () => [],
+    dispatchDraftsForSpace: () => []
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const port = server.address().port;
+  const origin = "http://127.0.0.1:" + port;
+  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+
+  for (const path of ["/login", "/space", "/team", "/tasks"]) {
+    const headers = path === "/login" ? {} : { Cookie: cookie };
+    const response = await fetch(origin + path, { headers, redirect: "manual" });
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("Content-Security-Policy"), /script-src 'self';/);
+    assert.doesNotMatch(response.headers.get("Content-Security-Policy"), /unsafe-inline|unsafe-eval/);
+    const html = await response.text();
+    assert.equal(html.match(/<fieldset class="theme-control" aria-label="外观">/g)?.length, 1);
+    assert.match(html, /<input type="radio" name="theme" autocomplete="off" value="system" checked>/);
+    assert.match(html, /<input type="radio" name="theme" autocomplete="off" value="light">/);
+    assert.match(html, /<input type="radio" name="theme" autocomplete="off" value="dark">/);
+    assert.match(html, /<link id="dark-theme"[^>]+media="\(prefers-color-scheme: dark\)">/);
+    assert.match(html, /<script src="\/theme\.js"><\/script>/);
+  }
+
+  for (const [path, mime] of [["/theme.js", "text/javascript"], ["/theme-dark.css", "text/css"]]) {
+    const response = await fetch(origin + path);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("Content-Type"), mime + "; charset=utf-8");
+    assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+    await response.text();
+  }
+});

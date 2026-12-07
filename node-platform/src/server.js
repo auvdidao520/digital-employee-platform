@@ -5,8 +5,15 @@ import {
 } from "./auth.js";
 import { loginPage, spacePage, teamPage, tasksPage } from "./views.js";
 
-const stylesheet = readFileSync(new URL("./style.css", import.meta.url));
-const draftFilter = readFileSync(new URL("./tasks-filter.js", import.meta.url));
+const browserAssets = [
+  ["style.css", "text/css; charset=utf-8"],
+  ["theme-dark.css", "text/css; charset=utf-8"],
+  ["theme.js", "text/javascript; charset=utf-8"],
+  ["tasks-filter.js", "text/javascript; charset=utf-8"]
+].map(([name, mime]) => {
+  const contents = readFileSync(new URL(name, import.meta.url));
+  return ["/" + name, { GET: ({ response }) => send(response, 200, mime, contents) }];
+});
 class RequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -120,8 +127,7 @@ export function createPlatformServer(store) {
       response.setHeader("Set-Cookie", sessionCookie(cookieName));
       return redirect(response, "/login");
     } }],
-    ["/style.css", { GET: ({ response }) => send(response, 200, "text/css; charset=utf-8", stylesheet) }],
-    ["/tasks-filter.js", { GET: ({ response }) => send(response, 200, "text/javascript; charset=utf-8", draftFilter) }],
+    ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
     ["/team", { GET: requireSession(({ response, principal }) =>

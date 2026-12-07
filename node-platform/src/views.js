@@ -21,9 +21,19 @@ function document(title, body) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)} · 数字员工平台</title>
 <link rel="stylesheet" href="/style.css">
+<link id="dark-theme" rel="stylesheet" href="/theme-dark.css" media="(prefers-color-scheme: dark)">
+<script src="/theme.js"></script>
 </head>
 <body>${body}</body>
 </html>`;
+}
+
+function themeControl() {
+  return `<fieldset class="theme-control" aria-label="外观">
+    ${[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]].map(([value, label]) =>
+      `<label class="theme-choice"><input type="radio" name="theme" autocomplete="off" value="${value}"${value === "system" ? " checked" : ""}><span>${label}</span></label>`
+    ).join("")}
+  </fieldset>`;
 }
 
 export function loginPage(error = "") {
@@ -39,6 +49,7 @@ export function loginPage(error = "") {
     ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
     <button class="btn" type="submit">登录</button>
   </form>
+  ${themeControl()}
 </main>`);
 }
 
@@ -59,6 +70,7 @@ function workspacePage(principal, active, heading, content) {
   <main class="main">
     <header class="topbar">
       <h1>${escape(heading)}</h1>
+      ${themeControl()}
       <span class="userchip">${escape(principal.displayName)}</span>
     </header>
     <div class="content">${content}</div>
