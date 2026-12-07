@@ -1,0 +1,29 @@
+name: Node platform tests
+
+on:
+  pull_request:
+    paths:
+      - "node-platform/**"
+      - ".github/workflows/node-platform-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "node-platform/**"
+      - ".github/workflows/node-platform-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: node-platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm test

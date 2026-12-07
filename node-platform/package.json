@@ -1,0 +1,11 @@
+{
+  "name": "dep-node-platform",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "start": "node src/main.js",
+    "account:add": "node src/main.js create-account",
+    "test": "node --test"
+  }
+}

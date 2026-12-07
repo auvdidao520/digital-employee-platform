@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
+
+function databaseFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "dep-node-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "platform.sqlite");
+}
+
+function envFor(file) {
+  return { ...process.env, DEP_NODE_DB: file, DEP_NODE_PORT: "0" };
+}
+
+function addAccount(file, { username, displayName, password }) {
+  const result = spawnSync(process.execPath, [entry, "create-account", username, displayName], {
+    env: envFor(file), input: password + "\n", encoding: "utf8", timeout: 10_000
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+async function start(t, file) {
+  const child = spawn(process.execPath, [entry], {
+    env: envFor(file), stdio: ["ignore", "pipe", "pipe"]
+  });
+  const finished = once(child, "exit");
+  async function stop() {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await finished;
+  }
+  t.after(stop);
+
+  let errors = "";
+  child.stderr.on("data", chunk => { errors += chunk; });
+  const url = await new Promise((resolve, reject) => {
+    let output = "";
+    child.stdout.on("data", chunk => {
+      output += chunk;
+      const match = output.match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (match) resolve(new URL(match[0]));
+    });
+    finished.then(([code]) => reject(new Error(`服务退出 (${code})：${errors}`)), reject);
+  });
+
+  function http(path, options = {}) {
+    const headers = new Headers(options.headers);
+    if (options.cookie) headers.set("Cookie", options.cookie);
+    if (options.method === "POST" && !headers.has("Origin")) headers.set("Origin", url.origin);
+    return fetch(new URL(path, url), { ...options, redirect: "manual", headers });
+  }
+
+  function login(account, cookie) {
+    return http("/login", {
+      method: "POST", body: new URLSearchParams({ username: account.username, password: account.password }), cookie
+    });
+  }
+  return { http, login, stop, url };
+}
+
+function readCookie(response) {
+  const header = response.headers.get("Set-Cookie");
+  assert.match(header, /^dep_node_session=[\w-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800$/);
+  return header.split(";")[0];
+}
+
+test("从 Node CLI 和 HTTP 入口验证账号、隔离、重启和注销", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  let app = await start(t, file);
+  const alice = { username: "alice.test", displayName: "林 <示例>", password: randomBytes(18).toString("hex") };
+  const bob = { username: "bob.test", displayName: "陈测试", password: randomBytes(18).toString("hex") };
+
+  assert.equal((await app.http("/")).headers.get("Location"), "/login");
+  const loginPage = await app.http("/login");
+  assert.equal(loginPage.status, 200);
+  assert.equal(loginPage.headers.get("Referrer-Policy"), "same-origin");
+  assert.match(await loginPage.text(), /<form method="post" action="\/login">/);
+  assert.match((await app.http("/style.css")).headers.get("Content-Type"), /^text\/css/);
+  assert.equal((await app.http("/space")).headers.get("Location"), "/login");
+  assert.equal((await app.http("/api/session")).status, 401);
+  assert.equal((await app.login(alice)).status, 401);
+  for (const account of [alice, bob]) {
+    const result = addAccount(file, account);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.equal(addAccount(file, alice).status, 1);
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  const loginA = await app.login(alice);
+  assert.equal(loginA.status, 303);
+  assert.equal(loginA.headers.get("Location"), "/space");
+  const cookieA = readCookie(loginA);
+  const cookieB = readCookie(await app.login(bob));
+  const spaceA = await (await app.http("/api/space", { cookie: cookieA })).json();
+  const spaceB = await (await app.http("/api/space", { cookie: cookieB })).json();
+  assert.equal(spaceA.name, alice.displayName + "的个人空间");
+  assert.equal(spaceB.name, bob.displayName + "的个人空间");
+  assert.notEqual(spaceA.id, spaceB.id);
+  assert.equal((await app.http("/api/space?spaceId=" + spaceB.id, { cookie: cookieA })).status, 400);
+  assert.equal((await app.http("/api/space/" + spaceB.id, { cookie: cookieA })).status, 404);
+
+  const pageA = await app.http("/space", { cookie: cookieA });
+  assert.equal(pageA.status, 200);
+  assert.equal(pageA.headers.get("Cache-Control"), "no-store");
+  const html = await pageA.text();
+  assert.match(html, /林 &lt;示例&gt;的个人空间/);
+  assert.doesNotMatch(html, /陈测试|林 <示例>/);
+  const session = await (await app.http("/api/session", { cookie: cookieA })).json();
+  assert.deepEqual(Object.keys(session).sort(), ["accountId", "displayName", "username"]);
+  assert.equal(session.username, alice.username);
+  const db = new DatabaseSync(file);
+  try {
+    const record = db.prepare("SELECT salt, hash FROM accounts WHERE username = ?").get(alice.username);
+    assert.equal(record.salt.length, 16);
+    assert.equal(record.hash.length, 32);
+    assert.notEqual(Buffer.from(record.hash).toString(), alice.password);
+    const digest = createHash("sha256").update(cookieA.split("=")[1]).digest("hex");
+    assert.equal(db.prepare("SELECT digest FROM sessions WHERE account_id = ?").get(session.accountId).digest, digest);
+  } finally {
+    db.close();
+  }
+
+  await app.stop();
+  app = await start(t, file);
+  const readSpace = cookie => app.http("/api/space", { cookie }).then(response => response.json());
+  assert.deepEqual(await readSpace(cookieA), spaceA);
+  const rotated = readCookie(await app.login(alice, cookieA));
+  assert.notEqual(rotated, cookieA);
+  assert.equal((await app.http("/api/space", { cookie: cookieA })).status, 401);
+
+  const logout = await app.http("/logout", { method: "POST", cookie: rotated });
+  assert.equal(logout.status, 303);
+  assert.equal(logout.headers.get("Location"), "/login");
+  assert.match(logout.headers.get("Set-Cookie"), /Max-Age=0/);
+  assert.equal((await app.http("/api/session", { cookie: rotated })).status, 401);
+  assert.deepEqual(await readSpace(cookieB), spaceB);
+  const expired = new DatabaseSync(file);
+  try {
+    expired.prepare("UPDATE sessions SET expires_at = ?").run(Date.now() - 1);
+  } finally {
+    expired.close();
+  }
+  assert.equal((await app.http("/api/space", { cookie: cookieB })).status, 401);
+});
+
+test("拒绝不合法输入、跨站请求和其他应用的数据库", { timeout: 15_000 }, async t => {
+  const file = databaseFixture(t);
+  const bob = { username: "bob.test", displayName: "陈测试", password: randomBytes(18).toString("hex") };
+  assert.equal(addAccount(file, { ...bob, username: "a/b" }).status, 1);
+  assert.equal(addAccount(file, bob).status, 0);
+  const app = await start(t, file);
+  const cookie = readCookie(await app.login(bob));
+  const post = (body, options = {}) => app.http("/login", { body, method: "POST", ...options });
+
+  assert.equal((await post(new URLSearchParams([["username", bob.username], ["password", bob.password], ["spaceId", "1"]]))).status, 400);
+  assert.equal((await post(new URLSearchParams({ username: bob.username, password: "short" }))).status, 400);
+  assert.equal((await post(new URLSearchParams({ username: bob.username, password: randomBytes(18).toString("hex") }))).status, 401);
+  const body = new URLSearchParams({ username: bob.username, password: bob.password });
+  assert.equal((await post(body, { headers: { Origin: "https://example.invalid" } })).status, 403);
+  assert.equal((await post(JSON.stringify(Object.fromEntries(body)))).status, 415);
+  assert.equal((await post(new URLSearchParams({ username: bob.username, password: "a".repeat(4200) }))).status, 413);
+  assert.equal((await app.http("/logout", { method: "POST", cookie, headers: { Origin: "null" } })).status, 403);
+  assert.equal((await app.http("/logout", { cookie })).status, 405);
+  assert.equal((await app.http("/api/space", { cookie })).status, 200);
+  assert.equal((await app.http("/api/space", { cookie: cookie + "; " + cookie })).status, 401);
+
+  const invalidHost = await new Promise((resolve, reject) => {
+    const req = request(app.url, { headers: { Host: "example.invalid" } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(invalidHost, 400);
+
+  const foreign = join(file, "..", "foreign.sqlite");
+  const db = new DatabaseSync(foreign);
+  db.exec("CREATE TABLE existing_app (value TEXT); INSERT INTO existing_app VALUES ('preserve')");
+  db.close();
+  const before = readFileSync(foreign);
+  const result = addAccount(foreign, bob);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /拒绝打开非本平台/);
+  assert.deepEqual(readFileSync(foreign), before);
+});

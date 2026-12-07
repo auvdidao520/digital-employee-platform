@@ -1,0 +1,31 @@
+# 数字员工平台 Node.js 底座
+
+需要 Node.js 24.x，使用内置 `node:sqlite`，无需安装依赖。首次仅用临时数据库和测试账号。Node 版和原 Java 版独立运行。
+
+## 本地试用
+
+在仓库根目录用 Bash 执行。输入自选测试密码时终端不会显示口令。
+
+```bash
+cd node-platform
+export DEP_NODE_DB="$(mktemp -d)/platform.sqlite"
+read -r -s -p '测试密码：' dep_test_password
+printf '\n'
+printf '%s\n' "$dep_test_password" | npm run account:add -- demo.user '演示用户'
+unset dep_test_password
+npm start
+```
+
+打开 <http://127.0.0.1:3080/>，用刚创建的账号登录。账号为 3–32 位小写字母、数字、点、下划线或短横线，首位为字母或数字。密码为 12–128 个 UTF-8 字节。账号创建命令同时创建其个人空间。再次启动时使用同一个 `DEP_NODE_DB` 可保留账号与空间。
+
+服务仅监听 `127.0.0.1`。`DEP_NODE_PORT` 可调整端口。未设置 `DEP_NODE_DB` 时，数据库位于 `node-platform/data/platform.sqlite`，使用空库初始化。
+
+## HTTP 接口
+
+- `GET /login` 显示登录页，`POST /login` 接收表单字段 `username` 与 `password`。
+- `GET /space` 显示个人空间，`GET /api/session` 和 `GET /api/space` 返回当前会话的账号和空间。空间 ID 由后台通过会话查询。
+- `POST /logout` 撤销服务端会话。登录和退出表单要求同源请求。会话最长 8 小时。
+
+未来的账号内业务路由可复用存储层的 `principalForSession`，以返回的 `accountId` 和 `spaceId` 作为服务端范围。密码使用 [OWASP 推荐的 scrypt 参数配置之一](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt)，每个账号有独立随机盐；数据库只保留会话令牌摘要。
+
+在 `node-platform/` 下运行 `npm test`。测试通过实际 Node 入口启动临时服务，并在隔离的 SQLite 文件中创建随机口令的测试账号。
