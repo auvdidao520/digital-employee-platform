@@ -24,10 +24,21 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
   });
   const [owner, outsider] = owners;
   const sent = [];
-  let allowReceipt = false;
+  let allowReceipt = false, reportMode = "timeout", failObservationWrite = true;
+  const reads = [];
   const bridge = createServer(async (request,response) => {
-    assert.equal(request.url, "/work-orders");
     assert.equal(request.headers["x-dep-binding"],owner.approval.expectedBinding);
+    if (request.method === "GET") {
+      assert.match(request.url,/^\/work-order-results\//);
+      const key = decodeURIComponent(request.url.split("/").at(-1));
+      reads.push(key);
+      if (reportMode === "timeout") return;
+      const result = reportMode === "terminal" ? {state:"ended-without-result"} :
+        {state:"result",taskId:"t2",round:1,reportId:1,summary:"recovered",draft:"synthetic"};
+      return response.writeHead(200,{"Content-Type":"application/json"}).end(
+        JSON.stringify({key,result,binding:owner.approval.expectedBinding}));
+    }
+    assert.equal(request.url, "/work-orders");
     let raw = "";
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
@@ -55,8 +66,14 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
   assert.equal(store.recordDispatchTerminalObservation(1,ended.proof,"binding-mismatch",1),false);
   assert.equal(store.recordDispatchTerminalObservation(1,ended.proof,"ended-without-result",1),true);
   assert.equal(store.dispatchTriageForSpace(1,"target-unavailable",[]).entries[0].anchor,unknown.anchor);
+  t.mock.method(console,"error",()=>{});
   const server = createPlatformServer({
-    ...store, principalForSession: digest => owners.find(row=>tokenDigest(row.token)===digest)?.principal
+    ...store,
+    recordDispatchTerminalObservation(...args) {
+      if (failObservationWrite) throw new Error("fixture write failure");
+      return store.recordDispatchTerminalObservation(...args);
+    },
+    principalForSession: digest => owners.find(row=>tokenDigest(row.token)===digest)?.principal
   }, owners.map(row=>row.approval));
   await once(server.listen(0,"127.0.0.1"),"listening");
   t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -88,7 +105,30 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
   assert.deepEqual(sent.map(input=>input.key), [unknown.proof.attemptKey, unknown.proof.attemptKey]);
   assert.doesNotMatch(await (await get(board+"?filter=unconfirmed")).text(),/My unconfirmed/);
   assert.equal((await get(board+"?filter=all&filter=ended")).status,400);
-  assert.equal(store.recordDispatchResult(1,ended.proof,{state:"result",taskId:"t2",round:1,reportId:1,
-    summary:"recovered",draft:"synthetic"}),"recorded");
-  assert.doesNotMatch(await (await get(board+"?filter=ended")).text(),/My ended/);
+  const fetchReport=()=>fetch(base+"/tasks/refresh-report",{
+    method:"POST",headers:{Origin:base,Cookie:sessionCookieName(port)+"="+owner.token},
+    body:new URLSearchParams({anchor:unknown.anchor,triage:"ended"}),redirect:"manual"
+  });
+  async function refreshAndRead() {
+    const result=await fetchReport();
+    assert.equal(result.status,303);
+    const detail=result.headers.get("Location");
+    assert.equal(new URL(detail,base).searchParams.get("triage"),"ended");
+    const page=await (await get(detail)).text();
+    assert.match(page,/href="\/tasks\/triage\?filter=ended">返回派工异常/);
+    return page;
+  }
+  assert.match(await refreshAndRead(),/未能核实最终报告/);
+  const statePage=()=>get(board+"?filter=ended").then(response=>response.text());
+  assert.doesNotMatch(await statePage(),/My unconfirmed/);
+  reportMode="terminal";
+  assert.match(await refreshAndRead(),/异常看板未更新/);
+  assert.doesNotMatch(await statePage(),/My unconfirmed/);
+  failObservationWrite=false;
+  assert.match(await refreshAndRead(),/该轮任务/);
+  assert.match(await statePage(),/My unconfirmed.*原实例已结束/s);
+  reportMode="final";
+  assert.match(await refreshAndRead(),/recovered/);
+  assert.doesNotMatch(await statePage(),/My unconfirmed/);
+  assert.deepEqual(reads,Array(4).fill(unknown.proof.attemptKey));
 });

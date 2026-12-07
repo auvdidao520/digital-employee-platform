@@ -53,10 +53,18 @@ export function conversationDispatch(store, approvals) {
     const result = await readVikaRoundResult(approval, intent.attemptKey);
     if (reportTarget(spaceId, intent, pinned) !== approval) return "target-unavailable";
     if (result.state !== "result") {
-      if (observedTerminalState(result.state)) store.recordDispatchTerminalObservation(spaceId, {
-        intentId: intent.id, bindingGeneration: intent.bindingGeneration,
-        attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-      }, result.state, Date.now());
+      if (observedTerminalState(result.state)) {
+        try {
+          const saved = store.recordDispatchTerminalObservation(spaceId, {
+            intentId: intent.id, bindingGeneration: intent.bindingGeneration,
+            attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
+          }, result.state, Date.now());
+          if (!saved) return "observation-not-saved";
+        } catch (error) {
+          console.error("原实例回执记录失败", error);
+          return "observation-not-saved";
+        }
+      }
       return result.state;
     }
     const outcome = store.recordDispatchResult(spaceId, {

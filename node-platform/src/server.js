@@ -461,7 +461,12 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const back = taskBackLink(params);
     const anchor = dispatchRequestAnchor(params);
     const { spaceId } = principal;
-    const result = await dispatch.refreshReport(spaceId, anchor);
+    let result;
+    try { result = await dispatch.refreshReport(spaceId, anchor); }
+    catch (error) {
+      console.error("原实例报告核对失败", error);
+      result = "unavailable";
+    }
     if (result === "recorded" || result === "already-recorded") {
       return redirect(response, taskDetailHref(anchor, back));
     }
@@ -474,7 +479,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       "ended-without-result": "原员工已结束该轮任务，没有可记录的成功报告。",
       "no-result": "原员工的最终报告没有可展示的正文。",
       "not-observed": "原实例还未查到与这次派工对应的执行轮次。",
-      "busy": "当前查报告的请求较多，请稍后重试。"
+      "busy": "当前查报告的请求较多，请稍后重试。",
+      "observation-not-saved": "收到原实例的状态，但暂时无法保存，异常看板未更新。请稍后再核对。"
     };
     const id = randomUUID();
     const message = notices[result] ?? "暂时未能核实最终报告，未修改工单状态。";
