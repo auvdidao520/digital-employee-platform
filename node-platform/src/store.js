@@ -155,8 +155,12 @@ export function openStore(filename) {
       VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
-      SELECT role, name FROM team_members WHERE space_id = ?
-      ORDER BY role = 'leader' DESC, id
+      SELECT m.id, m.role, m.name, (
+        SELECT b.state FROM vika_bindings b WHERE b.member_id = m.id
+        ORDER BY b.state = 'archived', b.generation DESC LIMIT 1
+      ) AS bindingState
+      FROM team_members m WHERE m.space_id = ?
+      ORDER BY m.role = 'leader' DESC, m.id
     `);
     const findPrincipal = db.prepare(`
       SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId
