@@ -131,19 +131,26 @@ export function teamPage(principal, data) {
 }
 
 const requestStates = { pending: "待审批", approved: "已批准", rejected: "已驳回" };
+
+function expansionTextField(id, name, label, value) {
+  const max = expansionTextLimits[name];
+  return `<div class="field"><label for="${id}">${label}</label>
+    <input id="${id}" name="${name}" pattern=".{1,${max}}" title="最多 ${max} 字"
+      aria-describedby="${id}-hint" value="${escape(value ?? "")}" required>
+    <small id="${id}-hint">最多 ${max} 字</small></div>`;
+}
+
 export function expansionPage(principal, data, input = {}, error = "") {
   const contents = data ? `<p class="list-note">${quotaText(data.capacity)}，数字领导不计入。</p>
     <form class="dispatch-compose" method="post" action="/team/expansion">
-      <div class="field"><label for="employee-name">员工名称</label>
-        <input id="employee-name" name="name" pattern=".{1,${expansionTextLimits.name}}" title="最多 ${expansionTextLimits.name} 字" value="${escape(input.name ?? "")}" required></div>
+      ${expansionTextField("employee-name", "name", "员工名称", input.name)}
       <div class="field"><label for="employee-role">岗位</label>
         <select id="employee-role" name="role" required>
           <option value="">请选择</option>
           ${Object.entries(employeeRoles).map(([key, label]) =>
             `<option value="${key}"${input.role === key ? " selected" : ""}>${label}</option>`).join("")}
         </select></div>
-      <div class="field"><label for="employee-purpose">具体用途</label>
-        <input id="employee-purpose" name="purpose" pattern=".{1,${expansionTextLimits.purpose}}" title="最多 ${expansionTextLimits.purpose} 字" value="${escape(input.purpose ?? "")}" required></div>
+      ${expansionTextField("employee-purpose", "purpose", "具体用途", input.purpose)}
       <button class="btn" type="submit">提交增员申请</button>
     </form>
     <h2>申请记录</h2>
