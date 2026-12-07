@@ -104,7 +104,8 @@ export function teamPage(principal, members) {
   return workspacePage(principal, "/team", "我的团队", contents);
 }
 
-export function tasksPage(principal, drafts) {
+export function tasksPage(principal, data) {
+  const drafts = data?.drafts ?? null;
   let contents;
   if (drafts === null) {
     contents = '<p class="error" role="alert">暂时无法加载任务看板，请稍后刷新。</p>';
@@ -129,7 +130,32 @@ export function tasksPage(principal, drafts) {
 <section class="panel">
   <div class="panel-header"><h2>派工草稿</h2>${drafts?.length ? '<p class="list-note">最近 50 条</p>' : ""}</div>
   ${contents}
-</section>`);
+</section>
+${data ? `<section class="panel task-evidence">
+  <h2>派工与回传</h2>
+  ${data.records.length ? `<ul class="conversation-entries">${data.records.map(record =>
+    `<li><a href="/tasks/detail?anchor=${record.anchor}"><strong>${escape(record.title)}</strong>
+    <span>${escape(record.assignee)} · ${dispatchState(record)}</span></a></li>`).join("")}</ul>`
+    : '<p class="empty-state">暂无派工记录。</p>'}
+</section>` : ""}`);
+}
+
+function dispatchState({ accepted, hasReport }) {
+  return hasReport ? "平台已记录报告" : accepted ? "实例已接收" : "接收未确认";
+}
+
+export function taskEvidencePage(principal, record, failed) {
+  const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
+    : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
+    : `${dispatchDetails(record)}
+      ${record.report ? `<details class="dispatch-original" open><summary>员工报告</summary>
+        ${record.report.summary ? `<p>${escape(record.report.summary)}</p>` : ""}
+        ${record.report.draft ? `<pre>\n${escape(record.report.draft)}</pre>` : ""}
+      </details>` : '<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>'}`;
+  return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
+    ${contents}
+    <a class="conversation-link" href="/tasks">返回任务看板</a>
+  </section>`);
 }
 
 function retryDispatchForm(anchor) {
@@ -197,6 +223,7 @@ function conversationHistory(records, composer) {
   const details = records.filter(record => record.accepted).map(record => `
   <section class="conversation-detail" id="${record.anchor}" tabindex="-1">
     ${dispatchDetails(record)}
+    <a class="conversation-link" href="/tasks/detail?anchor=${record.anchor}">前往任务看板查看报告</a>
     <a class="conversation-link" href="#conversation-list">返回派工动态</a>
   </section>`).join("");
   return `

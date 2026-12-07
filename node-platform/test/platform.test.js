@@ -355,7 +355,10 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
     }), "recorded");
   } finally { receipts.close(); }
   const pendingOnly = await (await getTasks(cookieA)).text();
-  assert.doesNotMatch(pendingOnly, /最新草稿/);
+  const draftTable = pendingOnly.match(/<table id="draft-table"[\s\S]*?<\/table>/)?.[0];
+  assert.ok(draftTable);
+  assert.doesNotMatch(draftTable, /最新草稿/);
+  assert.match(pendingOnly, /派工与回传.*最新草稿.*实例已接收/s);
   assert.match(pendingOnly, /甲方草稿_01/);
 
   const own = await (await getTasks(cookieB)).text();
@@ -396,8 +399,9 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
     for (const intent of accepted) {
       const attempt = { intentId: intent.id, bindingGeneration: intent.bindingGeneration, attemptKey: intent.attemptKey, bridgeBinding };
       assert.equal(store.recordDispatchAcceptance(intent.spaceId, attempt), "recorded");
-      if (intent.spaceId === 1) assert.equal(store.recordDispatchResult(1, attempt, {
-        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要", draft: "私有报告正文"
+      if (intent === accepted[0] || intent.spaceId === 2) assert.equal(store.recordDispatchResult(intent.spaceId, attempt, {
+        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要",
+        draft: intent.spaceId === 1 ? "甲的私有报告正文 <保留>" : "乙的私有报告正文"
       }), "recorded");
     }
   } finally { store.close(); }
@@ -425,8 +429,28 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
   const other = await (await load(cookies[1])).text();
   assert.equal(anchors(other).length, 1);
   assert.equal(ownAnchors.some(anchor => other.includes(anchor)), false);
-  assert.match(other, /乙方已接收.*暂无已记录报告/s);
-  assert.doesNotMatch(other, /甲方|平台已记录报告|私有/);
+  assert.match(other, /乙方已接收.*平台已记录报告/s);
+  assert.doesNotMatch(other, /甲方|私有/);
+  const board = await (await app.http("/tasks", { cookie: cookies[0] })).text();
+  assert.match(board, /派工草稿.*派工与回传/s);
+  assert.match(board, /甲方 &lt;已接收&gt;.*平台已记录报告/s);
+  assert.doesNotMatch(board, /乙方|私有报告正文|任务已完成/);
+  const paths = ownAnchors.map(anchor => "/tasks/detail?anchor=" + anchor);
+  assert.ok(paths.every(path => html.includes(path) && board.includes(path)));
+  const records = await Promise.all(paths.map(path => app.http(path, { cookie: cookies[0] })));
+  for (const record of records) {
+    assert.equal(record.status, 200);
+    assert.equal(record.headers.get("Cache-Control"), "no-store");
+  }
+  const [awaiting, reported] = await Promise.all(records.map(x => x.text()));
+  assert.match(awaiting, /平台未记录结果/);
+  assert.match(reported, /甲的私有报告正文 &lt;保留&gt;/);
+  assert.doesNotMatch(reported, /乙的私有报告正文|私有执行指令|任务已完成/);
+  assert.equal((await app.http(paths[1], { cookie: cookies[1] })).status, 404);
+  assert.equal((await app.http(paths[1])).headers.get("Location"), "/login");
+  const otherDetail = await (await app.http("/tasks/detail?anchor=" + anchors(other)[0], { cookie: cookies[1] })).text();
+  assert.match(otherDetail, /乙的私有报告正文/);
+  assert.doesNotMatch(otherDetail, /甲的私有报告正文/);
   assert.equal((await app.http("/conversations?spaceId=2", { cookie: cookies[0] })).status, 400);
   assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 415);
   const port = app.url.port;
@@ -446,6 +470,7 @@ for (const [path, method, label, empty] of [
     const logged = t.mock.method(console, "error", () => {});
     const server = createPlatformServer({
       principalForSession: () => session,
+      conversationsForSpace: () => [],
       [method](spaceId) {
         assert.equal(spaceId, session.spaceId);
         if (failing) throw new Error(secret);
@@ -631,7 +656,8 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.doesNotMatch(await page(cookies[0]), /实例已接收/);
   const drafts = await (await app.http("/tasks", { cookie: cookies[0] })).text();
   assert.match(drafts, /本地旧草稿/);
-  assert.doesNotMatch(drafts, /摘录/);
+  assert.doesNotMatch(drafts.match(/<table id="draft-table"[\s\S]*?<\/table>/)?.[0] ?? "", /摘录/);
+  assert.match(drafts, /摘录 .*接收未确认/s);
   assert.equal(forwarded.length, 1);
 
   const pendingPage = await page(cookies[0]);

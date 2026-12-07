@@ -198,3 +198,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
   border: 1px solid var(--line); border-radius: 10px;
   font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+
+.task-evidence { margin-top: 1rem; }
