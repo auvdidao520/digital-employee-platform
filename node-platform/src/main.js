@@ -85,13 +85,20 @@ async function run() {
     console.log("已登记成员，实例待验证");
     return;
   }
-  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
+  if (["set-employee-quota", "set-team-role-profile", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
     const [owner, value, option, ...extra] = args;
     const integer = adminNumber(value);
     if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
     const store = openStore(filename);
     try {
       switch (command) {
+        case "set-team-role-profile": {
+          const state = option === undefined ? store.setTeamRoleProfile(owner,value) : "invalid-role";
+          if (state === "too-many-employees") throw new Error("模板额度低于现有员工数；先显式配置账号额度。");
+          if (state !== "saved") throw new Error("请指定已有账号与 product、engineering 或 marketing。");
+          console.log("已为该账号设置团队模板，未创建员工或启动实例。");
+          break;
+        }
         case "set-employee-quota":
           if (option !== undefined || !validEmployeeQuota(integer) || !store.setEmployeeQuota(owner, integer)) {
             throw new Error("额度必须为 0–1000，且不得低于账号现有员工数");
