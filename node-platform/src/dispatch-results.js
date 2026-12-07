@@ -1,10 +1,5 @@
-import { createHmac } from "node:crypto";
 import { dispatchState } from "./dispatch-state.js";
 import { validBridgeBinding, validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
-
-// Use a domain-separated digest instead of sharing the private attempt nonce.
-export const dispatchAnchor = nonce => "dispatch-" +
-  createHmac("sha256", nonce).update("dep:conversation-anchor:v1").digest("base64url");
 
 export const dispatchResultMigration = `
   CREATE TABLE dispatch_acceptances (
@@ -41,21 +36,32 @@ export function dispatchResultStore(db, transaction, findIntent) {
     WHERE i.space_id = ? AND i.id = ?
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
-  const history = `SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee, f.name AS attachmentName,
+  const history = `SELECT i.id, k.anchor, i.title, m.name AS assignee, f.name AS attachmentName,
         a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
-      FROM dispatch_intents i
+      FROM dispatch_public_anchors k
+      JOIN dispatch_intents i ON i.id = k.intent_id
       JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
       LEFT JOIN dispatch_acceptances a ON a.intent_id = i.id
       LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
       LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
       LEFT JOIN dispatch_attachments f ON f.intent_id = i.id
       WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)`;
-  const allHistory = db.prepare(history);
+  const evidenceForAnchor = db.prepare(history + " AND k.anchor = ?");
+  const statusesForAnchors = db.prepare(`
+    SELECT k.anchor, a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
+    FROM json_each(?) requested
+    CROSS JOIN dispatch_public_anchors k ON k.anchor = requested.value
+    CROSS JOIN dispatch_intents i ON i.id = k.intent_id AND i.space_id = ?
+    LEFT JOIN dispatch_acceptances a ON a.intent_id = i.id
+    LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
+    LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
+    WHERE a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL
+  `);
   const conversations = db.prepare(`
     WITH history AS (${history}), recent AS (
       SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
     )
-    SELECT nonce, title, assignee, attachmentName, accepted, hasReport FROM (
+    SELECT anchor, title, assignee, attachmentName, accepted, hasReport FROM (
       SELECT * FROM history WHERE NOT accepted UNION ALL SELECT * FROM recent
     )
     ORDER BY accepted, id DESC
@@ -70,26 +76,21 @@ export function dispatchResultStore(db, transaction, findIntent) {
   return {
     conversationsForSpace(spaceId) {
       // Always keep unresolved attempts visible, even when newer receipts fill the archive.
-      return conversations.all(spaceId).map(({ nonce, ...record }) => ({ ...record, anchor: dispatchAnchor(nonce) }));
+      return conversations.all(spaceId).map(row => ({ ...row }));
     },
     dispatchStatusesForSpace(spaceId, anchors) {
-      const wanted = new Set(anchors);
       const statuses = Object.create(null);
-      for (const { nonce, accepted, hasReport } of allHistory.iterate(spaceId)) {
-        const anchor = dispatchAnchor(nonce);
-        if (!wanted.delete(anchor)) continue;
-        statuses[anchor] = dispatchState({ accepted, hasReport });
-        if (wanted.size === 0) break;
+      for (const row of statusesForAnchors.iterate(JSON.stringify([...new Set(anchors)]), spaceId)) {
+        statuses[row.anchor] = dispatchState(row);
       }
       return statuses;
     },
     taskEvidenceForAnchor(spaceId, anchor) {
-      for (const { id, nonce, ...evidence } of allHistory.iterate(spaceId)) {
-        if (dispatchAnchor(nonce) !== anchor) continue;
-        const report = evidence.hasReport ? read.get(spaceId, id) : null;
-        return { ...evidence, anchor, report: report ? { summary: report.summary, draft: report.draft } : null };
-      }
-      return null;
+      const record = evidenceForAnchor.get(spaceId, anchor);
+      if (!record) return null;
+      const { id, ...evidence } = record;
+      const report = evidence.hasReport ? read.get(spaceId, id) : null;
+      return { ...evidence, report: report ? { summary: report.summary, draft: report.draft } : null };
     },
     recordDispatchAcceptance(spaceId, attempt) {
       if (!validBridgeBinding(attempt?.bridgeBinding)) return "invalid-evidence";

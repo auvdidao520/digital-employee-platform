@@ -1,3 +1,4 @@
+import { dispatchPublicAnchorsMigration } from "./dispatch-anchors.js";
 import { listTeamAudit, teamAuditMigration, teamAuditWriter } from "./team-audit.js";
 import { teamExpansionMigration, teamExpansionReviewMigration, teamExpansionStore } from "./team-expansion.js";
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
@@ -54,7 +55,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -148,7 +149,9 @@ export function openStore(filename) {
           throw new Error(incompatibleDatabase);
         }
         for (let next = version; next < migrations.length; next++) {
-          db.exec(migrations[next]);
+          const migration = migrations[next];
+          if (typeof migration === "function") migration(db);
+          else db.exec(migration);
         }
         db.exec("PRAGMA user_version = " + migrations.length);
       });

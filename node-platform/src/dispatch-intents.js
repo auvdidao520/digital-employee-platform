@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dispatchAnchor } from "./dispatch-results.js";
+import { dispatchAnchor, insertDispatchAnchorStatement } from "./dispatch-anchors.js";
 import { serializeVikaOrder } from "./vika-submit-order.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 
@@ -73,12 +73,14 @@ export function dispatchIntentStore(db, transaction) {
     FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
     WHERE d.intent_id = ?
   `);
-  const reservedForSpace = db.prepare(`
-    SELECT i.id, i.attempt_nonce AS nonce, m.name AS assignee, a.intent_id IS NOT NULL AS accepted
-    FROM dispatch_destinations p JOIN dispatch_intents i ON i.id = p.intent_id
+  const insertAnchor = insertDispatchAnchorStatement(db);
+  const reservedByAnchor = db.prepare(`
+    SELECT i.id, m.name AS assignee, a.intent_id IS NOT NULL AS accepted
+    FROM dispatch_public_anchors k JOIN dispatch_destinations p ON p.intent_id = k.intent_id
+    JOIN dispatch_intents i ON i.id = p.intent_id
     JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
     LEFT JOIN dispatch_acceptances a ON a.intent_id = p.intent_id
-    WHERE i.space_id = ?
+    WHERE i.space_id = ? AND k.anchor = ?
   `);
   const attachmentFor = db.prepare("SELECT name, content FROM dispatch_attachments WHERE intent_id = ?");
   const putAttachment = db.prepare("INSERT INTO dispatch_attachments VALUES (?, ?, ?)");
@@ -96,10 +98,9 @@ export function dispatchIntentStore(db, transaction) {
   return {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
     reservedDispatchForAnchor(spaceId, anchor) {
-      for (const { id, nonce, assignee, accepted } of reservedForSpace.iterate(spaceId)) {
-        if (dispatchAnchor(nonce) === anchor) return { ...toIntent(byId.get(spaceId, id)), assignee, accepted, attachment: attachmentFor.get(id) || null };
-      }
-      return null;
+      const record = reservedByAnchor.get(spaceId, anchor);
+      return record ? { ...toIntent(byId.get(spaceId, record.id)), assignee: record.assignee,
+        accepted: record.accepted, attachment: attachmentFor.get(record.id) || null } : null;
     },
     dispatchReportDestination(spaceId, intentId) {
       if (!byId.get(spaceId, intentId)) return null;
@@ -148,6 +149,7 @@ export function dispatchIntentStore(db, transaction) {
         }
         const row = insert.get(id, requestId, nonce, title, instruction, spaceId, memberId);
         if (!row) return { state: "target-unavailable" };
+        insertAnchor.run(row.id, dispatchAnchor(nonce));
         if (approval) pinDestination.run(row.id, approval.port, approval.expectedBinding);
         if (approval && attachment) putAttachment.run(row.id, attachment.name, attachment.content);
         return { state: "recorded", intent: toIntent(row) };
