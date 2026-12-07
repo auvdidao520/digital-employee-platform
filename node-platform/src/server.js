@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
+import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { loginPage, spacePage, teamPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
@@ -12,7 +13,9 @@ const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
   ["theme-dark.css", "text/css; charset=utf-8"],
   ["theme.js", "text/javascript; charset=utf-8"],
-  ["tasks-filter.js", "text/javascript; charset=utf-8"]
+  ["tasks-filter.js", "text/javascript; charset=utf-8"],
+  ["dispatch-state.js", "text/javascript; charset=utf-8"],
+  ["dispatch-status-browser.js", "text/javascript; charset=utf-8"]
 ].map(([name, mime]) => {
   const contents = readFileSync(new URL(name, import.meta.url));
   return ["/" + name, { GET: ({ response }) => send(response, 200, mime, contents) }];
@@ -186,7 +189,7 @@ export function createPlatformServer(store, approvals = []) {
 
   function dispatchRequestAnchor(params) {
     const anchor = params?.get("anchor");
-    if (params?.size !== 1 || !anchor || anchor.length !== 52 || !/^dispatch-[\w-]{43}$/.test(anchor)) {
+    if (params?.size !== 1 || !validDispatchAnchor(anchor)) {
       throw new RequestError(400, "无效的派工记录");
     }
     return anchor;
@@ -208,6 +211,15 @@ export function createPlatformServer(store, approvals = []) {
 
   function taskBoardData(spaceId) {
     return { drafts: store.dispatchDraftsForSpace(spaceId), records: store.conversationsForSpace(spaceId) };
+  }
+
+  function readDispatchStatuses({ response, principal, url }) {
+    const anchors = url.searchParams.getAll("anchor");
+    if (!anchors.length || anchors.length > dispatchStatusBatchSize ||
+        anchors.length !== url.searchParams.size || anchors.some(anchor => !validDispatchAnchor(anchor))) {
+      return json(response, 400, { error: "无效的派工编号" });
+    }
+    return json(response, 200, { statuses: store.dispatchStatusesForSpace(principal.spaceId, anchors) });
   }
 
   function showTaskEvidence({ response, principal, url }) {
@@ -243,6 +255,7 @@ export function createPlatformServer(store, approvals = []) {
       html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, taskBoardData) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
+    ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],
     ["/conversations", {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),
       POST: requireSession(sendConversation)
@@ -260,7 +273,7 @@ export function createPlatformServer(store, approvals = []) {
   }, async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     response.setHeader("X-Content-Type-Options", "nosniff");
     // 让浏览器的同源表单保留 Origin，供下方的来源校验使用。
     response.setHeader("Referrer-Policy", "same-origin");

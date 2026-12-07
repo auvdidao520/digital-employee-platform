@@ -431,6 +431,25 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
   assert.equal(ownAnchors.some(anchor => other.includes(anchor)), false);
   assert.match(other, /乙方已接收.*平台已记录报告/s);
   assert.doesNotMatch(other, /甲方|私有/);
+  const otherAnchor = anchors(other)[0];
+  const makeStatusPath = requested => "/api/dispatch-status?" +
+    new URLSearchParams(requested.map(anchor => ["anchor", anchor]));
+  const statusPath = makeStatusPath([...ownAnchors, otherAnchor]);
+  assert.equal((await app.http(statusPath)).status, 401);
+  for (const invalid of ["/api/dispatch-status", statusPath + "&spaceId=2",
+    makeStatusPath(["dispatch-invalid"]), makeStatusPath(Array(51).fill(ownAnchors[0]))]) {
+    assert.equal((await app.http(invalid, { cookie: cookies[0] })).status, 400);
+  }
+  const readStatuses = async (cookie, path) => {
+    const response = await app.http(path, { cookie });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    return (await response.json()).statuses;
+  };
+  assert.deepEqual(await readStatuses(cookies[0], statusPath), {
+    [ownAnchors[0]]: "accepted", [ownAnchors[1]]: "reported"
+  });
+  assert.deepEqual(await readStatuses(cookies[1], statusPath), { [otherAnchor]: "reported" });
   const board = await (await app.http("/tasks", { cookie: cookies[0] })).text();
   assert.match(board, /派工草稿.*派工与回传/s);
   assert.match(board, /甲方 &lt;已接收&gt;.*平台已记录报告/s);

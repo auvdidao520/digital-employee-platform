@@ -1,3 +1,4 @@
+import { dispatchState, dispatchStatusText } from "./dispatch-state.js";
 const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escape = text => String(text).replace(/[&<>"']/g, char => entities[char]);
 
@@ -135,13 +136,19 @@ ${data ? `<section class="panel task-evidence">
   <h2>派工与回传</h2>
   ${data.records.length ? `<ul class="conversation-entries">${data.records.map(record =>
     `<li><a href="/tasks/detail?anchor=${record.anchor}"><strong>${escape(record.title)}</strong>
-    <span>${escape(record.assignee)} · ${dispatchState(record)}</span></a></li>`).join("")}</ul>`
+    <span>${escape(record.assignee)} · ${statusLabel(record)}</span></a></li>`).join("")}</ul>`
     : '<p class="empty-state">暂无派工记录。</p>'}
+  ${data.records.length ? pollStatusMarkup : ""}
 </section>` : ""}`);
 }
 
-function dispatchState({ accepted, hasReport }) {
-  return hasReport ? "平台已记录报告" : accepted ? "实例已接收" : "接收未确认";
+const pollStatusMarkup = '<p id="dispatch-status-notice" class="list-note" role="status"></p>' +
+  '<script src="/dispatch-status-browser.js" type="module"></script>';
+
+function statusLabel(record, kind = "summary", live = true) {
+  const label = dispatchStatusText(dispatchState(record), kind);
+  if (!live) return label;
+  return `<span data-dispatch-status="${escape(record.anchor)}" data-dispatch-status-kind="${kind}">${label}</span>`;
 }
 
 export function taskEvidencePage(principal, record, failed) {
@@ -192,12 +199,13 @@ function dispatchComposer({ employees, requestId, memberId, instruction = "", er
   </form>`;
 }
 
-function dispatchDetails({ title, assignee, accepted, hasReport }) {
+function dispatchDetails(record, live = false) {
+  const { title, assignee } = record;
   return `<h2>${escape(title)}</h2>
     <dl>
       <div><dt>负责员工</dt><dd>${escape(assignee)}</dd></div>
-      <div><dt>派工状态</dt><dd>${accepted ? "实例已接收" : "接收未确认"}</dd></div>
-      <div><dt>逐轮报告</dt><dd>${hasReport ? "平台已记录报告" : "暂无已记录报告"}</dd></div>
+      <div><dt>派工状态</dt><dd>${statusLabel(record, "receipt", live)}</dd></div>
+      <div><dt>逐轮报告</dt><dd>${statusLabel(record, "report", live)}</dd></div>
     </dl>`;
 }
 
@@ -216,13 +224,14 @@ export function pendingDispatchPage(principal, record) {
 
 function conversationHistory(records, composer) {
   if (records === null) return composer + '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
-  const entries = records.map(({ anchor, title, assignee, accepted }) => {
+  const entries = records.map(record => {
+    const { anchor, title, assignee, accepted } = record;
     const href = accepted ? "#" + anchor : "/conversations/detail?anchor=" + anchor;
-    return `<li><a href="${href}"><strong>${escape(title)}</strong><span>${escape(assignee)}${accepted ? "" : " · 接收未确认"}</span></a></li>`;
+    return `<li><a href="${href}"><strong>${escape(title)}</strong><span>${escape(assignee)} · ${statusLabel(record)}</span></a></li>`;
   }).join("");
   const details = records.filter(record => record.accepted).map(record => `
   <section class="conversation-detail" id="${record.anchor}" tabindex="-1">
-    ${dispatchDetails(record)}
+    ${dispatchDetails(record, true)}
     <a class="conversation-link" href="/tasks/detail?anchor=${record.anchor}">前往任务看板查看报告</a>
     <a class="conversation-link" href="#conversation-list">返回派工动态</a>
   </section>`).join("");
@@ -233,7 +242,8 @@ function conversationHistory(records, composer) {
     ${entries ? `<ul class="conversation-entries">${entries}</ul>` : '<p class="empty-state">暂无派工记录。</p>'}
   </div>
   ${details}
-  <p class="list-note conversation-note">实例接收回执仅表示派工已入队。</p>`;
+  <p class="list-note conversation-note">实例接收回执仅表示派工已入队。</p>
+  ${records.length ? pollStatusMarkup : ""}`;
 }
 
 export function conversationsPage(principal, records, form) {

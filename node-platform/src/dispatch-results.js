@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { dispatchState } from "./dispatch-state.js";
 import { validBridgeBinding, validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
 
 // Use a domain-separated digest instead of sharing the private attempt nonce.
@@ -69,6 +70,17 @@ export function dispatchResultStore(db, transaction, findIntent) {
     conversationsForSpace(spaceId) {
       // Always keep unresolved attempts visible, even when newer receipts fill the archive.
       return conversations.all(spaceId).map(({ nonce, ...record }) => ({ ...record, anchor: dispatchAnchor(nonce) }));
+    },
+    dispatchStatusesForSpace(spaceId, anchors) {
+      const wanted = new Set(anchors);
+      const statuses = Object.create(null);
+      for (const { nonce, accepted, hasReport } of allHistory.iterate(spaceId)) {
+        const anchor = dispatchAnchor(nonce);
+        if (!wanted.delete(anchor)) continue;
+        statuses[anchor] = dispatchState({ accepted, hasReport });
+        if (wanted.size === 0) break;
+      }
+      return statuses;
     },
     taskEvidenceForAnchor(spaceId, anchor) {
       for (const { id, nonce, ...evidence } of allHistory.iterate(spaceId)) {
