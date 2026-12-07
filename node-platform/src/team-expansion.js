@@ -4,10 +4,13 @@ export const employeeRoles = Object.freeze({
 
 export const validEmployeeRole = role => Object.hasOwn(employeeRoles, role);
 export const validEmployeeQuota = quota => Number.isSafeInteger(quota) && quota >= 0 && quota <= 1000;
+export const expansionTextLimits = Object.freeze({ name: 60, purpose: 300 });
+// Four UTF-8 bytes per code point, each encoded as three form bytes, plus field names and role.
+export const expansionFormByteLimit = 12 * (expansionTextLimits.name + expansionTextLimits.purpose) + 128;
 const validText = (value, max) => typeof value === "string" && Boolean(value.trim()) &&
   [...value].length <= max && !/[\p{Cc}\u2028\u2029]/u.test(value);
 export const validExpansion = ({ name, role, purpose }) =>
-  validText(name, 60) && validEmployeeRole(role) && validText(purpose, 300);
+  validText(name, expansionTextLimits.name) && validEmployeeRole(role) && validText(purpose, expansionTextLimits.purpose);
 
 export const teamExpansionMigration = `
   CREATE TABLE team_employee_quotas (

@@ -53,3 +53,10 @@ export function storeTextAttachment(stateDir, key, attachment) {
   } finally { rmSync(temporary, { force: true }); }
   return verifiedAttachment(stateDir, key, attachmentReference(attachment));
 }
+
+// Call only after matching the original envelope. Refill a missing file without re-queuing.
+export function ensureTextAttachment(stateDir, key, attachment) {
+  try { return verifiedAttachment(stateDir, key, attachmentReference(attachment)); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  return storeTextAttachment(stateDir, key, attachment);
+}

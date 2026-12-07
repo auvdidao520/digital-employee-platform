@@ -1,4 +1,4 @@
-import { validExpansion, validExpansionDecision } from "./team-expansion.js";
+import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -6,8 +6,9 @@ import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
+import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -136,10 +137,29 @@ export function createPlatformServer(store, approvals = []) {
     });
   }
 
-  function conversationPage(principal, records, input = {}) {
-    const employees = dispatch.employees(principal.spaceId);
+  function conversationPage(principal, records, input = {}, employees = dispatch.employees(principal.spaceId)) {
     return conversationsPage(principal, records, { requestId: randomUUID(), ...input, employees });
   }
+
+  function teamRoster(spaceId) {
+    const eligible = new Set(dispatch.employees(spaceId).map(employee => employee.memberId));
+    return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id) }));
+  }
+
+  const showConversations = requireSession(({ response, principal, url }) => {
+    const params = url.searchParams;
+    const raw = params.get("employee");
+    const memberId = Number(raw);
+    if (url.search && (params.size !== 1 || !/^[1-9][0-9]*$/.test(raw) || !positiveSafeInteger(memberId))) {
+      throw new RequestError(400, "无效的会话入口");
+    }
+    const employees = dispatch.employees(principal.spaceId);
+    const unavailable = raw !== null && !employees.some(employee => employee.memberId === memberId);
+    const records = readCollection(store.conversationsForSpace, principal.spaceId);
+    const data = unavailable ? { error: "该员工当前不可派工，请回团队页查看状态。" } : { memberId };
+    return html(response, records === null ? 500 : unavailable ? 404 : 200,
+      conversationPage(principal, records, data, employees));
+  });
 
   async function dispatchOutcome(response, principal, operation, input = {}) {
     let result;
@@ -226,7 +246,7 @@ export function createPlatformServer(store, approvals = []) {
   }
 
   async function submitExpansion({ request, response, principal }) {
-    const form = await readForm(request, 4096);
+    const form = await readForm(request, expansionFormByteLimit);
     const input = Object.fromEntries(["name", "role", "purpose"].map(key => [key, form?.get(key) ?? ""]));
     if (form?.size === 3 && validExpansion(input)) {
       try {
@@ -239,18 +259,29 @@ export function createPlatformServer(store, approvals = []) {
       }
     }
     return html(response, 400, expansionPage(principal, expansionData(principal.spaceId), {
-      name: input.name.slice(0, 120), role: input.role, purpose: input.purpose.slice(0, 600)
-    }, "请填写员工名称、岗位和用途，名称不超过 60 字，用途不超过 300 字。"));
+      name: [...input.name].slice(0, expansionTextLimits.name).join(""),
+      role: input.role, purpose: [...input.purpose].slice(0, expansionTextLimits.purpose).join("")
+    }, `请填写员工名称、岗位和用途，名称不超过 ${expansionTextLimits.name} 字，用途不超过 ${expansionTextLimits.purpose} 字。`));
+  }
+
+  function reviewFailure(response, principal, error) {
+    console.error("增员审批暂不可用", error);
+    return html(response, 500, expansionReviewPage(principal, null, "暂时无法完成审批操作，请返回审批队列后重试。"));
   }
 
   function reviewQueue(response, principal, status = 200, message = "") {
-    const requests = store.expansionReviewQueue(principal.accountId);
+    let requests;
+    try { requests = store.expansionReviewQueue(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
     if (requests === null) throw new RequestError(403, "没有增员审批权限");
     return html(response, status, expansionReviewPage(principal, requests, message));
   }
 
   async function submitExpansionReview({ request, response, principal }) {
-    if (!store.canReviewExpansion(principal.accountId)) throw new RequestError(403, "没有增员审批权限");
+    let authorized;
+    try { authorized = store.canReviewExpansion(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
+    if (!authorized) throw new RequestError(403, "没有增员审批权限");
     const form = await readForm(request, 1024);
     const raw = form?.get("id");
     const id = /^\d{1,15}$/.test(raw ?? "") ? Number(raw) : NaN;
@@ -258,16 +289,30 @@ export function createPlatformServer(store, approvals = []) {
     if (form?.size !== 2 || !Number.isSafeInteger(id) || id <= 0 || !validExpansionDecision(decision)) {
       return reviewQueue(response, principal, 400, "请选择有效的申请和审批结果。");
     }
-    const outcome = store.reviewExpansion(principal.accountId, id, decision);
+    let outcome;
+    try { outcome = store.reviewExpansion(principal.accountId, id, decision); }
+    catch (error) { return reviewFailure(response, principal, error); }
     if (outcome === "forbidden") throw new RequestError(403, "没有增员审批权限");
     if (validExpansionDecision(outcome)) return redirect(response, "/team/review");
     return reviewQueue(response, principal, 409, "该申请已被处理或当前无法审批，未新增员工。");
+  }
+
+  function showTaskEvidence({ response, principal, url }) {
+    const anchor = dispatchRequestAnchor(url.searchParams);
+    try {
+      const record = store.taskEvidenceForAnchor(principal.spaceId, anchor);
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false));
+    } catch (error) {
+      console.error("任务详情读取失败", error);
+      return html(response, 500, taskEvidencePage(principal, null, true));
+    }
   }
 
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
 
+  const postConversation = requireSession(sendConversation);
   const routes = new Map([
     ["/", { GET: ({ response, principal }) => redirect(response, principal ? "/space" : "/login") }],
     ["/login", {
@@ -283,7 +328,7 @@ export function createPlatformServer(store, approvals = []) {
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
     ["/team", { GET: workspaceCollection(teamPage, (spaceId, principal) => ({
-      members: store.membersForSpace(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
+      members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
       canReview: store.canReviewExpansion(principal.accountId)
     })) }],
     ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
@@ -291,10 +336,15 @@ export function createPlatformServer(store, approvals = []) {
       GET: requireSession(({ response, principal }) => reviewQueue(response, principal)),
       POST: requireSession(submitExpansionReview)
     }],
-    ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
+    ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
+    ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/conversations", {
-      GET: workspaceCollection(conversationPage, store.conversationsForSpace),
-      POST: requireSession(sendConversation)
+      query: true,
+      GET: showConversations,
+      POST: context => {
+        if (context.url.search) throw new RequestError(400, "无效的派工地址");
+        return postConversation(context);
+      }
     }],
     ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
     ["/conversations/retry", { POST: requireSession(retryConversation) }],

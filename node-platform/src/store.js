@@ -119,8 +119,8 @@ export function openStore(filename) {
   checkDatabaseHeader(filename);
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
-  function transaction(action) {
-    db.exec("BEGIN IMMEDIATE");
+  function transaction(action, mode = "write") {
+    db.exec(mode === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const value = action();
       db.exec("COMMIT");
@@ -177,9 +177,11 @@ export function openStore(filename) {
       VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
-      SELECT m.role, m.name, EXISTS (
-        SELECT 1 FROM vika_bindings b WHERE b.member_id = m.id AND b.state <> 'archived'
-      ) AS bound FROM team_members m WHERE m.space_id = ?
+      SELECT m.id, m.role, m.name, (
+        SELECT b.state FROM vika_bindings b WHERE b.member_id = m.id
+        ORDER BY b.state = 'archived', b.generation DESC LIMIT 1
+      ) AS bindingState
+      FROM team_members m WHERE m.space_id = ?
       ORDER BY m.role = 'leader' DESC, m.id
     `);
     const findPrincipal = db.prepare(`
@@ -194,10 +196,17 @@ export function openStore(filename) {
     const addMember = (...args) => insertMember.get(...args);
     const audit = teamAuditWriter(db);
     const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember, audit });
+    const results = dispatchResultStore(db, transaction, intents.dispatchIntentForSpace);
     return {
       ...intents,
       ...expansion,
-      ...dispatchResultStore(db, transaction, intents.dispatchIntentForSpace),
+      ...results,
+      taskBoardForSpace(spaceId) {
+        // The draft and receipt views must classify each attempt from the same read snapshot.
+        return transaction(() => ({
+          drafts: intents.dispatchDraftsForSpace(spaceId), records: results.conversationsForSpace(spaceId)
+        }), "read");
+      },
       createAccount(username, displayName, { salt, hash }) {
         return transaction(() => {
           const account = insertUser.get(username, displayName, salt, hash);
