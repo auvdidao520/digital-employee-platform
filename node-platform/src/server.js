@@ -368,9 +368,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const note = form?.get("note") ?? "";
     const edit = { decision, note: note.slice(0, taskReviewNoteLimit) };
     const spaceId = principal.spaceId;
-    const reviewFailure = (status, message) => html(response, status,
-      taskEvidencePage(principal, taskWithOwnerReview(spaceId, anchor), false, "", { ...edit, message }));
     const current = taskWithOwnerReview(spaceId, anchor);
+    const reviewFailure = (status, message, record = current) => html(response, status,
+      taskEvidencePage(principal, record, false, "", { ...edit, message }));
     if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false));
     if (form?.size !== 3 || !taskReviewInput(decision, note)) {
       return reviewFailure(400, "请选择验收或退回。退回必须填写原因，最多 400 字符。");
@@ -382,7 +382,12 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       return reviewFailure(503, "暂时无法保存，已保留本次填写的理由。");
     }
     if (result === "recorded" || result === "unchanged") return redirect(response, "/tasks/detail?anchor=" + anchor);
-    if (result === "conflict") return reviewFailure(409, "该报告已由本账号处理，不能覆盖原记录。");
+    if (result === "conflict") {
+      let latest;
+      try { latest = taskWithOwnerReview(spaceId, anchor); }
+      catch { return reviewFailure(503, "该报告可能已处理，暂时无法核对。已保留本次填写的理由。"); }
+      return reviewFailure(409, "该报告已由本账号处理，不能覆盖原记录。", latest);
+    }
     return html(response, 404, taskEvidencePage(principal, null, false));
   }
 

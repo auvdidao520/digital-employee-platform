@@ -1322,3 +1322,35 @@ test("只对本人已有可信报告的任务保存一次验收，退回不触�
     assert.doesNotMatch(otherPage,/缺少|甲方/);
   } finally { connection.close(); }
 });
+
+
+test("验收存储同时失去读写能力时不再读库，保留导航与填写的理由", async t => {
+  const { dispatchAnchor } = await import("../src/dispatch-anchors.js");
+  const anchor = dispatchAnchor(randomUUID());
+  const principal = { accountId:1, spaceId:1, username:"owner", displayName:"验收人" };
+  let reads = 0;
+  t.mock.method(console,"error",()=>{});
+  const server=createPlatformServer({
+    principalForSession:()=>principal,
+    taskEvidenceForAnchor() {
+      if (++reads > 1) throw new Error("read failure");
+      return { anchor, title:"已收报告", assignee:"员工", report:{summary:"结果",draft:"正文"}, accepted:true, hasReport:true };
+    },
+    taskReviewForSpace:()=>null,
+    reviewTask(){ throw new Error("write failure"); }
+  });
+  t.after(() => new Promise(resolve=>server.close(resolve)));
+  await once(server.listen(0,"127.0.0.1"),"listening");
+  const port=server.address().port;
+  const base="http://127.0.0.1:"+port;
+  const response=await fetch(base+"/tasks/review",{
+    method:"POST",headers:{ Cookie:"dep_node_session_"+port+"="+randomBytes(32).toString("base64url"),Origin:base },
+    body:new URLSearchParams({anchor,decision:"returned",note:"补充 <原文>"})
+  });
+  assert.equal(response.status,503);
+  const body=await response.text();
+  assert.match(body,/工作台/);
+  assert.match(body,/补充 &lt;原文&gt;/);
+  assert.doesNotMatch(body,/read failure|write failure/);
+  assert.equal(reads,1);
+});
