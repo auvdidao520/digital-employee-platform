@@ -124,3 +124,25 @@ dd { margin: 0; overflow-wrap: anywhere; }
   th:last-child { width: 62px; }
   .tag { padding-inline: 6px; }
 }
+
+.draft-filter:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0,260px) auto 1fr;
+  align-items: center; justify-content: start; gap: 6px 8px; margin-bottom: 16px;
+}
+.draft-filter label { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.draft-filter input {
+  min-width: 0; width: 100%; padding: 8px 11px; color: var(--ink);
+  background: var(--surface-alt); border: 1px solid var(--line); border-radius: 10px;
+}
+.draft-filter button {
+  border: 1px solid var(--line); border-radius: 999px; min-height: 36px;
+  padding: 6px 12px; color: var(--accent-text); background: var(--surface);
+}
+.draft-filter button:disabled { color: var(--muted); cursor: default; }
+.draft-filter output { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.filter-empty { padding: 12px 8px 0; }
+@media (max-width: 440px) {
+  .draft-filter:not([hidden]) { grid-template-columns: minmax(0,1fr) auto; }
+  .draft-filter input, .draft-filter button { min-height: 44px; }
+  .draft-filter output { grid-column: 1 / -1; }
+}
