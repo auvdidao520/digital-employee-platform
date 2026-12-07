@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { createPlatformServer } from "./server.js";
-import { openStore } from "./store.js";
+import { openStore, readMemberBinding } from "./store.js";
 import { probeVikaBridge } from "./vika-health.js";
 
 const defaultDatabase = fileURLToPath(new URL("../data/platform.sqlite", import.meta.url));
@@ -54,12 +54,7 @@ async function run() {
         !/^\d{1,5}$/.test(port ?? "") || !expectedBinding || extra.length) {
       throw new Error("用法：npm run member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
     }
-    const store = openStore(filename);
-    try {
-      if (!store.ownsMemberBinding(owner, binding)) throw new Error("该账号没有登记此实例标识");
-    } finally {
-      store.close();
-    }
+    if (!readMemberBinding(filename, owner, binding)) throw new Error("该账号没有登记此实例标识");
     const result = await probeVikaBridge({
       port: Number(port), expectedBinding, token: process.env.DEP_BRIDGE_TOKEN
     });

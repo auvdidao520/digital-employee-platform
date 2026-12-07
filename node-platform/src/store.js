@@ -52,6 +52,25 @@ function checkDatabaseHeader(filename) {
   }
 }
 
+export function readMemberBinding(filename, owner, binding) {
+  checkDatabaseHeader(filename);
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try {
+    if (db.prepare("PRAGMA application_id").get().application_id !== applicationId ||
+        db.prepare("PRAGMA user_version").get().user_version !== migrations.length) {
+      throw new Error(incompatibleDatabase);
+    }
+    const query = db.prepare(`
+      SELECT 1 FROM team_members m JOIN spaces s ON s.id = m.space_id
+      JOIN accounts a ON a.id = s.owner_id
+      WHERE a.username = ? AND m.binding_key = ?
+    `);
+    return Boolean(query.get(owner, binding));
+  } finally {
+    db.close();
+  }
+}
+
 export function openStore(filename) {
   checkDatabaseHeader(filename);
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
@@ -105,11 +124,6 @@ export function openStore(filename) {
       SELECT s.id, ?, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
       WHERE a.username = ? ON CONFLICT DO NOTHING
     `);
-    const findMemberBinding = db.prepare(`
-      SELECT 1 FROM team_members m JOIN spaces s ON s.id = m.space_id
-      JOIN accounts a ON a.id = s.owner_id
-      WHERE a.username = ? AND m.binding_key = ?
-    `);
     const listMembers = db.prepare(`
       SELECT role, name FROM team_members WHERE space_id = ?
       ORDER BY role = 'leader' DESC, id
@@ -131,7 +145,6 @@ export function openStore(filename) {
         });
       },
       registerMember: (owner, role, name, binding) => insertMember.run(role, name, binding, owner).changes === 1,
-      ownsMemberBinding: (owner, binding) => Boolean(findMemberBinding.get(owner, binding)),
       membersForSpace: spaceId => listMembers.all(spaceId),
       accountCredentials: username => findUser.get(username),
       replaceSession(previousDigest, digest, accountId, now, expiresAt) {

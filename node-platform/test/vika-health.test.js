@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { probeVikaBridge } from "../src/vika-health.js";
 
 import { openStore } from "../src/store.js";
@@ -42,6 +43,17 @@ test("unavailable, invalid, oversized or stalled responses never confirm", async
   const port = await listen(t, (_, res) => behavior(res));
   const config = { port, token, expectedBinding: original };
   assert.equal(await probeVikaBridge(config), "not-ready");
+  behavior = res => res.end('{"ready":false}');
+  assert.equal(await probeVikaBridge(config), "not-ready");
+  behavior = res => res.end('{"ready":"true"}');
+  assert.equal(await probeVikaBridge(config), "unavailable");
+  behavior = res => res.end("{}");
+  assert.equal(await probeVikaBridge(config), "unavailable");
+  behavior = res => res.end(Buffer.concat([
+    Buffer.from(JSON.stringify({ ready: true, binding: original }).slice(0, -1) + ',"extra":"'),
+    Buffer.from([255]), Buffer.from('"}')
+  ]));
+  assert.equal(await probeVikaBridge(config), "unavailable");
   behavior = res => res.end("not JSON");
   assert.equal(await probeVikaBridge(config), "unavailable");
   behavior = res => res.end(JSON.stringify({ ready: true, binding: original, padding: " ".repeat(5000) }));
@@ -80,11 +92,34 @@ test("admin command checks account ownership before contacting a bridge", async 
     res.end(JSON.stringify({ ready: true, binding: original }));
   });
   const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
-  const run = owner => promisify(execFile)(process.execPath,
+  let proxyRequests = 0;
+  const proxy = await listen(t, (_, res) => { proxyRequests++; res.writeHead(502).end(); });
+  const proxyUrl = `http://127.0.0.1:${proxy}`;
+  const run = (owner, database = filename) => promisify(execFile)(process.execPath,
     [entry, "check-member-bridge", owner, "worker.a", String(port), original],
-    { env: { ...process.env, DEP_NODE_DB: filename, DEP_BRIDGE_TOKEN: token } });
+    { env: {
+      ...process.env, DEP_NODE_DB: database, DEP_BRIDGE_TOKEN: token,
+      NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: "", no_proxy: ""
+    } });
   await assert.rejects(run("owner.b"), /该账号没有登记此实例标识/);
   assert.equal(requests, 0);
   assert.equal((await run("owner.a")).stdout.trim(), "bridge-confirmed");
   assert.equal(requests, 1);
+  assert.equal(proxyRequests, 0);
+
+  const absent = join(dir, "uncreated", "absent.sqlite");
+  await assert.rejects(run("owner.a", absent));
+  assert.equal(existsSync(join(dir, "uncreated")), false);
+
+  const old = new DatabaseSync(filename);
+  old.exec("DROP TABLE team_members; PRAGMA user_version = 1");
+  old.close();
+  await assert.rejects(run("owner.a"), /拒绝打开非本平台或版本不兼容的数据库/);
+  const check = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(check.prepare("PRAGMA user_version").get().user_version, 1);
+    assert.equal(check.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'team_members'").get(), undefined);
+  } finally { check.close(); }
+  assert.equal(requests, 1);
+  assert.equal(proxyRequests, 0);
 });
