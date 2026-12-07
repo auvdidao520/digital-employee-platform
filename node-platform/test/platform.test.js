@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -1214,7 +1214,7 @@ test("审计 CLI 只读，既不初始化缺失数据库，也不迁移旧版本
   assert.equal(existsSync(file), false);
   assert.equal(addAccount(file, { username: owner, displayName: owner, password: randomBytes(18).toString("hex") }).status, 0);
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
+  try { old.exec("DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
   assert.equal(run().status, 1);
   const check = new DatabaseSync(file, { readOnly: true });
   try {
@@ -1502,4 +1502,88 @@ test("个人记录导出遇到写入限制或查询异常时不给出残缺文�
   const page=await failed.text();
   assert.match(page,/工作台.*请稍后重试.*下载个人记录/s);
   assert.doesNotMatch(page,/fixture export failure/);
+});
+
+test("会话历史筛选和可恢复归档只改本空间会话可见性", async t => {
+  const { dispatchAnchor } = await import("../src/dispatch-anchors.js");
+  const file=databaseFixture(t);
+  const [owner, other]=["alpha","bravo"].map(name=>({
+    username:name+".history",displayName:name,password:randomBytes(18).toString("hex")
+  }));
+  for(const user of [owner,other])assert.equal(addAccount(file,user).status,0);
+  const store=openStore(file);
+  t.after(()=>store.close());
+  for(const [user,worker,key] of [[owner,"甲员工","history-alpha"],[other,"乙员工","history-bravo"]]){
+    assert.equal(store.registerMember(user.username,"employee",worker,key),true);
+  }
+  function create(space,title,review,hasReport=Boolean(review)) {
+    const {intent}=store.recordDispatchIntent(space,{memberId:space,requestId:randomUUID(),title,instruction:"保留正文"});
+    const anchor=dispatchAnchor(intent.attemptKey.slice(intent.attemptKey.indexOf("-")+1));
+    const proof={intentId:intent.id,bindingGeneration:intent.bindingGeneration,attemptKey:intent.attemptKey,bridgeBinding:randomUUID()};
+    assert.equal(store.recordDispatchAcceptance(space,proof),"recorded");
+    if(hasReport){
+      assert.equal(store.recordDispatchResult(space,proof,{state:"result",taskId:"t1",round:1,reportId:1,
+        summary:"可信正文",draft:"原始内容"}),"recorded");
+      if (review) assert.equal(store.reviewTask({spaceId:space,accountId:space},anchor,review,"依据",1),"recorded");
+    }
+    return {id:intent.id,anchor};
+  }
+  const mine=create(1,"甲批准 <测试>","accepted");
+  const returned=create(1,"甲未解决","returned");
+  const pending=create(1,"甲等待报告",null);
+  const theirs=create(2,"乙批准","accepted");
+  const unreviewed=create(1,"甲新报告",null,true);
+  const known=new DatabaseSync(file);
+  try {
+    known.prepare("UPDATE dispatch_intents SET created_at=? WHERE id=?").run(Date.parse("2026-11-01T08:01:00Z"),mine.id);
+    known.prepare("UPDATE dispatch_intents SET created_at=NULL WHERE id=?").run(pending.id);
+  } finally {known.close();}
+  const app=await start(t,file);
+  const [a,b]=await Promise.all([owner,other].map(async user=>readCookie(await app.login(user))));
+  const history="/conversations/history";
+  const apply=(cookie,anchor,action,state,q="")=>app.http(history+"/archive",{
+    method:"POST",cookie,body:new URLSearchParams({anchor,action,state,employee:"",q,from:"",through:""})
+  });
+  const fetchHistory=(cookie,query="")=>app.http(history+query,{cookie});
+  const before=await (await fetchHistory(a)).text();
+  assert.match(before,/甲批准 &lt;测试&gt;.*甲未解决.*甲等待报告|甲等待报告.*甲未解决.*甲批准 &lt;测试&gt;/s);
+  assert.match(before,/历史时间缺失/);
+  assert.doesNotMatch(before,/乙批准/);
+  assert.equal((await fetchHistory(a,"?employee=2")).status,404);
+  assert.equal((await fetchHistory(a,"?from=2026-02-31")).status,400);
+  const filtered=await (await fetchHistory(a,"?employee=1&from=2026-11-01&through=2026-11-01")).text();
+  assert.match(filtered,/甲批准 &lt;测试&gt;/);
+  assert.doesNotMatch(filtered,/甲等待报告|甲未解决/);
+  const rules = "employee=1&q=甲新";
+  const detail = "/tasks/detail?" + new URLSearchParams({ anchor: unreviewed.anchor, history: rules });
+  const summary = await (await app.http(detail, { cookie: a })).text();
+  assert.match(summary, /href="\/conversations\/history\?employee=1&amp;q=%E7%94%B2%E6%96%B0">返回会话历史/);
+  assert.equal((await app.http(detail, { cookie: b })).status, 404);
+  assert.equal((await app.http("/tasks/detail?" + new URLSearchParams({
+    anchor: unreviewed.anchor, history: "//outside.test"
+  }), { cookie: a })).status, 400);
+  const reviewed = await app.http("/tasks/review", { method: "POST", cookie: a,
+    body: new URLSearchParams({ anchor: unreviewed.anchor, decision: "accepted", note: "", history: rules }) });
+  assert.equal(reviewed.status, 303);
+  const returnPage = await (await app.http(reviewed.headers.get("Location"), { cookie: a })).text();
+  assert.match(returnPage, /href="\/conversations\/history\?employee=1&amp;q=%E7%94%B2%E6%96%B0">返回会话历史/);
+  assert.equal((await apply(a,theirs.anchor,"archive","current")).status,404);
+  assert.equal((await apply(a,returned.anchor,"archive","current")).status,409);
+  assert.equal((await apply(a,pending.anchor,"archive","current")).status,409);
+  for(const result of await Promise.all([
+    apply(a,mine.anchor,"archive","current","甲批准"),apply(a,mine.anchor,"archive","current","甲批准")
+  ])){
+    assert.equal(result.status,303);
+    assert.equal(new URL(result.headers.get("Location"),"http://fixture").searchParams.get("q"),"甲批准");
+  }
+  assert.doesNotMatch(await (await app.http("/conversations",{cookie:a})).text(),/甲批准/);
+  assert.match(await (await app.http("/tasks",{cookie:a})).text(),/甲批准/);
+  assert.match(await (await app.http("/tasks/detail?anchor="+mine.anchor,{cookie:a})).text(),/可信正文/);
+  const archived=await (await fetchHistory(a,"?state=archived")).text();
+  assert.match(archived,/甲批准 &lt;测试&gt;.*恢复/s);
+  assert.doesNotMatch(archived,/甲未解决|乙批准/);
+  assert.doesNotMatch(await (await fetchHistory(b,"?state=archived")).text(),/甲批准/);
+  assert.equal((await apply(a,mine.anchor,"restore","archived")).status,303);
+  assert.match(await (await app.http("/conversations",{cookie:a})).text(),/甲批准/);
+  assert.match(await (await fetchHistory(a,"?state=archived")).text(),/没有匹配/);
 });

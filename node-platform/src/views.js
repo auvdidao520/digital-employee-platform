@@ -1,4 +1,4 @@
-import { evidenceFilterHref } from "./employee-evidence.js";
+import { historyHref, historyQuery } from "./conversation-history.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
 import { dispatchState, dispatchStatusText } from "./dispatch-state.js";
 import { employeeRoles, expansionTextLimits } from "./team-expansion.js";
@@ -148,7 +148,7 @@ export function teamPage(principal, data) {
 </section>${contents}`);
 }
 
-export function employeeEvidencePage(principal, data, error, retryHref = evidenceFilterHref("all")) {
+export function employeeEvidencePage(principal, data, error, retryHref = "/team/evidence") {
   const status = { accepted: "已验收", returned: "已退回" };
   const section = data ? `<form method="get" action="/team/evidence" class="dispatch-compose">
     <div class="field"><label for="evidence-employee">按员工筛选</label>
@@ -334,7 +334,11 @@ function statusLabel(record, kind = "summary", live = true) {
   return `<span data-dispatch-status="${escape(record.anchor)}" data-dispatch-status-kind="${kind}">${label}</span>`;
 }
 
-function ownerReviewPanel(record, edit, backEmployee) {
+function taskBackField(back) {
+  return back ? `<input type="hidden" name="${escape(back.name)}" value="${escape(back.value)}">` : "";
+}
+
+function ownerReviewPanel(record, edit, back) {
   if (!record?.report) return "";
   const { anchor, ownerReview: prior } = record;
   const error = edit?.message ? `<p class="error" role="alert">${escape(edit.message)}</p>` : "";
@@ -350,7 +354,7 @@ function ownerReviewPanel(record, edit, backEmployee) {
   return `<section class="task-evidence"><h3>人工验收</h3>${error}
     <form class="dispatch-compose" method="post" action="/tasks/review">
       <input type="hidden" name="anchor" value="${escape(anchor)}">
-      ${backEmployee !== null ? `<input type="hidden" name="evidenceEmployee" value="${escape(backEmployee)}">` : ""}
+      ${taskBackField(back)}
       <div class="field"><label for="task-review-decision">处理结果</label>
       <select id="task-review-decision" name="decision" required>
         <option value="">请选择</option>
@@ -366,7 +370,7 @@ ${escape(edit?.note ?? "")}</textarea></div>
   </section>`;
 }
 
-export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null, backEmployee = null) {
+export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null, back = null) {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
     : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
     : `${dispatchDetails(record)}
@@ -377,11 +381,12 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
         ${notice ? `<p role="status">${escape(notice)}</p>` : ""}
         ${record.accepted ? `<form method="post" action="/tasks/refresh-report">
           <input type="hidden" name="anchor" value="${escape(record.anchor)}">
+          ${taskBackField(back)}
           <button class="btn" type="submit">查询员工报告</button>
         </form>` : ""}`}`;
   return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
-    ${contents}${ownerReviewPanel(record, reviewEdit, backEmployee)}
-    ${backEmployee !== null ? `<p><a class="conversation-link" href="${escape(evidenceFilterHref(backEmployee))}">返回员工交付证据</a></p>` : ""}
+    ${contents}${ownerReviewPanel(record, reviewEdit, back)}
+    ${back ? `<p><a class="conversation-link" href="${escape(back.href)}">${escape(back.label)}</a></p>` : ""}
     <a class="conversation-link" href="/tasks">返回任务看板</a>
   </section>`);
 }
@@ -469,11 +474,47 @@ function conversationHistory(records, composer) {
   <div class="conversation-list" id="conversation-list" tabindex="-1">
     ${composer}
     <div class="panel-header"><h2>派工动态</h2><a class="conversation-link" href="/tasks">查看派工草稿</a></div>
+    <p class="list-note"><a class="conversation-link" href="/conversations/history">搜索与归档会话</a></p>
     ${entries ? `<ul class="conversation-entries">${entries}</ul>` : '<p class="empty-state">暂无派工记录。</p>'}
   </div>
   ${details}
   <p class="list-note conversation-note">实例接收回执仅表示派工已入队。</p>
   ${records.length ? pollStatusMarkup : ""}`;
+}
+
+export function conversationHistoryPage(principal, data, filters, message = "") {
+  const rest = data ? `<form class="dispatch-compose" method="get" action="/conversations/history">
+    <div class="field"><label for="history-kind">显示</label><select id="history-kind" name="state">
+      <option value="current"${filters.state === "current" ? " selected" : ""}>正常会话</option>
+      <option value="archived"${filters.state === "archived" ? " selected" : ""}>已归档</option></select></div>
+    <div class="field"><label for="history-employee">员工</label><select id="history-employee" name="employee">
+      <option value="">全部员工</option>
+      ${data.roster.map(row => `<option value="${row.id}"${filters.member === row.id ? " selected" : ""}>${escape(row.name)}</option>`).join("")}
+    </select></div>
+    <div class="field"><label for="history-query">标题</label><input id="history-query" name="q" maxlength="120" value="${escape(filters.q)}"></div>
+    <div class="field"><label for="history-from">起始日期（UTC）</label><input id="history-from" type="date" name="from" value="${escape(filters.from)}"></div>
+    <div class="field"><label for="history-through">截止日期（UTC）</label><input id="history-through" type="date" name="through" value="${escape(filters.through)}"></div>
+    <button class="btn" type="submit">应用筛选</button>
+  </form>
+  <p class="list-note">只归档验收通过的会话。日期筛选不包含没有历史时间的旧记录。</p>
+  ${data.rows.length ? `<ul class="conversation-entries">${data.rows.map(row => {
+    const action = row.archivedAt != null ? "restore" : row.decision === "accepted" ? "archive" : null;
+    return `<li><div class="expansion-record">
+      <a href="/tasks/detail?${escape(new URLSearchParams({anchor:row.anchor,history:historyQuery(filters)}).toString())}"><strong>${escape(row.title)}</strong></a>
+      <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"} ·
+        ${row.createdAt == null ? "历史时间缺失" : new Date(row.createdAt).toISOString().slice(0,10)}</p>
+      ${action ? `<form method="post" action="/conversations/history/archive">
+        ${Object.entries({anchor:row.anchor,action,state:filters.state,employee:filters.member ?? "",q:filters.q,from:filters.from,through:filters.through})
+          .map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join("")}
+        <button class="mini" type="submit" aria-label="${action === "archive" ? "归档" : "恢复"} ${escape(row.title)}">${action === "archive" ? "归档" : "恢复"}</button>
+      </form>` : ""}
+      </div></li>`;
+  }).join("")}</ul>` : '<p class="empty-state">没有匹配的会话。</p>'}
+  ${data.hasMore ? '<p class="list-note">仅显示最近 100 条，缩小条件查看更多。</p>' : ""}`
+    : `<a class="conversation-link" href="${escape(filters ? historyHref(filters) : "/conversations/history")}">重新打开会话历史</a>`;
+  return workspacePage(principal, "/conversations", "搜索与归档会话", `<section class="panel">
+    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${rest}
+    <p><a class="conversation-link" href="/conversations">返回会话</a></p></section>`);
 }
 
 export function conversationsPage(principal, records, form) {
