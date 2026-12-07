@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const upstream = resolve(process.argv[2]);
@@ -62,24 +63,62 @@ async function instance(id) {
   await mkdir(dataDir, { recursive: true });
   await mkdir(workspace);
   await writeFile(ovConfig, JSON.stringify({ url: "http://127.0.0.1:1" }));
-  // No model credentials or requests: this fixture only answers the startup handshake.
-  await writeFile(modelHandshake, [
-    "#!" + process.execPath,
-    'import { createInterface } from "node:readline";',
-    'const lines = createInterface({ input: process.stdin });',
-    'for await (const line of lines) {',
-    '  const req = JSON.parse(line);',
-    '  if (req.id == null) continue;',
-    '  const result = req.method === "initialize" ? {} :',
-    '    req.method === "thread/start" ? { thread: { id: "fixture-thread" } } : null;',
-    '  const error = { code: -32601, message: "Only startup handshake is supported" };',
-    '  console.log(JSON.stringify({ id: req.id, ...(result ? { result } : { error }) }));',
-    '}',
-  ].join("\n") + "\n", { mode: 0o700 });
+  // Exercise real daemon tools with deterministic model turns, no model API.
+  const actionClient = pathToFileURL(join(upstream, "packages/daemon/src/actions/client.mjs")).href;
+  await writeFile(modelHandshake, "#!" + process.execPath + "\n" + String.raw`
+import { createInterface } from "node:readline";
+import { actionEndpoint, callTool } from ${JSON.stringify(actionClient)};
+const emit = value => console.log(JSON.stringify(value));
+const tool = (name, input) => callTool(actionEndpoint("dep-ci-fixture"), name, input, {
+  signal: AbortSignal.timeout(5000),
+});
+const extractMarker = text => [...new Set(text.match(/DEP-CI-(?:ALPHA|BRAVO)-[a-f0-9]{12}/g) ?? [])];
+if (process.argv[2] === "exec") {
+  const markers = extractMarker(process.argv.at(-1));
+  if (markers.length !== 1) throw Error("Expected one work-order marker in worker prompt");
+  await tool("task_report", { state: "done", summary: "checked", draft: "worker result: " + markers[0] });
+  emit({ type: "thread.started", thread_id: "fixture-worker" });
+  emit({ type: "item.completed", item: { type: "agent_message", text: "done" } });
+  emit({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } });
+} else {
+  let seq = 0;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const req = JSON.parse(line);
+    if (req.id == null) continue;
+    if (req.method === "turn/start") {
+      const text = req.params.input.map(part => part.text ?? "").join("");
+      const id = "fixture-turn-" + ++seq;
+      emit({ id: req.id, result: {} });
+      emit({ method: "turn/started", params: { turn: { id } } });
+      try {
+        const report = /^\[task report\] task=(t\d+) state=done\b/m.exec(text);
+        if (report) {
+          const [, message_id, decision_id] = /origin: .*msg=(\S+) event=(\S+)/.exec(text) ?? [];
+          const markdown = text.split("\n").find(part => part.startsWith("| worker result: "))?.slice(2);
+          if (!message_id || !decision_id || !markdown) throw Error("Missing report origin or draft");
+          await tool("reply_message", { message_id, decision_id, markdown, task_ids: [report[1]] });
+        } else if (extractMarker(text).length) {
+          const events = [...text.matchAll(/ event=(dep-task-\S+-a1)(?=\s|$)/g)];
+          if (events.length !== 1 || extractMarker(text).length !== 1) throw Error("Unexpected work-order input");
+          await tool("task_create", { trigger_ids: [events[0][1]], title: "CI work order" });
+        }
+        emit({ method: "turn/completed", params: { turn: { id, status: "completed" } } });
+      } catch (error) {
+        console.error("Fixture tool turn failed:", error.message);
+        emit({ method: "turn/completed", params: { turn: { id, status: "failed", error: { message: error.message } } } });
+      }
+      continue;
+    }
+    const result = req.method === "thread/start" || req.method === "thread/resume"
+      ? { thread: { id: "fixture-thread" } } : req.method === "model/list" ? { data: [] } : {};
+    emit({ id: req.id, result });
+  }
+}
+`, { mode: 0o700 });
   const port = await reservePort();
   const env = { PATH: process.env.PATH, HOME: home, OV_SUPERAGENT_CONFIG: manifest };
   await writeFile(manifest, JSON.stringify({ version: 1, defaultInstance: id,
-    env: { OV_SUPERAGENT_DRY_RUN: "true", CODEX_BIN: modelHandshake }, agents: [{
+    env: { OV_SUPERAGENT_DRY_RUN: "false", CODEX_BIN: modelHandshake }, agents: [{
       id, displayName: id, channel: "dep", connectors: ["dep"], port, dataDir, workspace,
       ovConfig, ovAutoRecall: false, scheduler: "workers", model: "codex",
       externalConnectors: [{ id: "dep", command: process.execPath,
@@ -129,6 +168,32 @@ async function waitForOwnEvent(target, own, other) {
   }
   throw Error("Vika did not persist its assigned test event: " + target.id);
 }
+function workOrder(target, key, binding = target.binding, token = target.token) {
+  return fetch("http://127.0.0.1:" + target.bridgePort + "/work-orders/" + key, {
+    signal: AbortSignal.timeout(2500),
+    headers: { authorization: "Bearer " + token, "x-dep-binding": binding },
+  });
+}
+async function waitForOwnResult(target, own) {
+  const expected = "worker result: " + own.text;
+  for (let i = 0; i < 120; i++) {
+    const response = await workOrder(target, own.key);
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.binding, target.binding);
+    assert.equal(payload.key, own.key);
+    assert.ok(payload.orders.length <= 1, "One native task per work order");
+    if (payload.orders[0]?.status === "done" && payload.delivered.length) {
+      assert.equal(payload.orders[0].id, "t1");
+      assert.equal(payload.orders[0].draft, expected);
+      assert.deepEqual(payload.delivered.map(item => [item.action, item.messageId, item.body]),
+        [["message.reply", own.key + ":a1", expected]]);
+      return;
+    }
+    await delay(250);
+  }
+  throw Error("No completed native task and delivered reply for " + target.id);
+}
 function platform(args, extra = {}, input) {
   return execFileSync(process.execPath, [cli, ...args], {
     env: { PATH: process.env.PATH, HOME: root, DEP_NODE_DB: join(root, "platform.sqlite"), ...extra },
@@ -157,8 +222,8 @@ try {
   assert.throws(() => check(a.id, b.id, b), e => e.status === 1 && e.stderr.includes("该账号没有登记此实例标识"));
   assert.throws(() => check(a.id, a.id, b, a.binding), e => e.status === 1 && e.stdout.trim() === "binding-mismatch");
   assert.equal((await get(b.bridgePort, a.token)).status, 401);
-  const alphaOrder = { key: "1-" + randomUUID(), title: "Alpha smoke", text: "synthetic-work-for-alpha" };
-  const bravoOrder = { key: "1-" + randomUUID(), title: "Bravo smoke", text: "synthetic-work-for-bravo" };
+  const alphaOrder = { key: "1-" + randomUUID(), title: "Alpha smoke", text: "DEP-CI-ALPHA-" + randomBytes(6).toString("hex") };
+  const bravoOrder = { key: "1-" + randomUUID(), title: "Bravo smoke", text: "DEP-CI-BRAVO-" + randomBytes(6).toString("hex") };
   assert.equal((await enqueue(b, a.binding, alphaOrder)).status, 409);
   const accepted = await Promise.all([enqueue(a, a.binding, alphaOrder), enqueue(b, b.binding, bravoOrder)]);
   assert.deepEqual(accepted.map(response => response.status), [202, 202]);
@@ -169,6 +234,16 @@ try {
   await waitForOwnEvent(a, alphaOrder, bravoOrder);
   await waitForOwnEvent(b, bravoOrder, alphaOrder);
   console.log("Both live daemons accepted and stored only their own synthetic event; conflicting retry rejected.");
+  await Promise.all([waitForOwnResult(a, alphaOrder), waitForOwnResult(b, bravoOrder)]);
+  for (const [target, other, ownOrder, otherOrder] of [[a, b, alphaOrder, bravoOrder], [b, a, bravoOrder, alphaOrder]]) {
+    assert.equal((await workOrder(target, ownOrder.key, target.binding, other.token)).status, 401);
+    assert.equal((await workOrder(target, ownOrder.key, other.binding)).status, 409);
+    const response = await workOrder(target, otherOrder.key);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual([result.orders, result.delivered], [[], []]);
+  }
+  console.log("Both real daemons independently ran native t1 through mock Router/Worker turns and relayed only their own full draft.");
   await stop(b.core);
   assert.equal((await get(b.bridgePort, b.token)).status, 503);
   assert.equal(check(a.id, a.id, a), "bridge-confirmed");
