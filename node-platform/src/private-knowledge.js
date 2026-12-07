@@ -9,6 +9,20 @@ const filePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,89}\.(?:md|txt)(?![\s\S])/;
 const validApiKey = value => typeof value === "string" && /^[\x21-\x7e]{24,512}(?![\s\S])/.test(value);
 export const validKnowledgeFile = value => typeof value === "string" && filePattern.test(value);
 
+export function knowledgeSearchText(params) {
+  const tokens = params.getAll("q");
+  if (tokens.length > 1) return null;
+  const query = tokens[0]?.trim() ?? "";
+  return [...query].length > 160 || /[\p{Cc}]/u.test(query) ? null : query;
+}
+
+export function knowledgeHref(query = "", name = "") {
+  const params = new URLSearchParams();
+  if (name) params.set("file", name);
+  if (query) params.set("q", query);
+  return (name ? "/knowledge/detail" : "/knowledge") + (params.size ? "?" + params : "");
+}
+
 export function readKnowledgeAccess(filename) {
   if (!filename) return null;
   try {
