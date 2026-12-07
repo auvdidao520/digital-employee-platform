@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer, request } from "node:http";
@@ -272,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -630,6 +631,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
     });
     const receipt = await result.json();
     if (mode === "timeout") { mode = "forward"; return; }
+    if (mode === "wrong-file") { mode = "forward"; receipt.attachmentDigest = "0".repeat(64); }
     if (mode === "wrong-receipt") { mode = "forward"; receipt.binding = randomUUID(); }
     res.writeHead(result.status, { "Content-Type": "application/json" }).end(JSON.stringify(receipt));
   }));
@@ -650,7 +652,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   });
   const form = await page(cookies[0]);
   assert.match(form, /<option value="1">批准员工/);
-  assert.doesNotMatch(form, /其他员工|type="file"/);
+  assert.doesNotMatch(form, /其他员工/);
   const values = { memberId: 1, requestId: /name="requestId" value="([^"]+)"/.exec(form)[1],
     instruction: "摘录 <合成文档>\n保留正文" };
   assert.doesNotMatch(await page(cookies[1]), /<textarea|批准员工/);
@@ -738,6 +740,72 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.doesNotMatch(await page(cookies[0]), /<textarea/);
   assert.equal((await retry(cookies[0], pendingAnchor)).status, 403);
   assert.equal(forwarded.length, 3);
+
+  await t.test("附件随派工入队，回执必须匹配；隔离 Connector 可读取原始字节", async () => {
+    await app.stop();
+    setApproval(approval);
+    app = await start(t, file, port, approvalFile);
+    const bytes = Buffer.from("附件交付验证\n<中文>");
+    const fields = { memberId: 1, requestId: randomUUID(), instruction: "附带文件",
+      attachmentName: "验收.txt", attachmentContent: bytes.toString("base64") };
+    assert.equal((await send(cookies[1], fields)).status, 403);
+    assert.equal((await send(cookies[0], { ...fields, attachmentName: "demo.pdf" })).status, 400);
+    assert.equal((await send(cookies[0], {
+      ...fields, attachmentContent: Buffer.alloc(4097, 65).toString("base64")
+    })).status, 400);
+    assert.equal(forwarded.length, 3);
+
+    mode = "wrong-file";
+    assert.equal((await send(cookies[0], fields)).status, 502);
+    const attachmentPage = await page(cookies[0]);
+    const links = [...attachmentPage.matchAll(/href="\/conversations\/detail\?anchor=(dispatch-[\w-]{43})"/g)];
+    const attachmentAnchor = links[0][1];
+    assert.equal((await app.http("/conversations/detail?anchor=" + attachmentAnchor, { cookie: cookies[1] })).status, 404);
+    const ownDetail = await app.http("/conversations/detail?anchor=" + attachmentAnchor, { cookie: cookies[0] });
+    assert.match(await ownDetail.text(), /验收\.txt/);
+    await app.stop();
+    app = await start(t, file, port, approvalFile);
+    assert.equal((await retry(cookies[0], attachmentAnchor)).status, 303);
+    assert.deepEqual(forwarded[4], forwarded[3]);
+    assert.equal((await send(cookies[0], { ...fields, attachmentContent: Buffer.from("changed").toString("base64") })).status, 409);
+    assert.equal(forwarded.length, 5);
+    const env = { DEP_STATE_DIR: join(dir, "dep-state"), DEP_CONNECTOR_NAME: "dep" };
+    const connector = new URL("../../tools/dep-connector-poc/connector.mjs", import.meta.url);
+    const key = forwarded[3].key;
+    const keyMatch = createHash("sha256").update(bytes).digest("hex");
+    const eventId = "dep-task-" + key + "-a1";
+    const frames = child => {
+      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+      return async predicate => {
+        for (;;) {
+          const { value, done } = await lines.next();
+          assert.equal(done, false, "Connector exited before returning evidence");
+          const frame = JSON.parse(value);
+          if (predicate(frame)) return frame;
+        }
+      };
+    };
+    const child = spawn(process.execPath, [fileURLToPath(connector)], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const done = once(child, "exit");
+    t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await done; });
+    const next = frames(child);
+    const command = (id, operation, payload) => child.stdin.write(JSON.stringify({ id, type: "REQUEST", operation, payload }) + "\n");
+    command("spec", "spec");
+    const spec = await next(frame => frame.request_id === "spec");
+    assert.ok(spec.result.manifest.queries.includes("message.media"));
+    command("start", "start");
+    const event = await next(frame => frame.type === "EVENT" && frame.id === eventId);
+    assert.deepEqual(event.content.attachments, [{ id: keyMatch, type: "file", name: "验收.txt", size: bytes.length }]);
+    assert.doesNotMatch(JSON.stringify(event), new RegExp(fields.attachmentContent));
+    command("read", "action", { name: "message.media", input: { message_id: event.message.id, key: keyMatch } });
+    const result = await next(frame => frame.request_id === "read");
+    assert.equal(result.ok, true);
+    assert.deepEqual(readFileSync(result.result.media[0].path), bytes);
+    command("bad", "action", { name: "message.media", input: { message_id: event.message.id, key: "0".repeat(64) } });
+    assert.equal((await next(frame => frame.request_id === "bad")).ok, false);
+    command("stop", "stop");
+    await done;
+  });
 });
 
 test("未确认详情只向所属空间显示对应原文，同标题和长正文仍可区分", { timeout: 20_000 }, async t => {

@@ -1,7 +1,7 @@
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { dispatchDestinationMigration, dispatchIntentStore, dispatchMigration } from "./dispatch-intents.js";
+import { dispatchAttachmentMigration, dispatchDestinationMigration, dispatchIntentStore, dispatchMigration } from "./dispatch-intents.js";
 import { dispatchResultStore, dispatchResultMigration } from "./dispatch-results.js";
 
 const applicationId = 0x4445504e;
@@ -52,7 +52,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration];
 
 function checkDatabaseHeader(filename) {
   let file;

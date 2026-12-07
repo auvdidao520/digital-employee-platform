@@ -13,7 +13,8 @@ const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
   ["theme-dark.css", "text/css; charset=utf-8"],
   ["theme.js", "text/javascript; charset=utf-8"],
-  ["tasks-filter.js", "text/javascript; charset=utf-8"]
+  ["tasks-filter.js", "text/javascript; charset=utf-8"],
+  ["conversation-attachment.js", "text/javascript; charset=utf-8"]
 ].map(([name, mime]) => {
   const contents = readFileSync(new URL(name, import.meta.url));
   return ["/" + name, { GET: ({ response }) => send(response, 200, mime, contents) }];
@@ -171,6 +172,7 @@ export function createPlatformServer(store, approvals = []) {
 
     const messages = {
       "invalid-order": [400, "请选择员工并输入有效的派工文本，编码后的请求不能超过 32 KiB。"],
+      "invalid-attachment": [400, "附件须为一个不超过 4 KiB 的 UTF-8 .txt 文件。请选择文件后重试。"],
       "target-unavailable": [403, "该派工目标当前不可用。"],
       "request-conflict": [409, "原派工的文本或目标已有记录，请勿改投后重试。"],
       "conflict": [409, "实例拒绝该次派工，请核对已有记录。"],
@@ -185,15 +187,19 @@ export function createPlatformServer(store, approvals = []) {
       memberId: input.memberId,
       requestId: validDispatchRequestId(input.requestId) ? input.requestId : randomUUID(),
       instruction: input.instruction?.slice(0, 6000), error,
+      attachmentName: input.attachment?.name,
       retryAnchor: retryable ? result.anchor : undefined,
-      locked: result.state !== "invalid-order" || Boolean(input.anchor)
+      locked: !["invalid-order", "invalid-attachment"].includes(result.state) || Boolean(input.anchor)
     }));
   }
 
   async function sendConversation({ request, response, principal }) {
     const params = await readForm(request, 64 * 1024);
     const fields = ["memberId", "requestId", "instruction"];
+    const hasAttachment = params?.has("attachmentName") || params?.has("attachmentContent");
+    if (hasAttachment) fields.push("attachmentName", "attachmentContent");
     const input = {
+      attachment: hasAttachment ? { name: params.get("attachmentName"), content: params.get("attachmentContent") } : null,
       memberId: Number(params?.get("memberId")),
       requestId: params?.get("requestId"),
       instruction: params?.get("instruction") ?? ""
@@ -217,8 +223,8 @@ export function createPlatformServer(store, approvals = []) {
     const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
     if (!record) throw new RequestError(404, "派工记录不存在");
     if (record.accepted) return redirect(response, "/conversations#" + anchor);
-    const { title, assignee, instruction } = record;
-    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor }));
+    const { title, assignee, instruction, attachment } = record;
+    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor, attachmentName: attachment?.name }));
   }
 
   async function retryConversation({ request, response, principal }) {

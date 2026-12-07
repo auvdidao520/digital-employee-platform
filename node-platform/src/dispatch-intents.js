@@ -30,6 +30,14 @@ export const dispatchDestinationMigration = `
   ) STRICT;
 `;
 
+export const dispatchAttachmentMigration = `
+  CREATE TABLE dispatch_attachments (
+    intent_id INTEGER PRIMARY KEY REFERENCES dispatch_intents(id),
+    name TEXT NOT NULL,
+    content TEXT NOT NULL CHECK(length(content) BETWEEN 4 AND 5464)
+  ) STRICT;
+`;
+
 const requestIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\s\S])/;
 export const validDispatchRequestId = value => typeof value === "string" && requestIdPattern.test(value);
 const isText = (value, max) => typeof value === "string" && value.length <= max && value.trim().length > 0;
@@ -72,6 +80,8 @@ export function dispatchIntentStore(db, transaction) {
     LEFT JOIN dispatch_acceptances a ON a.intent_id = p.intent_id
     WHERE i.space_id = ?
   `);
+  const attachmentFor = db.prepare("SELECT name, content FROM dispatch_attachments WHERE intent_id = ?");
+  const putAttachment = db.prepare("INSERT INTO dispatch_attachments VALUES (?, ?, ?)");
   const pinDestination = db.prepare("INSERT INTO dispatch_destinations VALUES (?, ?, ?)");
   // The board gets only display fields, never the instruction or delivery identifiers.
   const draftsForSpace = db.prepare(`
@@ -87,7 +97,7 @@ export function dispatchIntentStore(db, transaction) {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
     reservedDispatchForAnchor(spaceId, anchor) {
       for (const { id, nonce, assignee, accepted } of reservedForSpace.iterate(spaceId)) {
-        if (dispatchAnchor(nonce) === anchor) return { ...toIntent(byId.get(spaceId, id)), assignee, accepted };
+        if (dispatchAnchor(nonce) === anchor) return { ...toIntent(byId.get(spaceId, id)), assignee, accepted, attachment: attachmentFor.get(id) || null };
       }
       return null;
     },
@@ -95,7 +105,7 @@ export function dispatchIntentStore(db, transaction) {
       if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
     },
-    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }, approval = null) {
+    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction, attachment = null }, approval = null) {
       if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(memberId) ||
           !validDispatchRequestId(requestId) ||
           !isText(title, 200) || !isText(instruction, 6000)) throw new TypeError("无效的派工草稿");
@@ -111,6 +121,10 @@ export function dispatchIntentStore(db, transaction) {
             return { state: "request-conflict" };
           }
           if (approval) {
+            const stored = attachmentFor.get(previous.id);
+            if (stored?.name !== attachment?.name || stored?.content !== attachment?.content) {
+              return { state: "request-conflict" };
+            }
             const pinned = destination.get(previous.id);
             if (previous.bindingGeneration !== approval.generation || pinned?.port !== approval.port ||
                 pinned.binding !== approval.expectedBinding || (pinned.accepted && pinned.accepted !== pinned.binding)) {
@@ -123,12 +137,13 @@ export function dispatchIntentStore(db, transaction) {
         // Calculate the exact key under the write lock before reserving any row.
         const { id } = nextId.get();
         const nonce = randomUUID();
-        if (approval && serializeVikaOrder({ key: id + "-" + nonce, title, text: instruction }) === null) {
+        if (approval && serializeVikaOrder({ key: id + "-" + nonce, title, text: instruction, attachment }) === null) {
           return { state: "invalid-order" };
         }
         const row = insert.get(id, requestId, nonce, title, instruction, spaceId, memberId);
         if (!row) return { state: "target-unavailable" };
         if (approval) pinDestination.run(row.id, approval.port, approval.expectedBinding);
+        if (approval && attachment) putAttachment.run(row.id, attachment.name, attachment.content);
         return { state: "recorded", intent: toIntent(row) };
       });
     },
