@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { createPlatformServer } from "./server.js";
 import { openStore } from "./store.js";
+import { probeVikaBridge } from "./vika-health.js";
 
 const defaultDatabase = fileURLToPath(new URL("../data/platform.sqlite", import.meta.url));
 const legacyDatabase = fileURLToPath(new URL("../../data/dep.db", import.meta.url));
@@ -13,6 +14,8 @@ const [command, ...args] = process.argv.slice(2);
 function validDisplayName(value) {
   return Boolean(value?.trim()) && [...value].length <= 60 && !/\p{Cc}/u.test(value);
 }
+
+const validBindingKey = value => typeof value === "string" && /^[a-z0-9][a-z0-9_.-]{2,63}$/.test(value);
 
 async function readPassword() {
   let bytes = 0;
@@ -31,7 +34,7 @@ async function run() {
   if (command === "register-member") {
     const [owner, role, name, binding, ...extra] = args;
     if (!owner || !validUsername(owner) || !["leader", "employee"].includes(role) ||
-        !validDisplayName(name) || !binding || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(binding) || extra.length) {
+        !validDisplayName(name) || !validBindingKey(binding) || extra.length) {
       throw new Error("用法：npm run member:add -- <账号> <leader|employee> <名称> <实例标识>");
     }
     const store = openStore(filename);
@@ -43,6 +46,25 @@ async function run() {
       store.close();
     }
     console.log("已登记成员，实例待验证");
+    return;
+  }
+  if (command === "check-member-bridge") {
+    const [owner, binding, port, expectedBinding, ...extra] = args;
+    if (!validUsername(owner) || !validBindingKey(binding) ||
+        !/^\d{1,5}$/.test(port ?? "") || !expectedBinding || extra.length) {
+      throw new Error("用法：npm run member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
+    }
+    const store = openStore(filename);
+    try {
+      if (!store.ownsMemberBinding(owner, binding)) throw new Error("该账号没有登记此实例标识");
+    } finally {
+      store.close();
+    }
+    const result = await probeVikaBridge({
+      port: Number(port), expectedBinding, token: process.env.DEP_BRIDGE_TOKEN
+    });
+    console.log(result);
+    if (result !== "bridge-confirmed") process.exitCode = 1;
     return;
   }
   if (command === "create-account") {

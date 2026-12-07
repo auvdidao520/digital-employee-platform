@@ -105,6 +105,11 @@ export function openStore(filename) {
       SELECT s.id, ?, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
       WHERE a.username = ? ON CONFLICT DO NOTHING
     `);
+    const findMemberBinding = db.prepare(`
+      SELECT 1 FROM team_members m JOIN spaces s ON s.id = m.space_id
+      JOIN accounts a ON a.id = s.owner_id
+      WHERE a.username = ? AND m.binding_key = ?
+    `);
     const listMembers = db.prepare(`
       SELECT role, name FROM team_members WHERE space_id = ?
       ORDER BY role = 'leader' DESC, id
@@ -126,6 +131,7 @@ export function openStore(filename) {
         });
       },
       registerMember: (owner, role, name, binding) => insertMember.run(role, name, binding, owner).changes === 1,
+      ownsMemberBinding: (owner, binding) => Boolean(findMemberBinding.get(owner, binding)),
       membersForSpace: spaceId => listMembers.all(spaceId),
       accountCredentials: username => findUser.get(username),
       replaceSession(previousDigest, digest, accountId, now, expiresAt) {
