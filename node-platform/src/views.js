@@ -1,6 +1,18 @@
 const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escape = text => String(text).replace(/[&<>"']/g, char => entities[char]);
 
+const glyphs = {
+  space: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  team: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4"/><circle cx="9" cy="7" r="4"/><path d="M16 3a4 4 0 0 1 0 8"/>',
+  tasks: '<path d="m3 7 2 2 3-4m-5 12 2 2 3-4M12 7h9m-9 10h9"/>',
+  bot: '<rect x="3" y="8" width="18" height="12" rx="3"/><path d="M12 8V4m-4 9h.01m8 0h.01m-7 3h6"/>',
+  logout: '<path d="M10 17l5-5-5-5m5 5H3m8-8h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7"/>'
+};
+
+function icon(name) {
+  return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${glyphs[name]}</svg>`;
+}
+
 function document(title, body) {
   return `<!doctype html>
 <html lang="zh-CN">
@@ -16,71 +28,82 @@ function document(title, body) {
 
 export function loginPage(error = "") {
   return document("登录", `
-<main class="card login">
-  <p class="brand">数字员工平台</p>
-  <h1>登录</h1>
-  ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+<main class="panel login-wrap">
+  <p class="brand">DIGITAL EMPLOYEE PLATFORM</p>
+  <h1>数字员工任务协作<br>与绩效评估平台</h1>
   <form method="post" action="/login">
-    <label for="username">账号</label>
-    <input id="username" name="username" autocomplete="username" autocapitalize="none" required maxlength="32">
-    <label for="password">密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128">
-    <button type="submit">登录</button>
+    <div class="field"><label for="username">账号</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" required maxlength="32" placeholder="请输入账号"></div>
+    <div class="field"><label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="请输入密码"></div>
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    <button class="btn" type="submit">登录</button>
   </form>
 </main>`);
 }
 
-const navigation = [["/space", "个人空间"], ["/team", "我的团队"], ["/tasks", "任务看板"]];
+const navigation = [["/space", "个人空间", "space"], ["/team", "我的团队", "team"], ["/tasks", "任务看板", "tasks"]];
 
-function workspacePage(active, heading, content) {
+// Original JSP layout: sidebar, content topbar, panels. Unsupported legacy
+// routes are deliberately absent, not links to stub pages.
+function workspacePage(principal, active, heading, content) {
   return document(heading, `
-<header class="bar">
-  <span class="brand">数字员工平台</span>
-  <form method="post" action="/logout"><button type="submit" class="secondary">退出登录</button></form>
-</header>
 <div class="workspace">
-  <nav class="workspace-nav" aria-label="工作台">
-    ${navigation.map(([href, label]) => `<a href="${href}"${href === active ? ' aria-current="page"' : ""}>${label}</a>`).join("")}
-  </nav>
-  <main class="card space">
-    <h1>${escape(heading)}</h1>
-    ${content}
+  <aside class="sidebar">
+    <div class="logo">数字员工平台</div>
+    <nav class="workspace-nav" aria-label="工作台">
+      ${navigation.map(([href, label, glyph]) => `<a href="${href}"${href === active ? ' aria-current="page"' : ""}>${icon(glyph)}<span>${label}</span></a>`).join("")}
+    </nav>
+    <form method="post" action="/logout"><button type="submit" class="sign-out">${icon("logout")}<span>退出登录</span></button></form>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1>${escape(heading)}</h1>
+      <span class="userchip">${escape(principal.displayName)}</span>
+    </header>
+    <div class="content">${content}</div>
   </main>
 </div>`);
 }
 
-export function spacePage({ username, displayName }, space) {
-  return workspacePage("/space", space.name, `
-<dl>
-  <div><dt>姓名</dt><dd>${escape(displayName)}</dd></div>
-  <div><dt>账号</dt><dd>${escape(username)}</dd></div>
-</dl>`);
+export function spacePage(principal, space) {
+  return workspacePage(principal, "/space", space.name, `
+<section class="panel">
+  <h2>账号信息</h2>
+  <dl>
+    <div><dt>姓名</dt><dd>${escape(principal.displayName)}</dd></div>
+    <div><dt>账号</dt><dd>${escape(principal.username)}</dd></div>
+  </dl>
+</section>`);
 }
 
-function workspaceList(rows, { label, detail, status }) {
-  return `<ul class="workspace-list">${rows.map(row => `
-  <li><div><strong>${escape(label(row))}</strong><small>${escape(detail(row))}</small></div>
-    <span class="status-chip">${escape(status)}</span></li>`).join("")}</ul>`;
+export function teamPage(principal, members) {
+  const contents = members.length ? `<ul class="board-grid">${members.map(member => `
+  <li class="panel emp-card">
+    <span class="avatar">${icon("bot")}</span>
+    <div class="emp-id"><strong>${escape(member.name)}</strong><small>${member.role === "leader" ? "数字领导" : "数字员工"}</small></div>
+    <span class="tag tag-wait">待验证</span>
+  </li>`).join("")}</ul>` :
+  '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
+  return workspacePage(principal, "/team", "我的团队", contents);
 }
 
-export function teamPage(members) {
-  const contents = members.length ? workspaceList(members, {
-    label: member => member.name,
-    detail: member => member.role === "leader" ? "数字领导" : "数字员工",
-    status: "待验证"
-  }) : '<p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p>';
-  return workspacePage("/team", "我的团队", contents);
-}
-
-export function tasksPage(drafts) {
+export function tasksPage(principal, drafts) {
+  let contents;
   if (drafts === null) {
-    return workspacePage("/tasks", "任务看板", '<p class="error" role="alert">暂时无法加载任务看板，请稍后刷新。</p>');
+    contents = '<p class="error" role="alert">暂时无法加载任务看板，请稍后刷新。</p>';
+  } else if (!drafts.length) {
+    contents = '<p class="empty-state">目前没有派工草稿。</p>';
+  } else {
+    contents = `<table aria-label="未发送的派工草稿">
+  <thead><tr><th scope="col">任务</th><th scope="col">负责员工</th><th scope="col">状态</th></tr></thead>
+  <tbody>${drafts.map(draft => `
+  <tr><td><strong>${escape(draft.title)}</strong></td><td>${escape(draft.assignee)}</td><td><span class="tag tag-pending">未发送</span></td></tr>`).join("")}</tbody>
+</table>`;
   }
-  const contents = drafts.length ? `<p class="list-note">最多显示最近 50 条派工草稿，均未发送。</p>
-${workspaceList(drafts, {
-  label: draft => draft.title,
-  detail: draft => "指派给 " + draft.assignee,
-  status: "未发送"
-})}` : '<p class="empty-state">目前没有派工草稿。</p>';
-  return workspacePage("/tasks", "任务看板", contents);
+  return workspacePage(principal, "/tasks", "任务看板", `
+<section class="panel">
+  <div class="panel-header"><h2>派工草稿</h2>${drafts?.length ? '<p class="list-note">最近 50 条</p>' : ""}</div>
+  ${contents}
+</section>`);
 }
