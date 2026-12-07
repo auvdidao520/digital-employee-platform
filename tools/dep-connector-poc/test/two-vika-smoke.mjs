@@ -91,11 +91,11 @@ if (process.argv[2] === "exec") {
       emit({ id: req.id, result: {} });
       emit({ method: "turn/started", params: { turn: { id } } });
       try {
-        const report = /^\[task report\] task=(t\d+) state=done\b/m.exec(text);
-        if (report) {
+        if (text.includes("[task report]")) {
+          const report = /\[task report\][^\n]*?\btask=(t\d+)\b/.exec(text);
           const [, message_id, decision_id] = /origin: .*msg=(\S+) event=(\S+)/.exec(text) ?? [];
           const markdown = text.split("\n").find(part => part.startsWith("| worker result: "))?.slice(2);
-          if (!message_id || !decision_id || !markdown) throw Error("Missing report origin or draft");
+          if (!report || !message_id || !decision_id || !markdown) throw Error("Missing report ID, origin, or draft");
           await tool("reply_message", { message_id, decision_id, markdown, task_ids: [report[1]] });
         } else if (extractMarker(text).length) {
           const events = [...text.matchAll(/ event=(dep-task-\S+-a1)(?=\s|$)/g)];
@@ -176,6 +176,7 @@ function workOrder(target, key, binding = target.binding, token = target.token) 
 }
 async function waitForOwnResult(target, own) {
   const expected = "worker result: " + own.text;
+  let last = "not observed";
   for (let i = 0; i < 120; i++) {
     const response = await workOrder(target, own.key);
     assert.equal(response.status, 200);
@@ -183,6 +184,7 @@ async function waitForOwnResult(target, own) {
     assert.equal(payload.binding, target.binding);
     assert.equal(payload.key, own.key);
     assert.ok(payload.orders.length <= 1, "One native task per work order");
+    last = "native status=" + (payload.orders[0]?.status ?? "none") + ", deliveries=" + payload.delivered.length;
     if (payload.orders[0]?.status === "done" && payload.delivered.length) {
       assert.equal(payload.orders[0].id, "t1");
       assert.equal(payload.orders[0].draft, expected);
@@ -192,7 +194,7 @@ async function waitForOwnResult(target, own) {
     }
     await delay(250);
   }
-  throw Error("No completed native task and delivered reply for " + target.id);
+  throw Error("No completed native task and delivered reply for " + target.id + " (" + last + ")");
 }
 function platform(args, extra = {}, input) {
   return execFileSync(process.execPath, [cli, ...args], {
