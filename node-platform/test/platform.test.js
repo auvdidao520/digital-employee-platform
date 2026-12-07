@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { openStore } from "../src/store.js";
+import { openStore, readTeamAdminAudit } from "../src/store.js";
 import { createPlatformServer } from "../src/server.js";
 
 const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
@@ -955,12 +955,12 @@ test("网页增员审批需要独立授权，不能自审，撤权及并发提�
   assert.equal((await load(adminCookie)).status, 403);
   assert.equal((await submit(adminCookie, newId, "approved")).status, 403);
   assert.equal(store.pendingExpansionRequests(owner.username)[0].id, newId);
-  const ownerAudit = store.adminAuditForOwner(owner.username);
+  const ownerAudit = readTeamAdminAudit(file, owner.username);
   assert.deepEqual(ownerAudit.entries.map(row => [row.action, row.actor, row.actorKind]), [
     ["request.rejected", admin.username, "account"], ["request.approved", admin.username, "account"], ["quota.set", "host", "host"]
   ]);
-  assert.deepEqual(store.adminAuditForOwner(admin.username).entries.map(row => row.action), ["reviewer.revoked", "reviewer.granted"]);
-  assert.deepEqual(store.adminAuditForOwner(outsider.username).entries, []);
+  assert.deepEqual(readTeamAdminAudit(file, admin.username).entries.map(row => row.action), ["reviewer.revoked", "reviewer.granted"]);
+  assert.deepEqual(readTeamAdminAudit(file, outsider.username).entries, []);
   assert.equal((await app.http("/team/audit", { cookie: adminCookie })).status, 404);
 });
 
@@ -976,13 +976,13 @@ test("宿主管理记录按账号分页，写入失败时业务变更一起回�
   for (let quota = 0; quota < 55; quota++) assert.equal(store.setEmployeeQuota(owner, quota), true);
   assert.equal(store.setEmployeeQuota(owner, 54), true);
   assert.equal(store.setEmployeeQuota(other, 999), true);
-  const first = store.adminAuditForOwner(owner);
+  const first = readTeamAdminAudit(file, owner);
   assert.equal(first.entries.length, 50);
-  const second = store.adminAuditForOwner(owner, first.nextBefore);
+  const second = readTeamAdminAudit(file, owner, first.nextBefore);
   assert.deepEqual(second.entries.map(row => row.quota), [4, 3, 2, 1, 0]);
   assert.equal(second.nextBefore, null);
-  assert.equal(store.adminAuditForOwner(other).entries[0].quota, 999);
-  assert.equal(store.adminAuditForOwner("missing"), null);
+  assert.equal(readTeamAdminAudit(file, other).entries[0].quota, 999);
+  assert.equal(readTeamAdminAudit(file, "missing"), null);
 
   const connection = new DatabaseSync(file);
   try {
@@ -990,6 +990,28 @@ test("宿主管理记录按账号分页，写入失败时业务变更一起回�
       BEGIN SELECT RAISE(ABORT, 'sample error'); END;`);
     assert.throws(() => store.setEmployeeQuota(owner, 55), /sample error/);
     assert.equal(store.employeeQuotaForSpace(1).quota, 54);
-    assert.equal(store.adminAuditForOwner(owner).entries[0].quota, 54);
+    assert.equal(readTeamAdminAudit(file, owner).entries[0].quota, 54);
   } finally { connection.close(); }
+});
+
+
+test("审计 CLI 只读，既不初始化缺失数据库，也不迁移旧版本", t => {
+  const file = databaseFixture(t);
+  const owner = "audit.old";
+  function run(...args) {
+    return spawnSync(process.execPath, [entry, "list-admin-audit", owner, ...args],
+      { env: envFor(file), encoding: "utf8" });
+  }
+  assert.equal(run("invalid").status, 1);
+  assert.equal(run().status, 1);
+  assert.equal(existsSync(file), false);
+  assert.equal(addAccount(file, { username: owner, displayName: owner, password: randomBytes(18).toString("hex") }).status, 0);
+  const old = new DatabaseSync(file);
+  try { old.exec("DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
+  assert.equal(run().status, 1);
+  const check = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.equal(check.prepare("PRAGMA user_version").get().user_version, 9);
+    assert.equal(check.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'team_admin_audit'").get(), undefined);
+  } finally { check.close(); }
 });

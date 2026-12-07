@@ -14,11 +14,19 @@ export const teamAuditMigration = `
   CREATE INDEX team_admin_audit_space ON team_admin_audit (space_id, id DESC);
 `;
 
-export function teamAuditStore(db, ownerSpace) {
+export function teamAuditWriter(db) {
   const insert = db.prepare(`
     INSERT INTO team_admin_audit (action, actor_account_id, space_id, request_id, member_id, quota, recorded_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
+  return {
+    record(action, spaceId, { actorId = null, requestId = null, memberId = null, quota = null } = {}) {
+      insert.run(action, actorId, spaceId, requestId, memberId, quota, Date.now());
+    }
+  };
+}
+
+export function listTeamAudit(db, spaceId, before = Number.MAX_SAFE_INTEGER) {
   const list = db.prepare(`
     SELECT l.id, l.action, COALESCE(a.username, 'host') AS actor,
            CASE WHEN a.id IS NULL THEN 'host' ELSE 'account' END AS actorKind,
@@ -26,18 +34,8 @@ export function teamAuditStore(db, ownerSpace) {
     FROM team_admin_audit l LEFT JOIN accounts a ON a.id = l.actor_account_id
     WHERE l.space_id = ? AND l.id < ? ORDER BY l.id DESC LIMIT 51
   `);
-  return {
-    record(action, spaceId, { actorId = null, requestId = null, memberId = null, quota = null } = {}) {
-      insert.run(action, actorId, spaceId, requestId, memberId, quota, Date.now());
-    },
-    adminAuditForOwner(owner, before = Number.MAX_SAFE_INTEGER) {
-      if (!Number.isSafeInteger(before) || before < 1) return null;
-      const spaceId = ownerSpace(owner);
-      if (spaceId === undefined) return null;
-      const entries = list.all(spaceId, before);
-      const hasMore = entries.length === 51;
-      if (hasMore) entries.pop();
-      return { entries, nextBefore: hasMore ? entries.at(-1).id : null };
-    }
-  };
+  const entries = list.all(spaceId, before);
+  const hasMore = entries.length === 51;
+  if (hasMore) entries.pop();
+  return { entries, nextBefore: hasMore ? entries.at(-1).id : null };
 }
