@@ -367,47 +367,121 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
   assert.equal((await getTasks(cookieA)).headers.get("Location"), "/login");
 });
 
-test("任务看板读取失败时保留导航并给出可重试提示", async t => {
-  const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
-  let failing = true;
-  const secret = "private fixture error details";
-  const logged = t.mock.method(console, "error", () => {});
-  const server = createPlatformServer({
-    principalForSession: () => session,
-    dispatchDraftsForSpace(spaceId) {
-      assert.equal(spaceId, session.spaceId);
-      if (failing) throw new Error(secret);
-      return [];
-    }
-  });
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  await once(server.listen(0, "127.0.0.1"), "listening");
-  const port = server.address().port;
-  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
-  const load = () => fetch("http://127.0.0.1:" + port + "/tasks", { headers: { Cookie: cookie } });
-  const failed = await load();
-  assert.equal(failed.status, 500);
-  assert.equal(failed.headers.get("Cache-Control"), "no-store");
-  const errorHtml = await failed.text();
-  assert.match(errorHtml, /href="\/tasks" aria-current="page"/);
-  assert.match(errorHtml, /role="alert">暂时无法加载任务看板，请稍后刷新。/);
-  assert.equal(errorHtml.includes(secret), false);
-  assert.doesNotMatch(errorHtml, /目前没有派工草稿/);
-  assert.equal(logged.mock.callCount(), 1);
 
-  failing = false;
-  const recovered = await load();
-  assert.equal(recovered.status, 200);
-  assert.match(await recovered.text(), /目前没有派工草稿/);
+test("会话派工动态只显示本人已有接收回执的记录", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const accounts = ["甲", "乙"].map((displayName, i) => ({
+    username: "conversation." + i, displayName, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of accounts) assert.equal(addAccount(file, account).status, 0);
+  let app = await start(t, file);
+  const cookies = await Promise.all(accounts.map(async account => readCookie(await app.login(account))));
+  const load = cookie => app.http("/conversations", { cookie });
+  assert.equal((await load()).headers.get("Location"), "/login");
+  assert.match(await (await load(cookies[0])).text(), /暂无已接收的派工记录/);
+
+  const store = openStore(file);
+  const bridgeBinding = randomUUID();
+  const accepted = [];
+  try {
+    for (const [i, account] of accounts.entries()) {
+      assert.equal(store.registerMember(account.username, "employee", account.displayName + "方员工", "qa-conversation-" + i), true);
+    }
+    const draft = (spaceId, title) => store.recordDispatchIntent(spaceId, {
+      memberId: spaceId, requestId: randomUUID(), title, instruction: "私有执行指令"
+    }).intent;
+    draft(1, "仅在任务看板的草稿");
+    accepted.push(draft(1, "甲方 <已接收>"), draft(1, "甲方另一条接收记录"), draft(2, "乙方已接收"));
+    for (const intent of accepted) {
+      const attempt = { intentId: intent.id, bindingGeneration: intent.bindingGeneration, attemptKey: intent.attemptKey, bridgeBinding };
+      assert.equal(store.recordDispatchAcceptance(intent.spaceId, attempt), "recorded");
+      if (intent.spaceId === 1) assert.equal(store.recordDispatchResult(1, attempt, {
+        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要", draft: "私有报告正文"
+      }), "recorded");
+    }
+  } finally { store.close(); }
+
+  const response = await load(cookies[0]);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const html = await response.text();
+  assert.match(html, /href="\/conversations" aria-current="page"/);
+  assert.match(html, /href="\/tasks">查看派工草稿/);
+  assert.match(html, /甲方 &lt;已接收&gt;.*甲方员工.*实例已接收.*平台已记录报告/s);
+  const anchors = page => [...page.matchAll(/href="#(dispatch-[\w-]{43})"/g)].map(([, anchor]) => anchor);
+  const ownAnchors = anchors(html);
+  assert.equal(ownAnchors.length, 2);
+  assert.equal(new Set(ownAnchors).size, 2);
+  for (const anchor of ownAnchors) assert.ok(html.includes('id="' + anchor + '"'));
+  assert.doesNotMatch(html, /(?:href="#|id=")dispatch-\d+"/);
+  assert.match(html, /href="#conversation-list">返回派工动态/);
+  assert.doesNotMatch(html, /乙方|私有|仅在任务看板的草稿|<textarea|type="file"/);
+  for (const { id, attemptKey, requestId } of accepted) {
+    const nonce = attemptKey.slice(String(id).length + 1);
+    for (const value of [attemptKey, requestId, nonce, bridgeBinding]) assert.equal(html.includes(value), false);
+  }
+
+  const other = await (await load(cookies[1])).text();
+  assert.equal(anchors(other).length, 1);
+  assert.equal(ownAnchors.some(anchor => other.includes(anchor)), false);
+  assert.match(other, /乙方已接收.*暂无已记录报告/s);
+  assert.doesNotMatch(other, /甲方|平台已记录报告|私有/);
+  assert.equal((await app.http("/conversations?spaceId=2", { cookie: cookies[0] })).status, 400);
+  assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 405);
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port);
+  assert.deepEqual(anchors(await (await load(cookies[0])).text()), ownAnchors);
 });
 
+for (const [path, method, label, empty] of [
+  ["/tasks", "dispatchDraftsForSpace", "任务看板", "目前没有派工草稿。"],
+  ["/conversations", "conversationsForSpace", "会话", "暂无已接收的派工记录。"]
+]) {
+  test(label + "读取失败时返回 500，保留导航并能通过刷新恢复", async t => {
+    const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
+    let failing = true;
+    const secret = "private fixture error details";
+    const logged = t.mock.method(console, "error", () => {});
+    const server = createPlatformServer({
+      principalForSession: () => session,
+      [method](spaceId) {
+        assert.equal(spaceId, session.spaceId);
+        if (failing) throw new Error(secret);
+        return [];
+      }
+    });
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const port = server.address().port;
+    const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+    const load = () => fetch("http://127.0.0.1:" + port + path, { headers: { Cookie: cookie } });
+    const failed = await load();
+    assert.equal(failed.status, 500);
+    assert.equal(failed.headers.get("Cache-Control"), "no-store");
+    const failure = await failed.text();
+    assert.ok(failure.includes('href="' + path + '" aria-current="page"'));
+    assert.ok(failure.includes('role="alert">暂时无法加载' + label + '，请稍后刷新。'));
+    assert.equal(failure.includes(secret), false);
+    assert.equal(failure.includes(empty), false);
+    assert.equal(logged.mock.callCount(), 1);
+
+    failing = false;
+    const recovered = await load();
+    assert.equal(recovered.status, 200);
+    const html = await recovered.text();
+    assert.ok(html.includes(empty));
+    assert.doesNotMatch(html, /role="alert"/);
+  });
+}
 
 test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯一控件", async t => {
   const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
   const server = createPlatformServer({
     principalForSession: () => session,
     membersForSpace: () => [],
-    dispatchDraftsForSpace: () => []
+    dispatchDraftsForSpace: () => [],
+    conversationsForSpace: () => []
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server.listen(0, "127.0.0.1"), "listening");
@@ -415,7 +489,7 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const origin = "http://127.0.0.1:" + port;
   const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
 
-  for (const path of ["/login", "/space", "/team", "/tasks"]) {
+  for (const path of ["/login", "/space", "/team", "/tasks", "/conversations"]) {
     const headers = path === "/login" ? {} : { Cookie: cookie };
     const response = await fetch(origin + path, { headers, redirect: "manual" });
     assert.equal(response.status, 200, path);

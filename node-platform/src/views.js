@@ -3,6 +3,7 @@ const escape = text => String(text).replace(/[&<>"']/g, char => entities[char]);
 
 const glyphs = {
   space: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  conversation: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   team: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4"/><circle cx="9" cy="7" r="4"/><path d="M16 3a4 4 0 0 1 0 8"/>',
   tasks: '<path d="m3 7 2 2 3-4m-5 12 2 2 3-4M12 7h9m-9 10h9"/>',
   bot: '<rect x="3" y="8" width="18" height="12" rx="3"/><path d="M12 8V4m-4 9h.01m8 0h.01m-7 3h6"/>',
@@ -53,7 +54,10 @@ export function loginPage(error = "") {
 </main>`);
 }
 
-const navigation = [["/space", "个人空间", "space"], ["/team", "我的团队", "team"], ["/tasks", "任务看板", "tasks"]];
+const navigation = [
+  ["/space", "个人空间", "space"], ["/conversations", "会话", "conversation"],
+  ["/team", "我的团队", "team"], ["/tasks", "任务看板", "tasks"]
+];
 
 // Original JSP layout: sidebar, content topbar, panels. Unsupported legacy
 // routes are deliberately absent, not links to stub pages.
@@ -126,4 +130,33 @@ export function tasksPage(principal, drafts) {
   <div class="panel-header"><h2>派工草稿</h2>${drafts?.length ? '<p class="list-note">最近 50 条</p>' : ""}</div>
   ${contents}
 </section>`);
+}
+
+function conversationHistory(records) {
+  if (records === null) return '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
+  const entries = records.map(({ anchor, title, assignee }) => `
+    <li><a href="#${anchor}"><strong>${escape(title)}</strong><span>${escape(assignee)}</span></a></li>`
+  ).join("");
+  const details = records.map(({ anchor, title, assignee, hasReport }) => `
+  <section class="conversation-detail" id="${anchor}" tabindex="-1">
+    <h2>${escape(title)}</h2>
+    <dl>
+      <div><dt>负责员工</dt><dd>${escape(assignee)}</dd></div>
+      <div><dt>派工状态</dt><dd>实例已接收</dd></div>
+      <div><dt>逐轮报告</dt><dd>${hasReport ? "平台已记录报告" : "暂无已记录报告"}</dd></div>
+    </dl>
+    <a class="conversation-link" href="#conversation-list">返回派工动态</a>
+  </section>`).join("");
+  return `
+  <div class="conversation-list" id="conversation-list" tabindex="-1">
+    <div class="panel-header"><h2>派工动态</h2><a class="conversation-link" href="/tasks">查看派工草稿</a></div>
+    ${entries ? `<ul class="conversation-entries">${entries}</ul>` : '<p class="empty-state">暂无已接收的派工记录。</p>'}
+  </div>
+  ${details}
+  <p class="list-note conversation-note">此处可查看派工进展。消息和附件发送暂未开放。</p>`;
+}
+
+export function conversationsPage(principal, records) {
+  return workspacePage(principal, "/conversations", "会话",
+    `<section class="panel conversation-panel">${conversationHistory(records)}</section>`);
 }

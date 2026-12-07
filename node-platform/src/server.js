@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
-import { loginPage, spacePage, teamPage, tasksPage } from "./views.js";
+import { loginPage, spacePage, teamPage, tasksPage, conversationsPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -112,6 +112,19 @@ export function createPlatformServer(store) {
     };
   }
 
+  function workspaceCollection(page, load) {
+    return requireSession(({ response, principal }) => {
+      let records;
+      try {
+        records = load(principal.spaceId);
+      } catch (error) {
+        console.error(error);
+        return html(response, 500, page(principal, null));
+      }
+      return html(response, 200, page(principal, records));
+    });
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -132,16 +145,8 @@ export function createPlatformServer(store) {
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
     ["/team", { GET: requireSession(({ response, principal }) =>
       html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
-    ["/tasks", { GET: requireSession(({ response, principal }) => {
-      let drafts;
-      try {
-        drafts = store.dispatchDraftsForSpace(principal.spaceId);
-      } catch (error) {
-        console.error(error);
-        return html(response, 500, tasksPage(principal, null));
-      }
-      return html(response, 200, tasksPage(principal, drafts));
-    }) }],
+    ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
+    ["/conversations", { GET: workspaceCollection(conversationsPage, store.conversationsForSpace) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
     ["/api/space", { GET: requireSession(({ response, principal }) =>
