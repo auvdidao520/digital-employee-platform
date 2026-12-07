@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -37,9 +37,60 @@ try {
   assert.equal((await post(payload)).status,202);
   assert.equal((await post(payload)).status,202);
   assert.equal((await post({...payload,text:"different"})).status,409);
-  const files=readdirSync(join(data,"dep-state","queue"));
-  assert.equal(files.length,1);
-  assert.equal(JSON.parse(readFileSync(join(data,"dep-state","queue",files[0]),"utf8")).id,"dep-task-"+key+"-a1");
+  const stateDir = join(data, "dep-state");
+  const queueDir = join(stateDir, "queue");
+  const files = readdirSync(queueDir);
+  assert.equal(files.length, 1);
+  const modernEnvelope = JSON.parse(readFileSync(join(queueDir, files[0]), "utf8"));
+  assert.equal(modernEnvelope.id, "dep-task-" + key + "-a1");
+
+  const legacyKey = "102-" + randomUUID();
+  const legacyOrder = { key: legacyKey, title: "Monthly stock check", text: "Count the office supplies." };
+  const legacyEnvelope = {
+    ...modernEnvelope,
+    id: "dep-task-" + legacyKey + "-a1",
+    subject: { ...modernEnvelope.subject, id: legacyKey },
+    content: { ...modernEnvelope.content, title: legacyOrder.title, text: legacyOrder.text },
+    reply_route: { ...modernEnvelope.reply_route, input: { message_id: legacyKey + ":a1" } },
+  };
+  const legacyQueue = join(stateDir, "queue.json");
+  const claimedQueue = join(stateDir, "queue.json.processing-100-1");
+  writeFileSync(legacyQueue, JSON.stringify([legacyEnvelope]));
+
+  async function checkLegacyRetry() {
+    const conflict = await post({ ...legacyOrder, text: "Count the warehouse supplies." });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).queued, undefined);
+
+    const duplicate = await post(legacyOrder);
+    assert.equal(duplicate.status, 202);
+    assert.deepEqual(await duplicate.json(), { queued: true, binding, key: legacyKey });
+    assert.deepEqual(readdirSync(queueDir), files);
+  }
+
+  await checkLegacyRetry();
+  renameSync(legacyQueue, claimedQueue);
+  await checkLegacyRetry();
+
+  // Broken state cannot prove that the requested payload was accepted.
+  for (const legacy of ["{", "{}", JSON.stringify([{ id: legacyEnvelope.id }])]) {
+    writeFileSync(claimedQueue, legacy);
+    const unknown = await post(legacyOrder);
+    assert.equal(unknown.status, 503);
+    assert.equal((await unknown.json()).queued, undefined);
+    assert.equal(readFileSync(claimedQueue, "utf8"), legacy);
+    assert.deepEqual(readdirSync(queueDir), files);
+  }
+
+  // The connector persists the original envelope before removing its claimed file.
+  writeFileSync(join(stateDir, "state.json"), JSON.stringify({
+    events: { [legacyEnvelope.id]: { envelope: legacyEnvelope } }, deliveries: {}
+  }));
+  rmSync(claimedQueue);
+  await checkLegacyRetry();
+
+  const invalidInput = await fetch(url + "/work-orders", { method: "POST", headers, body: "{" });
+  assert.equal(invalidInput.status, 400);
   db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)").run("t1","done","test",null,"43","fake","dep","dep-task-"+key+"-a1",Date.now());
   db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)").run("stale","done","test",null,"old","fake","dep","dep-task-101-a1",Date.now());
   const observed=await fetch(url+"/work-orders/"+key,{headers});

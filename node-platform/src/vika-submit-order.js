@@ -4,7 +4,7 @@ import { validDispatchAttemptKey } from "./vika-identifiers.js";
 const rejectedStatuses = new Map([
   [400, "rejected"], [413, "rejected"],
   [401, "authorization-failed"], [403, "authorization-failed"],
-  [409, "conflict"], [503, "not-ready"]
+  [409, "conflict"]
 ]);
 
 // The current bridge forwards these fields as process arguments. Until that

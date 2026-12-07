@@ -54,7 +54,7 @@ test("only exact 202, queued flag, key and binding are accepted; redirects never
   for (const [status, body, state] of [
     [400, "ignored", "rejected"], [413, "ignored", "rejected"],
     [401, "ignored", "authorization-failed"], [403, "ignored", "authorization-failed"],
-    [409, "ignored", "conflict"], [503, "ignored", "not-ready"], [502, "ignored", "unconfirmed"],
+    [409, "ignored", "conflict"], [503, "ignored", "unconfirmed"], [502, "ignored", "unconfirmed"],
     [200, JSON.stringify(receipt), "unconfirmed"], [404, "ignored", "unconfirmed"],
     [202, JSON.stringify({ ...receipt, queued: false }), "unconfirmed"],
     [202, JSON.stringify({ ...receipt, key: "2-" + randomUUID() }), "unconfirmed"],

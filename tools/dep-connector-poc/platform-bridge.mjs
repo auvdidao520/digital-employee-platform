@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -53,20 +53,60 @@ async function connectorReady() {
   const status = await response.json();
   return response.ok && status.connectors?.dep?.running === true;
 }
-function connectorState() {
-  try { return JSON.parse(readFileSync(resolve(queue, "state.json"), "utf8")); }
-  catch (error) { if (error.code === "ENOENT") return { events: {}, deliveries: {} }; throw error; }
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+function readQueueJson(...parts) {
+  try { return JSON.parse(readFileSync(resolve(queue, ...parts), "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
 }
-function existingEnvelope(key) {
-  const id = eventIdFor(key);
-  const recorded = connectorState().events?.[id]?.envelope;
-  if (recorded) return recorded;
-  try { return JSON.parse(readFileSync(resolve(queue, "queue", id + ".json"), "utf8")); }
-  catch (error) {
-    // Consumption commits state before removing the queue file; re-read to close the race.
-    if (error.code === "ENOENT") return connectorState().events?.[id]?.envelope || null;
-    throw error;
+function connectorState() {
+  const state = readQueueJson("state.json");
+  if (state === undefined) return { events: {}, deliveries: {} };
+  if (!isObject(state) || !isObject(state.events) || !isObject(state.deliveries)) {
+    throw new Error("Invalid connector state");
   }
+  return state;
+}
+function committedEnvelope(id) {
+  const { events } = connectorState();
+  if (!Object.hasOwn(events, id)) return undefined;
+  const envelope = events[id]?.envelope;
+  if (!isObject(envelope)) throw new Error("Missing committed envelope");
+  return envelope;
+}
+function claimedLegacyQueues() {
+  try { return readdirSync(queue).filter(name => name.startsWith("queue.json.processing-")); }
+  catch (error) { if (error.code === "ENOENT") return []; throw error; }
+}
+function legacyEnvelopes(name, id) {
+  const entries = readQueueJson(name);
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries) || entries.some(entry => !isObject(entry) || typeof entry.id !== "string")) {
+    throw new Error("Invalid legacy queue");
+  }
+  return entries.filter(entry => entry.id === id);
+}
+function orderStatus({ key, title, text }) {
+  const id = eventIdFor(key);
+  const compare = envelope => {
+    if (envelope?.id !== id || typeof envelope.content?.title !== "string" ||
+        typeof envelope.content?.text !== "string") throw new Error("Invalid queued envelope");
+    return envelope.content.title === title && envelope.content.text === text ? "same" : "conflict";
+  };
+
+  const recorded = committedEnvelope(id);
+  if (recorded !== undefined) return compare(recorded);
+  const legacy = legacyEnvelopes("queue.json", id);
+  // The connector claims the legacy array by renaming it before committing.
+  for (const name of claimedLegacyQueues()) {
+    for (const envelope of legacyEnvelopes(name, id)) legacy.push(envelope);
+  }
+  const current = readQueueJson("queue", id + ".json");
+  // A pending file can disappear between reads, but only after the commit.
+  const consumed = committedEnvelope(id);
+  if (consumed !== undefined) return compare(consumed);
+  if (current !== undefined) legacy.push(current);
+  if (!legacy.length) return "missing";
+  return legacy.map(compare).includes("conflict") ? "conflict" : "same";
 }
 createServer(async (request, response) => {
   try {
@@ -80,20 +120,28 @@ createServer(async (request, response) => {
     if (request.headers["x-dep-binding"] !== binding)
       return send(response, 409, { error: "Runtime binding changed; reconciliation required" });
     if (route === "/work-orders" && request.method === "POST") {
-      const { key, title, text } = await readInput(request);
+      let input;
+      try { input = await readInput(request); }
+      catch (error) {
+        if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+        return send(response, 400, { error: "Invalid work order" });
+      }
+      const { key, title, text } = input ?? {};
       if (typeof key !== "string" || !eventKey.test(key) || typeof title !== "string" || typeof text !== "string"
           || !title.trim() || !text.trim() || title.length > 200 || text.length > 6_000) {
         return send(response, 400, { error: "Invalid work order" });
       }
       if (!await connectorReady()) return send(response, 503, { ready: false });
-      const old = existingEnvelope(key);
-      if (old && (old.content?.title !== title || old.content?.text !== text))
-        return send(response, 409, { error: "Event payload conflict" });
-      if (!old) {
+      let status = orderStatus(input);
+      if (status === "missing") {
         const result = spawnSync(process.execPath, [submit, "--state", queue, "--task", key,
           "--title", title, "--text", text], { timeout: 3_000, stdio: "ignore" });
         if (result.error || result.status !== 0) return send(response, 502, { error: "Queue submission failed" });
+        // A zero exit can also mean the submitter skipped an already-queued ID.
+        status = orderStatus(input);
       }
+      if (status === "conflict") return send(response, 409, { error: "Event payload conflict" });
+      if (status !== "same") return send(response, 503, { error: "Queue submission unconfirmed" });
       return send(response, 202, { queued: true, binding, key });
     }
     const result = /^\/work-order-results\/([^/]+)$/.exec(route);
@@ -110,8 +158,7 @@ createServer(async (request, response) => {
       return send(response, 200, { binding, key, orders, delivered });
     }
     send(response, 404, { error: "Unknown route" });
-  } catch (error) {
-    send(response, error instanceof SyntaxError || error instanceof RangeError ? 400 : 503,
-      { error: "Vika bridge request unavailable" });
+  } catch {
+    send(response, 503, { error: "Vika bridge request unavailable" });
   }
 }).listen(port, "127.0.0.1");
