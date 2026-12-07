@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { requestLoopbackJson } from "./loopback-json.js";
 import { readPrivateJsonFile } from "./private-json.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
@@ -15,7 +16,8 @@ export function readKnowledgeAccess(filename) {
     if (!config || Object.keys(config).length !== 2 || !Number.isInteger(config.port) ||
         config.port <= 0 || config.port > 65535 || !Array.isArray(config.spaces)) throw Error();
     for (const row of config.spaces) {
-      if (!row || Object.keys(row).length !== 4 || !positiveSafeInteger(row.spaceId) ||
+      if (!row || Object.keys(row).some(key => !["spaceId", "account", "user", "apiKey", "allowImport"].includes(key)) ||
+          (row.allowImport !== undefined && typeof row.allowImport !== "boolean") || !positiveSafeInteger(row.spaceId) ||
           typeof row.account !== "string" || !userPattern.test(row.account) ||
           typeof row.user !== "string" || !userPattern.test(row.user) || !validApiKey(row.apiKey)) throw Error();
     }
@@ -52,9 +54,9 @@ function projectFiles(prefix, rows) {
 
 export function createPrivateKnowledge(access) {
   const spaces = new Map(access?.spaces.map(row => [row.spaceId, row]));
-  function call(path, apiKey, body) {
+  function call(path, apiKey, body, timeoutMs = 3500) {
     return requestLoopbackJson(access.port, path, apiKey ? { "X-API-Key": apiKey } : {}, {
-      timeoutMs: 3500, maxBytes: 256 * 1024, body: body === undefined ? undefined : JSON.stringify(body)
+      timeoutMs, maxBytes: 256 * 1024, body: body === undefined ? undefined : JSON.stringify(body)
     });
   }
 
@@ -71,7 +73,29 @@ export function createPrivateKnowledge(access) {
     return operation(prefix, row.apiKey);
   }
 
+  function bindingForSpace(spaceId) {
+    const row = spaces.get(spaceId);
+    if (!row) return null;
+    const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const scope = hash([access.port, row.account, row.user]);
+    return { scope, target: hash([scope, row.apiKey]) };
+  }
   return {
+    bindingForSpace,
+    mayImport: spaceId => spaces.get(spaceId)?.allowImport === true,
+    write(spaceId, name, body, expectedTarget) {
+      if (!spaces.get(spaceId)?.allowImport || !validKnowledgeFile(name) || bindingForSpace(spaceId)?.target !== expectedTarget) {
+        return Promise.resolve({ state: "denied" });
+      }
+      return scoped(spaceId, async (prefix, key) => {
+        const uri = prefix + "/" + name;
+        const result = await call("/api/v1/content/write", key, { uri, content: body, mode: "replace", wait: true }, 12_000);
+        if (result.status === undefined) return { state: "uncertain" };
+        const receipt = result.value?.result;
+        return { state: result.status === 200 && result.value?.status === "ok" && receipt?.uri === uri &&
+          receipt.content_updated === true && receipt.vector_status === "complete" ? "indexed" : "unavailable" };
+      });
+    },
     list(spaceId, query) {
       return scoped(spaceId, async (prefix, key) => {
         const response = query ? await call("/api/v1/search/find", key, { query, target_uri: prefix, limit: 40 }) :

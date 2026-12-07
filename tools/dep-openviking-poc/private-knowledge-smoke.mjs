@@ -14,6 +14,7 @@ assert.ok(executable, "Pass the tested openviking-server executable");
 const path = mkdtempSync(join(tmpdir(),"dep-ov-private-"));
 const fixtureKey = () => randomUUID()+randomUUID();
 const rootKey = fixtureKey();
+let failEmbedding = false;
 const models = createServer(async (request, response) => {
   try {
     const chunks = [];
@@ -21,6 +22,11 @@ const models = createServer(async (request, response) => {
     const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     let result;
     if (request.url === "/v1/embeddings") {
+      if (failEmbedding) {
+        response.writeHead(400, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ error: { message: "synthetic embedding rejection" } }));
+        return;
+      }
       const values = Array.isArray(input.input) ? input.input : [input.input];
       result = { object:"list", model:input.model, data:values.map((item,index)=>{
         const bytes=createHash("sha256").update(JSON.stringify(item)).digest();
@@ -102,7 +108,7 @@ try{
     console.log(owner+" search has "+hits.length+" same-owner hits");
   }
   const knowledge=createPrivateKnowledge({port,spaces:[
-    {spaceId:1,account:"dep_fixture",user:"alice",apiKey:a}, {spaceId:2,account:"dep_fixture",user:"bob",apiKey:b}
+    {spaceId:1,account:"dep_fixture",user:"alice",apiKey:a,allowImport:true}, {spaceId:2,account:"dep_fixture",user:"bob",apiKey:b,allowImport:true}
   ]});
   for (const [space,body] of [[1,aNote],[2,bNote]]) {
     const listing=await knowledge.list(space);
@@ -123,6 +129,30 @@ try{
   const admin=createPrivateKnowledge({port,spaces:[{spaceId:9,account:"dep_fixture",user:"fixture_admin",apiKey:adminAccount.user_key}]});
   assert.equal((await admin.list(9)).state,"unavailable");
   console.log("Node adapter smoke: authorized lists, indexed searches, escaped path boundary, explicit wrong-key denial and no quota reviewer binding.");
+  const managed="import-"+randomUUID()+".txt";
+  const bodyA="new synthetic import A "+randomUUID();
+  const bodyB="new synthetic import B "+randomUUID();
+  const targetA=knowledge.bindingForSpace(1).target, targetB=knowledge.bindingForSpace(2).target;
+  assert.equal((await knowledge.write(2,managed,bodyB,targetA)).state,"denied");
+  failEmbedding=true;
+  assert.equal((await knowledge.write(1,managed,bodyA,targetA)).state,"unavailable");
+  failEmbedding=false;
+  assert.equal((await knowledge.write(1,managed,bodyA,targetA)).state,"indexed");
+  assert.equal((await knowledge.write(2,managed,bodyB,targetB)).state,"indexed");
+  assert.equal((await knowledge.read(1,managed)).body,bodyA);
+  assert.equal((await knowledge.read(2,managed)).body,bodyB);
+  console.log("OpenViking import: denied wrong target; embedding failure not reported as success; retry and same-name private reads verify the exact bytes.");
+  const rotatedKey=success(await request("/api/v1/admin/accounts/dep_fixture/users/alice/key",rootKey,{}),
+    "rotate Alice fixture key").user_key;
+  assert.notEqual(rotatedKey,a);
+  const rotated=createPrivateKnowledge({port,spaces:[
+    {spaceId:1,account:"dep_fixture",user:"alice",apiKey:rotatedKey,allowImport:true}
+  ]});
+  assert.equal(rotated.bindingForSpace(1).scope,knowledge.bindingForSpace(1).scope);
+  assert.notEqual(rotated.bindingForSpace(1).target,targetA);
+  assert.equal((await rotated.read(1,managed)).body,bodyA);
+  assert.equal((await rotated.write(1,managed,bodyA,targetA)).state,"denied");
+  console.log("OpenViking key rotation: new key reads the same indexed file, but cannot replay an old ticket binding.");
   const anonymous=await read(undefined,explicit);
   assert.ok([401,403].includes(anonymous.status),"server is not in unauthenticated mode");
   console.log("OpenViking private-resource smoke: distinct same-account user keys, same relative URI private content, direct unauthorized explicit read rejected.");

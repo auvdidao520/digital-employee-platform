@@ -1,3 +1,4 @@
+import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -49,9 +50,7 @@ function redirect(response, target) {
   response.end();
 }
 
-async function readForm(request, limit) {
-  const type = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
-  if (type !== "application/x-www-form-urlencoded") throw new RequestError(415, "需要使用网页表单");
+async function boundedBody(request, limit) {
   if (Number(request.headers["content-length"]) > limit) throw new RequestError(413, "请求内容过大");
   const chunks = [];
   let bytes = 0;
@@ -60,13 +59,37 @@ async function readForm(request, limit) {
     if (bytes > limit) throw new RequestError(413, "请求内容过大");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readForm(request, limit) {
+  const type = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  if (type !== "application/x-www-form-urlencoded") throw new RequestError(415, "需要使用网页表单");
+  const bytes = await boundedBody(request, limit);
   try {
-    const data = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    const data = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     decodeURIComponent(data);
     return new URLSearchParams(data);
   } catch {
     return null;
   }
+}
+
+async function readKnowledgeUpload(request) {
+  const type = request.headers["content-type"];
+  if (typeof type !== "string" || !/^multipart\/form-data;/i.test(type) || type.length > 256) {
+    throw new RequestError(415, "请选择要导入的文件");
+  }
+  const bytes = await boundedBody(request, maxKnowledgeImportBytes + 2048);
+  try {
+    const form = await new Request("http://127.0.0.1", { method: "POST", headers: { "Content-Type": type }, body: bytes }).formData();
+    const file = form.get("file");
+    const ticket = form.get("ticket");
+    if ([...form.keys()].length !== 2 || !(file instanceof File) || typeof ticket !== "string" ||
+        !knowledgeImportTicketPattern.test(ticket)) return null;
+    const upload = parseKnowledgeImport(file.name, Buffer.from(await file.arrayBuffer()));
+    return upload ? { ticket, upload } : null;
+  } catch { return null; }
 }
 
 async function credentials(request) {
@@ -365,7 +388,16 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       return html(response, 400, knowledgePage(principal, { state: "invalid" }));
     }
     const data = await knowledge.list(principal.spaceId, query);
-    return html(response, data.state === "unavailable" ? 503 : 200, knowledgePage(principal, data, query));
+    if (data.state === "ready") {
+      const scope = knowledge.bindingForSpace(principal.spaceId)?.scope;
+      data.files = data.files.flatMap(file => {
+        if (!isManagedKnowledgeImport(file.name)) return [file];
+        const title = store.publishedKnowledgeTitle(principal.spaceId, file.name, scope);
+        return title ? [{ ...file, title }] : [];
+      });
+    }
+    return html(response, data.state === "unavailable" ? 503 : 200,
+      knowledgePage(principal, data, query, knowledge.mayImport(principal.spaceId)));
   }
 
   async function showKnowledgeFile({ response, principal, url }) {
@@ -373,9 +405,65 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (url.searchParams.size !== 1 || !validKnowledgeFile(name)) {
       return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
     }
+    let title = name;
+    if (isManagedKnowledgeImport(name)) {
+      title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.bindingForSpace(principal.spaceId)?.scope);
+      if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
+    }
     const data = await knowledge.read(principal.spaceId, name);
     const code = data.state === "ready" ? 200 : data.state === "unavailable" ? 503 : 404;
-    return html(response, code, knowledgeFilePage(principal, name, data));
+    return html(response, code, knowledgeFilePage(principal, title, data));
+  }
+
+  function importPermission(spaceId) {
+    if (!knowledge.mayImport(spaceId)) return null;
+    return knowledge.bindingForSpace(spaceId);
+  }
+
+  function importPage(response, principal, ticket = null, status = 200, message = "") {
+    const target = importPermission(principal.spaceId);
+    if (!target) return html(response, 403, knowledgeImportPage(principal, { denied: true }));
+    const now = Date.now();
+    const entry = ticket ? store.knowledgeImportForSpace(principal.spaceId, ticket, now, target) : null;
+    if (ticket && !entry) return html(response, 404, knowledgeImportPage(principal, { missing: true }));
+    const recent = store.knowledgeImportsForSpace(principal.spaceId, now, target);
+    return html(response, status, knowledgeImportPage(principal, { ticket, entry, recent, nextTicket: randomUUID(), message }));
+  }
+
+  async function completeImport(spaceId, target, ticket, attempt) {
+    const result = await knowledge.write(spaceId, attempt.file, attempt.body, target.target);
+    store.finishKnowledgeImport(spaceId, ticket, attempt.lease, result.state === "indexed" || result.state === "uncertain" ? result.state : "failed");
+  }
+
+  async function submitKnowledgeImport({ request, response, principal, url }) {
+    const { spaceId } = principal;
+    const target = importPermission(spaceId);
+    if (!target) return importPage(response, principal);
+    if (url.search) return importPage(response, principal, null, 400, "无效的导入地址。");
+    let form;
+    try { form = await readKnowledgeUpload(request); }
+    catch (error) {
+      if (!(error instanceof RequestError)) throw error;
+      return importPage(response, principal, null, error.status, error.message);
+    }
+    if (!form) return importPage(response, principal, null, 400, "请选择一个不超过 4 KiB 的 UTF-8 文本文件。");
+    const { ticket, upload } = form;
+    const attempt = store.beginKnowledgeImport(spaceId, ticket, upload, Date.now(), target);
+    if (attempt.state === "conflict") return importPage(response, principal, null, 409, "这次提交已记录不同的文件，请重新选择。");
+    if (attempt.state === "processing") await completeImport(spaceId, target, ticket, attempt);
+    return redirect(response, "/knowledge/import?ticket=" + ticket);
+  }
+
+  async function retryKnowledgeImport({ request, response, principal }) {
+    const { spaceId } = principal;
+    const target = importPermission(spaceId);
+    if (!target) return importPage(response, principal);
+    const form = await readForm(request, 1024);
+    const ticket = form?.get("ticket");
+    if (form?.size !== 1 || !knowledgeImportTicketPattern.test(ticket)) return importPage(response, principal, null, 400, "无效的导入记录。");
+    const attempt = store.retryKnowledgeImport(spaceId, ticket, Date.now(), target.target);
+    if (attempt) await completeImport(spaceId, target, ticket, attempt);
+    return redirect(response, "/knowledge/import?ticket=" + ticket);
   }
 
   function currentSpace({ spaceId, displayName }) {
@@ -409,6 +497,14 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
     ["/knowledge", { query: true, GET: requireSession(showKnowledge) }],
     ["/knowledge/detail", { query: true, GET: requireSession(showKnowledgeFile) }],
+    ["/knowledge/import", { query: true, GET: requireSession(({ response, principal, url }) => {
+      const ticket = url.searchParams.get("ticket");
+      if (url.search && (url.searchParams.size !== 1 || !knowledgeImportTicketPattern.test(ticket))) {
+        return importPage(response, principal, null, 400, "无效的导入记录。");
+      }
+      return importPage(response, principal, ticket);
+    }), POST: requireSession(submitKnowledgeImport) }],
+    ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],

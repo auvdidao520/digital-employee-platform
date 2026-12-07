@@ -188,7 +188,7 @@ export function expansionReviewPage(principal, requests, error = "") {
 
 const knowledgeUnavailable = '<p class="error" role="alert">暂时无法读取知识库，请稍后刷新。</p>';
 
-export function knowledgePage(principal, data, query = "") {
+export function knowledgePage(principal, data, query = "", mayImport = false) {
   const form = data.state === "disabled" ? "" : `<form class="dispatch-compose" method="get" action="/knowledge">
     <div class="field"><label for="knowledge-query">搜索资料</label>
       <input id="knowledge-query" name="q" value="${escape(query)}" pattern=".{0,160}"></div>
@@ -198,14 +198,15 @@ export function knowledgePage(principal, data, query = "") {
   const contents = data.state === "disabled" ? '<p class="empty-state">此账号尚未开通知识库。</p>'
     : data.state === "invalid" ? '<p class="error" role="alert">请输入不超过 160 字的搜索词。</p>'
     : data.state === "unavailable" ? knowledgeUnavailable
-    : data.files.length ? `<ul class="conversation-entries">${data.files.map(({ name, summary }) =>
+    : data.files.length ? `<ul class="conversation-entries">${data.files.map(({ name, title, summary }) =>
       `<li><div class="expansion-record">
-        <a href="/knowledge/detail?file=${encodeURIComponent(name)}"><strong>${escape(name)}</strong></a>
+        <a href="/knowledge/detail?file=${encodeURIComponent(name)}"><strong>${escape(title ?? name)}</strong></a>
         ${summary ? `<details><summary>查看摘要</summary><p>${escape(summary)}</p></details>` : ""}
       </div></li>`).join("")}</ul>`
       : `<p class="empty-state">${query ? "没有匹配的资料。" : "知识库暂时没有资料。"}</p>`;
   return workspacePage(principal, "/knowledge", "知识库", `<section class="panel">
-    <h2>私有资料</h2>${form}${contents}
+    <div class="panel-header"><h2>私有资料</h2>
+    ${mayImport ? '<a class="conversation-link" href="/knowledge/import">导入资料</a>' : ""}</div>${form}${contents}
   </section>`);
 }
 
@@ -216,6 +217,34 @@ export function knowledgeFilePage(principal, name, data) {
   return workspacePage(principal, "/knowledge", "资料预览", `<section class="panel">
     ${contents}<a class="conversation-link" href="/knowledge">返回知识库</a>
   </section>`);
+}
+
+const knowledgeStates = { processing: "处理中", failed: "导入未确认，可重试", uncertain: "上游未确认，可能仍在处理", indexed: "已导入并建索引" };
+
+export function knowledgeImportPage(principal, data) {
+  const { denied, missing, ticket, entry, recent, nextTicket, message } = data;
+  const statePanel = entry ? `<h2>${escape(entry.title)}</h2><p>${knowledgeStates[entry.state]}</p>
+    ${entry.mayRetry ? `<form method="post" action="/knowledge/import/retry">
+      <input type="hidden" name="ticket" value="${escape(ticket)}">
+      <button class="btn" type="submit">重试本次文件</button></form>` : ""}
+    ${entry.state === "indexed" ? `<a class="conversation-link" href="/knowledge/detail?file=${encodeURIComponent(entry.file)}">预览已导入资料</a>` : ""}
+    ${entry.state === "processing" || (entry.state === "uncertain" && !entry.mayRetry) ? `<a href="/knowledge/import?ticket=${escape(ticket)}">刷新导入状态</a>` : ""}` : "";
+  const content = denied ? '<p role="alert">当前账号没有资料导入权限。</p>'
+    : missing ? '<p>导入记录不存在或不可访问。</p>' : `
+    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}
+    ${statePanel}
+    <form class="dispatch-compose" method="post" enctype="multipart/form-data" action="/knowledge/import">
+      <input type="hidden" name="ticket" value="${escape(nextTicket)}">
+      <div class="field"><label for="knowledge-file">选择 UTF-8 文本文件（最多 4 KiB）</label>
+      <input id="knowledge-file" name="file" type="file" accept=".txt,.md" required></div>
+      <button class="btn" type="submit">开始导入</button>
+    </form>
+    <h2>最近导入</h2>
+    ${recent.length ? `<ul class="conversation-entries">${recent.map(item =>
+      `<li><a href="/knowledge/import?ticket=${escape(item.id)}"><strong>${escape(item.title)}</strong>
+        <span>${knowledgeStates[item.state]}</span></a></li>`).join("")}</ul>` : '<p>没有导入记录。</p>'}`;
+  return workspacePage(principal, "/knowledge", "导入资料", `<section class="panel">${content}
+    <a class="conversation-link" href="/knowledge">返回知识库</a></section>`);
 }
 
 export function tasksPage(principal, data) {
