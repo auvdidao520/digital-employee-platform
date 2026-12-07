@@ -270,7 +270,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {

@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { dispatchIntentStore, dispatchMigration } from "./dispatch-intents.js";
 
 const applicationId = 0x4445504e;
 const incompatibleDatabase = "拒绝打开非本平台或版本不兼容的数据库";
@@ -50,7 +51,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`];
+`, dispatchMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -164,6 +165,7 @@ export function openStore(filename) {
     `);
 
     return {
+      ...dispatchIntentStore(db, transaction),
       createAccount(username, displayName, { salt, hash }) {
         return transaction(() => {
           const account = insertUser.get(username, displayName, salt, hash);
