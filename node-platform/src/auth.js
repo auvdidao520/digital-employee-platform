@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 const derive = promisify(scrypt);
 const cost = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 ** 2 };
-const cookieName = "dep_node_session";
+export const sessionCookieName = port => "dep_node_session_" + port;
 export const sessionSeconds = 8 * 60 * 60;
 
 export function validCredentials(username, password) {
@@ -31,7 +31,7 @@ export function tokenDigest(token) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function sessionDigest(cookie = "") {
+export function sessionDigest(cookieName, cookie = "") {
   const tokens = cookie.split(";").map(part => part.trim())
     .filter(part => part.startsWith(cookieName + "="));
   const value = tokens[0]?.slice(cookieName.length + 1);
@@ -39,7 +39,7 @@ export function sessionDigest(cookie = "") {
     ? tokenDigest(value) : null;
 }
 
-export function sessionCookie(token = "") {
+export function sessionCookie(cookieName, token = "") {
   const expires = token ? sessionSeconds : 0;
   return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${expires}`;
 }

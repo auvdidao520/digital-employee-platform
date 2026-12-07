@@ -75,46 +75,46 @@ export function openStore(filename) {
         db.exec(schema);
       });
     }
+
+    const insertUser = db.prepare(`
+      INSERT INTO accounts (username, display_name, salt, hash) VALUES (?, ?, ?, ?)
+      ON CONFLICT (username) DO NOTHING RETURNING id
+    `);
+    const insertSpace = db.prepare("INSERT INTO spaces (owner_id) VALUES (?)");
+    const findUser = db.prepare("SELECT id, salt, hash FROM accounts WHERE username = ?");
+    const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
+    const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
+    const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
+    const findPrincipal = db.prepare(`
+      SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId
+      FROM sessions s JOIN accounts a ON a.id = s.account_id
+      JOIN spaces p ON p.owner_id = a.id
+      WHERE s.digest = ? AND s.expires_at > ?
+    `);
+
+    return {
+      createAccount(username, displayName, { salt, hash }) {
+        return transaction(() => {
+          const account = insertUser.get(username, displayName, salt, hash);
+          if (!account) return false;
+          insertSpace.run(account.id);
+          return true;
+        });
+      },
+      accountCredentials: username => findUser.get(username),
+      replaceSession(previousDigest, digest, accountId, now, expiresAt) {
+        transaction(() => {
+          if (previousDigest) deleteSession.run(previousDigest);
+          deleteExpired.run(now);
+          insertSession.run(digest, accountId, expiresAt);
+        });
+      },
+      revokeSession: digest => deleteSession.run(digest),
+      principalForSession: (digest, now) => findPrincipal.get(digest, now),
+      close: () => db.close()
+    };
   } catch (error) {
     db.close();
     throw error;
   }
-
-  const insertUser = db.prepare(`
-    INSERT INTO accounts (username, display_name, salt, hash) VALUES (?, ?, ?, ?)
-    ON CONFLICT (username) DO NOTHING RETURNING id
-  `);
-  const insertSpace = db.prepare("INSERT INTO spaces (owner_id) VALUES (?)");
-  const findUser = db.prepare("SELECT id, salt, hash FROM accounts WHERE username = ?");
-  const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
-  const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
-  const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
-  const findPrincipal = db.prepare(`
-    SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId
-    FROM sessions s JOIN accounts a ON a.id = s.account_id
-    JOIN spaces p ON p.owner_id = a.id
-    WHERE s.digest = ? AND s.expires_at > ?
-  `);
-
-  return {
-    createAccount(username, displayName, { salt, hash }) {
-      return transaction(() => {
-        const account = insertUser.get(username, displayName, salt, hash);
-        if (!account) return false;
-        insertSpace.run(account.id);
-        return true;
-      });
-    },
-    accountCredentials: username => findUser.get(username),
-    replaceSession(previousDigest, digest, accountId, now, expiresAt) {
-      transaction(() => {
-        if (previousDigest) deleteSession.run(previousDigest);
-        deleteExpired.run(now);
-        insertSession.run(digest, accountId, expiresAt);
-      });
-    },
-    revokeSession: digest => deleteSession.run(digest),
-    principalForSession: (digest, now) => findPrincipal.get(digest, now),
-    close: () => db.close()
-  };
 }

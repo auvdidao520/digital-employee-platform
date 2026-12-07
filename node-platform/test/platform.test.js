@@ -30,9 +30,9 @@ function addAccount(file, { username, displayName, password }) {
   return result;
 }
 
-async function start(t, file) {
+async function start(t, file, port = "0") {
   const child = spawn(process.execPath, [entry], {
-    env: envFor(file), stdio: ["ignore", "pipe", "pipe"]
+    env: { ...envFor(file), DEP_NODE_PORT: port }, stdio: ["ignore", "pipe", "pipe"]
   });
   const finished = once(child, "exit");
   async function stop() {
@@ -70,7 +70,7 @@ async function start(t, file) {
 
 function readCookie(response) {
   const header = response.headers.get("Set-Cookie");
-  assert.match(header, /^dep_node_session=[\w-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800$/);
+  assert.match(header, /^dep_node_session_\d+=[\w-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800$/);
   return header.split(";")[0];
 }
 
@@ -130,8 +130,9 @@ test("从 Node CLI 和 HTTP 入口验证账号、隔离、重启和注销", { ti
     db.close();
   }
 
+  const port = app.url.port;
   await app.stop();
-  app = await start(t, file);
+  app = await start(t, file, port);
   const readSpace = cookie => app.http("/api/space", { cookie }).then(response => response.json());
   assert.deepEqual(await readSpace(cookieA), spaceA);
   const rotated = readCookie(await app.login(alice, cookieA));
@@ -195,4 +196,40 @@ test("拒绝不合法输入、跨站请求和其他应用的数据库", { timeou
   assert.equal(result.status, 1);
   assert.match(result.stderr, /拒绝打开非本平台/);
   assert.deepEqual(readFileSync(foreign), before);
+});
+
+
+test("CLI 保留密码开头字符，两个端口共用浏览器时会话仍独立", { timeout: 20_000 }, async t => {
+  const firstDb = databaseFixture(t);
+  const secondDb = databaseFixture(t);
+  const first = { username: "first.test", displayName: "第一个平台", password: "\uFEFF" + randomBytes(18).toString("hex") };
+  const second = { username: "second.test", displayName: "第二个平台", password: randomBytes(18).toString("hex") };
+  assert.equal(addAccount(firstDb, first).status, 0);
+  assert.equal(addAccount(secondDb, second).status, 0);
+  const a = await start(t, firstDb);
+  const b = await start(t, secondDb);
+  const jar = new Map();
+  function accept(response) {
+    const cookie = response.headers.get("Set-Cookie").split(";")[0];
+    const split = cookie.indexOf("=");
+    const name = cookie.slice(0, split);
+    if (cookie.length === split + 1) jar.delete(name);
+    else jar.set(name, cookie);
+  }
+  const sessionCookies = () => [...jar.values()].join("; ");
+
+  const loginA = await a.login(first);
+  const loginB = await b.login(second);
+  assert.equal(loginA.status, 303);
+  assert.equal(loginB.status, 303);
+  accept(loginA);
+  accept(loginB);
+  assert.equal(jar.size, 2);
+  for (const [app, account] of [[a, first], [b, second]]) {
+    const res = await app.http("/api/session", { cookie: sessionCookies() });
+    assert.equal((await res.json()).username, account.username);
+  }
+  accept(await b.http("/logout", { method: "POST", cookie: sessionCookies() }));
+  assert.equal((await a.http("/api/session", { cookie: sessionCookies() })).status, 200);
+  assert.equal((await b.http("/api/session", { cookie: sessionCookies() })).status, 401);
 });

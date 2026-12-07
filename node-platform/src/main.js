@@ -18,7 +18,7 @@ async function readPassword() {
     if (bytes > 130) throw new Error("密码输入超出长度限制");
     chunks.push(chunk);
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)).replace(/\r?\n$/, "");
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)).replace(/\r?\n$/, "");
 }
 
 async function run() {

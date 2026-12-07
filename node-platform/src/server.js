@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import {
-  createToken, sessionCookie, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
+  createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
 import { loginPage, spacePage } from "./views.js";
 
@@ -62,7 +62,7 @@ export function createPlatformServer(store) {
   let loginAttempts = 0;
   let activeLogins = 0;
 
-  async function login(request, response, previousDigest) {
+  async function login(request, response, previousDigest, cookieName) {
     const form = await credentials(request);
     if (!form) return html(response, 400, loginPage("账号或密码格式不正确"));
 
@@ -86,7 +86,7 @@ export function createPlatformServer(store) {
       const token = createToken();
       const issued = Date.now();
       store.replaceSession(previousDigest, tokenDigest(token), account.id, issued, issued + sessionSeconds * 1000);
-      response.setHeader("Set-Cookie", sessionCookie(token));
+      response.setHeader("Set-Cookie", sessionCookie(cookieName, token));
       redirect(response, "/space");
     } finally {
       activeLogins -= 1;
@@ -112,11 +112,11 @@ export function createPlatformServer(store) {
     ["/", { GET: ({ response, principal }) => redirect(response, principal ? "/space" : "/login") }],
     ["/login", {
       GET: ({ response, principal }) => principal ? redirect(response, "/space") : html(response, 200, loginPage()),
-      POST: ({ request, response, digest }) => login(request, response, digest)
+      POST: ({ request, response, digest, cookieName }) => login(request, response, digest, cookieName)
     }],
-    ["/logout", { POST: ({ response, digest }) => {
+    ["/logout", { POST: ({ response, digest, cookieName }) => {
       if (digest) store.revokeSession(digest);
-      response.setHeader("Set-Cookie", sessionCookie());
+      response.setHeader("Set-Cookie", sessionCookie(cookieName));
       return redirect(response, "/login");
     } }],
     ["/style.css", { GET: ({ response }) => send(response, 200, "text/css; charset=utf-8", stylesheet) }],
@@ -162,9 +162,11 @@ export function createPlatformServer(store) {
         throw new RequestError(403, "请求来源不受信任");
       }
 
-      const digest = sessionDigest(request.headers.cookie);
+      // Cookie 不按端口隔离；同一电脑上的独立实例使用不同名称。
+      const cookieName = sessionCookieName(port);
+      const digest = sessionDigest(cookieName, request.headers.cookie);
       return await methods[request.method]({
-        request, response, digest,
+        request, response, digest, cookieName,
         get principal() { return digest ? store.principalForSession(digest, Date.now()) : undefined; }
       });
     } catch (error) {
