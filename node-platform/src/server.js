@@ -877,12 +877,16 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return redirect(response, leaderPlanPath + "?id=" + id);
   }
 
-  async function refreshLeaderStepReport(spaceId,id,stepId) {
+  async function refreshLeaderStepReport(spaceId,id,stepId,authorization) {
     const selected = store.leaderStepForReports(spaceId,id,stepId);
     if (!selected) return {state:"missing"};
-    if (selected.state === "reported" || selected.state === "ended") return {state:selected.state};
-    if (selected.state !== "accepted") return {state:"unconfirmed"};
-    const next = await dispatch.refreshReport(spaceId,selected.anchor);
+    if (selected.state === "reported") return {state:selected.state};
+    if (!["accepted","ended"].includes(selected.state)) return {state:"unconfirmed"};
+    const {memberId,generation}=planGrants.get(spaceId);
+    const next = await dispatch.refreshReport(spaceId,selected.anchor,{
+      slot:"leader:"+memberId+":"+generation,
+      stillAllowed:()=>authorizeLeaderPlan(authorization).status===200
+    });
     const actual = store.leaderStepForReports(spaceId,id,stepId);
     return {state:actual && ["reported","ended"].includes(actual.state) ? actual.state : next};
   }
@@ -912,7 +916,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const latest = authorizeLeaderPlan(request.headers.authorization);
     if (latest.status !== 200) return json(response, latest.status, { error: "派工计划工具未授权" });
     if (mode === "reports") {
-      const result = await refreshLeaderStepReport(latest.spaceId,payload.id,payload.step);
+      const result = await refreshLeaderStepReport(latest.spaceId,payload.id,payload.step,request.headers.authorization);
       const current = authorizeLeaderPlan(request.headers.authorization);
       if (current.status !== 200) return json(response,current.status,{ error:"派工计划工具未授权" });
       return json(response,result.state === "missing" ? 404 : 200,result);

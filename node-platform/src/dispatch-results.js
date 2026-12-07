@@ -109,9 +109,10 @@ export function dispatchResultStore(db, transaction, findIntent) {
         return "recorded";
       });
     },
-    recordDispatchResult(spaceId, attempt, report) {
+    recordDispatchResult(spaceId, attempt, report, stillAllowed = () => true) {
       if (!validBridgeBinding(attempt?.bridgeBinding) || !completeReport(report)) return "invalid-evidence";
       return transaction(() => {
+        if (!stillAllowed()) return "authority-revoked";
         const intent = boundIntent(spaceId, attempt);
         if (!intent) return "attempt-unavailable";
         const proof = acceptance.get(intent.id);

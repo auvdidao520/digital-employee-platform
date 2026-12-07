@@ -21,6 +21,7 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
     ["alpha","employee","Second A","worker-a2"]
   ]) assert.ok(store.registerMember(username,role,name,key));
   const ledgers = new Map(), sent = [], reports = new Map();
+  let beforeReport = null;
   const bridge = createServer(async (req,res) => {
     const binding = req.headers["x-dep-binding"];
     assert.ok(ledgers.has(binding));
@@ -28,6 +29,7 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
       const key=decodeURIComponent(req.url.slice("/work-order-results/".length));
       const found=reports.get(key);
       assert.equal(found?.binding,binding);
+      if (beforeReport) await beforeReport();
       return res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({key,binding,result:found.result}));
     }
     assert.equal(req.url,"/work-orders");
@@ -138,6 +140,23 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
     result:{state:"result",taskId:"t1",round:1,reportId:1,summary:"Verified first report",draft:"Fixture only"}});
   assert.equal((await tools(api+"/report",planB,{id,step:"proof"})).status,404);
   assert.equal((await tools(api+"/report",readOnly,{id,step:"proof"})).status,401);
+  const [attempt] = sent[0].key.split("-");
+  const proof = {intentId:Number(attempt),bindingGeneration:1,attemptKey:sent[0].key,bridgeBinding:approvals[0].expectedBinding};
+  assert.ok(store.recordDispatchTerminalObservation(1,proof,"ended-without-result",Date.now()));
+  assert.equal(store.leaderGoalForSpace(1,id).steps[0].state,"ended");
+  let markReportStarted, finishReport;
+  const startedReport = new Promise(resolve=>{markReportStarted=resolve;});
+  const finishedReport = new Promise(resolve=>{finishReport=resolve;});
+  beforeReport=async()=>{markReportStarted();await finishedReport;};
+  const revoked=tools(api+"/report",planA,{id,step:"proof"});
+  await startedReport;
+  allowA=false;
+  finishReport();
+  assert.equal((await revoked).status,403);
+  assert.equal(store.dispatchResultForSpace(1,proof.intentId),null);
+  assert.equal(store.leaderGoalForSpace(1,id).steps[1].state,"blocked");
+  allowA=true;
+  beforeReport=null;
   assert.deepEqual(await (await tools(api+"/report",planA,{id,step:"proof"})).json(),{state:"reported"});
   const verified=(await (await tools(api+"?id="+id,planA)).json()).goal;
   assert.deepEqual(verified.steps[0].report,{taskId:"t1",round:1,reportId:1,summary:"Verified first report"});

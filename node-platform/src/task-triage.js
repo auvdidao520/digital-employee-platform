@@ -63,11 +63,11 @@ export function taskTriageStore(db, transaction, findIntent) {
     WHERE excluded.observed_at>=dispatch_terminal_observations.observed_at
   `);
   return {
-    recordDispatchTerminalObservation(spaceId, attempt, state, timestamp) {
+    recordDispatchTerminalObservation(spaceId, attempt, state, timestamp, stillAllowed = () => true) {
       if (!observedTerminalState(state) || !Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > 8_640_000_000_000_000) return false;
       const { intentId, bindingGeneration, attemptKey, bridgeBinding } = attempt;
       return transaction(() => {
-        if (findIntent(spaceId,intentId)?.attemptKey !== attemptKey) return false;
+        if (!stillAllowed() || findIntent(spaceId,intentId)?.attemptKey !== attemptKey) return false;
         return persist.run(state,timestamp,spaceId,intentId,bindingGeneration,bridgeBinding).changes === 1;
       });
     },

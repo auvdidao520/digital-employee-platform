@@ -139,6 +139,10 @@ test("queued receipt and private report are scoped to the exact original attempt
       { ...reportA, taskId: "t1\n" }, { ...reportA, reportId: 0 },
       { ...reportA, draft: "字".repeat(200_000) }, { ...reportA, summary: " ", draft: "" }
     ]) assert.equal(s.recordDispatchResult(1, a, report), "invalid-evidence");
+    assert.equal(s.recordDispatchResult(1, a, reportA,()=>false), "authority-revoked");
+    assert.equal(s.dispatchResultForSpace(1,a.intentId),null);
+    assert.equal(s.recordDispatchTerminalObservation(1,a,"handed-back",1,()=>false),false);
+    assert.ok(!s.dispatchTriageForSpace(1,"all",[]).entries.some(row=>row.state==="ended"));
     assert.equal(s.recordDispatchResult(2, b, reportB), "recorded");
   } finally { s.close(); }
   const processFixture = new DatabaseSync(file);
