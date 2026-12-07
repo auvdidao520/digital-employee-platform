@@ -36,7 +36,7 @@ test("knowledge config rejects non-private files and accidental shared identity 
 test("knowledge routes use only server-assigned user namespaces and hide data from unbound reviewers", async t => {
   const aliceKey = fixtureKey(), bobKey = fixtureKey();
   const keyToUser = new Map([[aliceKey, "alice"], [bobKey, "bob"]]);
-  let role = "user", authMode = "api_key", accountId = "dep_fixture", serviceFailure = false, apiCalls = 0, dataCalls = 0;
+  let role = "user", authMode = "api_key", accountId = "dep_fixture", serviceFailure = false, searchMode = "normal", apiCalls = 0, dataCalls = 0;
   const origin = upstream => "http://127.0.0.1:" + upstream.address().port;
   const listen = async server => {
     await once(server.listen(0, "127.0.0.1"), "listening");
@@ -65,7 +65,8 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
       for await (const input of req) source += input;
       const query = JSON.parse(source);
       assert.deepEqual(query, { query: "example", target_uri: path(user), limit: 40 });
-      return reply(200, { resources: files });
+      if (searchMode === "stalled") return;
+      return reply(200, { resources: searchMode === "empty" ? [] : files });
     }
     if (url.pathname === "/api/v1/fs/ls") {
       assert.equal(url.searchParams.get("uri"), path(user));
@@ -97,6 +98,7 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
   assert.match(await unavailable.text(), /尚未开通/);
   assert.equal((await get("/knowledge/detail?file=shared-name.md", reviewer)).status, 404);
   assert.equal((await get("/knowledge?spaceId=1", bob)).status, 400);
+  assert.equal((await get("/knowledge?q=example&spaceId=1", bob)).status, 400);
   assert.equal((await get("/knowledge/detail?file=..%2Falice.md", bob)).status, 404);
   assert.equal(apiCalls, 0);
   for (const input of ["/knowledge", "/knowledge?q=example"]) {
@@ -115,6 +117,26 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
   assert.match(textB, /bob private &lt;script&gt;/);
   assert.doesNotMatch(textB, /alice|X-API-Key|viking:\/\//);
   assert.equal((await get("/knowledge/detail?file=other-only.md", bob)).status, 404);
+  assert.equal((await get("/knowledge/detail?file=shared-name.md&q=example&q=other", alice)).status, 404);
+  const searchedSource = await (await get("/knowledge?q=example", alice)).text();
+  assert.match(searchedSource, /href="\/knowledge\/detail\?file=shared-name\.md&amp;q=example"/);
+  const previewFromSearch = await (await get("/knowledge/detail?file=shared-name.md&q=example", alice)).text();
+  assert.match(previewFromSearch, /href="\/knowledge\?q=example">返回知识库/);
+  searchMode = "empty";
+  const empty = await get("/knowledge?q=example", alice);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /没有匹配的资料。/);
+  searchMode = "stalled";
+  const timeout = await get("/knowledge?q=example", alice);
+  assert.equal(timeout.status, 503);
+  const timeoutPage = await timeout.text();
+  assert.doesNotMatch(timeoutPage, /没有匹配的资料/);
+  const retry = timeoutPage.match(/href="([^"]+)">重试读取资料/)[1];
+  assert.equal(retry, "/knowledge?q=example");
+  searchMode = "normal";
+  const refreshed = await get(retry, alice);
+  assert.equal(refreshed.status, 200);
+  assert.match(await refreshed.text(), /shared-name.md/);
   const before = dataCalls;
   async function rejectIdentity() {
     const mode = await get("/knowledge", alice);

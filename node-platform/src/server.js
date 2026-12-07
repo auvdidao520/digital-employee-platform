@@ -4,7 +4,7 @@ import { recordExportLimit } from "./record-export.js";
 import { createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
 import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
-import { createPrivateKnowledge, validKnowledgeFile } from "./private-knowledge.js";
+import { createPrivateKnowledge, knowledgeSearchText, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -456,9 +456,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
 
   async function showKnowledge({ response, principal, url }) {
     const params = url.searchParams;
-    const query = params.get("q")?.trim() ?? "";
-    if ((params.size && (params.size !== 1 || !params.has("q"))) || [...query].length > 160 ||
-        /[\p{Cc}]/u.test(query)) {
+    const query = knowledgeSearchText(params);
+    if (query === null || params.size !== (params.has("q") ? 1 : 0)) {
       return html(response, 400, knowledgePage(principal, { state: "invalid" }));
     }
     const data = await knowledge.list(principal.spaceId, query);
@@ -475,18 +474,21 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   }
 
   async function showKnowledgeFile({ response, principal, url }) {
-    const name = url.searchParams.get("file");
-    if (url.searchParams.size !== 1 || !validKnowledgeFile(name)) {
+    const params = url.searchParams;
+    const name = params.get("file");
+    const query = knowledgeSearchText(params);
+    if (query === null || params.getAll("file").length !== 1 ||
+        params.size !== (params.has("q") ? 2 : 1) || !validKnowledgeFile(name)) {
       return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
     }
     let title = name;
     if (isManagedKnowledgeImport(name)) {
       title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.bindingForSpace(principal.spaceId)?.scope);
-      if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
+      if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }, query));
     }
     const data = await knowledge.read(principal.spaceId, name);
     const code = data.state === "ready" ? 200 : data.state === "unavailable" ? 503 : 404;
-    return html(response, code, knowledgeFilePage(principal, title, data));
+    return html(response, code, knowledgeFilePage(principal, title, data, query));
   }
 
   function importPermission(spaceId) {

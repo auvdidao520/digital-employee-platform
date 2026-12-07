@@ -1,3 +1,4 @@
+import { knowledgeHref } from "./private-knowledge.js";
 import { historyHref, historyQuery } from "./conversation-history.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
 import { dispatchState, dispatchStatusText } from "./dispatch-state.js";
@@ -238,10 +239,10 @@ export function knowledgePage(principal, data, query = "", mayImport = false) {
   </form>`;
   const contents = data.state === "disabled" ? '<p class="empty-state">此账号尚未开通知识库。</p>'
     : data.state === "invalid" ? '<p class="error" role="alert">请输入不超过 160 字的搜索词。</p>'
-    : data.state === "unavailable" ? knowledgeUnavailable
+    : data.state === "unavailable" ? `${knowledgeUnavailable}<a class="conversation-link" href="${escape(knowledgeHref(query))}">重试读取资料</a>`
     : data.files.length ? `<ul class="conversation-entries">${data.files.map(({ name, title, summary }) =>
       `<li><div class="expansion-record">
-        <a href="/knowledge/detail?file=${encodeURIComponent(name)}"><strong>${escape(title ?? name)}</strong></a>
+        <a href="${escape(knowledgeHref(query, name))}"><strong>${escape(title ?? name)}</strong></a>
         ${summary ? `<details><summary>查看摘要</summary><p>${escape(summary)}</p></details>` : ""}
       </div></li>`).join("")}</ul>`
       : `<p class="empty-state">${query ? "没有匹配的资料。" : "知识库暂时没有资料。"}</p>`;
@@ -251,12 +252,12 @@ export function knowledgePage(principal, data, query = "", mayImport = false) {
   </section>`);
 }
 
-export function knowledgeFilePage(principal, name, data) {
+export function knowledgeFilePage(principal, name, data, query = "") {
   const contents = data.state === "ready" ? `<h2>${escape(name)}</h2><div class="dispatch-original"><pre>${escape(data.body)}</pre></div>`
     : data.state === "unavailable" ? knowledgeUnavailable
       : '<p class="empty-state">资料不存在或不可访问。</p>';
   return workspacePage(principal, "/knowledge", "资料预览", `<section class="panel">
-    ${contents}<a class="conversation-link" href="/knowledge">返回知识库</a>
+    ${contents}<a class="conversation-link" href="${escape(knowledgeHref(query))}">返回知识库</a>
   </section>`);
 }
 
