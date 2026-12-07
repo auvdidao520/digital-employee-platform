@@ -1,17 +1,19 @@
+import { validDispatchAnchor } from "./dispatch-state.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 
 export function historyFilters(params) {
-  if (params.size > 5) return null;
+  if (params.size > 6) return null;
   for (const name of params.keys()) {
-    if (!["state", "employee", "q", "from", "through"].includes(name) || params.getAll(name).length !== 1) return null;
+    if (!["state", "employee", "q", "from", "through", "cursor"].includes(name) || params.getAll(name).length !== 1) return null;
   }
   const state = params.get("state") || "current";
   const raw = params.get("employee") || "";
   const member = raw ? Number(raw) : null;
   const q = (params.get("q") ?? "").trim();
   const from = params.get("from") || "", through = params.get("through") || "";
+  const cursor = params.get("cursor") || "";
   if ((state !== "current" && state !== "archived") || (raw && (!/^[1-9][0-9]*$/.test(raw) || !positiveSafeInteger(member))) ||
-      q.length > 120 || /[\p{Cc}]/u.test(q)) return null;
+      q.length > 120 || /[\p{Cc}]/u.test(q) || (cursor && !validDispatchAnchor(cursor))) return null;
   function date(value) {
     if (!value) return null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
@@ -20,14 +22,14 @@ export function historyFilters(params) {
   }
   const start = date(from), end = date(through);
   if (Number.isNaN(start) || Number.isNaN(end) || (start !== null && end !== null && start > end)) return null;
-  return { state, member, q, from, through, start, before: end === null ? null : end + 86_400_000 };
+  return { state, member, q, from, through, cursor, start, before: end === null ? null : end + 86_400_000 };
 }
 
 export function historyQuery(filters) {
   const p = new URLSearchParams();
   if (filters.state !== "current") p.set("state", filters.state);
   if (filters.member !== null) p.set("employee", String(filters.member));
-  for (const name of ["q","from","through"]) if (filters[name]) p.set(name, filters[name]);
+  for (const name of ["q","from","through","cursor"]) if (filters[name]) p.set(name, filters[name]);
   return p.toString();
 }
 
@@ -63,7 +65,12 @@ export function conversationHistoryStore(db, transaction) {
       AND (? IS NULL OR i.member_id=?)
       AND instr(lower(i.title), lower(?))>0
       AND (? IS NULL OR i.created_at>=?) AND (? IS NULL OR i.created_at<?)
+      AND (? IS NULL OR i.id<?)
     ORDER BY i.id DESC LIMIT 101
+  `);
+  const pageFrom = db.prepare(`
+    SELECT i.id FROM dispatch_public_anchors k JOIN dispatch_intents i ON i.id=k.intent_id
+    WHERE i.space_id=? AND k.anchor=?
   `);
   const lookup = db.prepare(`
     SELECT i.id,v.decision FROM dispatch_public_anchors k
@@ -79,11 +86,13 @@ export function conversationHistoryStore(db, transaction) {
       return transaction(()=>{
         const roster=employees.all(spaceId);
         if(filters.member!==null && !roster.some(row=>row.id===filters.member)) return null;
+        const beforeId=filters.cursor ? pageFrom.get(spaceId, filters.cursor)?.id : null;
+        if(beforeId === undefined) return null;
         const result=selector.all(spaceId,Number(filters.state==="archived"),filters.member,filters.member,
-          filters.q,filters.start,filters.start,filters.before,filters.before);
+          filters.q,filters.start,filters.start,filters.before,filters.before,beforeId,beforeId);
         const hasMore=result.length>100;
         if(hasMore)result.pop();
-        return {roster,rows:result,hasMore};
+        return {roster,rows:result,nextCursor:hasMore ? result.at(-1).anchor : null};
       },"read");
     },
     setConversationArchive({ accountId,spaceId }, anchor, action, now) {

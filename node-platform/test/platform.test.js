@@ -1586,4 +1586,18 @@ test("会话历史筛选和可恢复归档只改本空间会话可见性", async
   assert.equal((await apply(a,mine.anchor,"restore","archived")).status,303);
   assert.match(await (await app.http("/conversations",{cookie:a})).text(),/甲批准/);
   assert.match(await (await fetchHistory(a,"?state=archived")).text(),/没有匹配/);
+  for (let index = 0; index < 101; index++) create(1, "甲等待报告", null);
+  const first = await (await fetchHistory(a,"?employee=1&q=甲等待报告")).text();
+  assert.doesNotMatch(first, new RegExp(pending.anchor));
+  const previous = first.match(/href="([^"]+)">查看更早记录/)[1].replaceAll("&amp;", "&");
+  const older = await (await app.http(previous,{cookie:a})).text();
+  assert.match(older,new RegExp(pending.anchor));
+  assert.match(older,/历史时间缺失/);
+  assert.match(older,/返回第一页/);
+  const cursor = new URL(previous,"http://fixture").searchParams.get("cursor");
+  assert.equal((await fetchHistory(b,"?cursor="+cursor)).status,404);
+  const refresh = await app.http("/tasks/refresh-report",{method:"POST",cookie:a,
+    body:new URLSearchParams({anchor:pending.anchor,history:"employee=1&q=甲等待报告"})});
+  assert.equal(refresh.status,404);
+  assert.match(await refresh.text(),/href="\/conversations\/history\?employee=1&amp;q=[^"]+">返回会话历史/);
 });

@@ -504,13 +504,16 @@ export function conversationHistoryPage(principal, data, filters, message = "") 
       <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"} ·
         ${row.createdAt == null ? "历史时间缺失" : new Date(row.createdAt).toISOString().slice(0,10)}</p>
       ${action ? `<form method="post" action="/conversations/history/archive">
-        ${Object.entries({anchor:row.anchor,action,state:filters.state,employee:filters.member ?? "",q:filters.q,from:filters.from,through:filters.through})
+        ${Object.entries({anchor:row.anchor,action,state:filters.state,employee:filters.member ?? "",q:filters.q,from:filters.from,through:filters.through,cursor:filters.cursor})
           .map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join("")}
         <button class="mini" type="submit" aria-label="${action === "archive" ? "归档" : "恢复"} ${escape(row.title)}">${action === "archive" ? "归档" : "恢复"}</button>
       </form>` : ""}
       </div></li>`;
   }).join("")}</ul>` : '<p class="empty-state">没有匹配的会话。</p>'}
-  ${data.hasMore ? '<p class="list-note">仅显示最近 100 条，缩小条件查看更多。</p>' : ""}`
+  ${filters.cursor || data.nextCursor ? `<nav aria-label="会话历史分页">
+    ${filters.cursor ? `<a class="conversation-link" href="${escape(historyHref({ ...filters, cursor: "" }))}">返回第一页</a>` : ""}
+    ${data.nextCursor ? `<a class="conversation-link" href="${escape(historyHref({ ...filters, cursor: data.nextCursor }))}">查看更早记录</a>` : ""}
+  </nav>` : ""}`
     : `<a class="conversation-link" href="${escape(filters ? historyHref(filters) : "/conversations/history")}">重新打开会话历史</a>`;
   return workspacePage(principal, "/conversations", "搜索与归档会话", `<section class="panel">
     ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${rest}

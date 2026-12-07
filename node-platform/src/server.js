@@ -407,7 +407,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const current = taskWithOwnerReview(spaceId, anchor);
     const reviewFailure = (status, message, record = current) => html(response, status,
       taskEvidencePage(principal, record, false, "", { ...edit, message }, back));
-    if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false));
+    if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
     if (form?.size !== 3 || !form.has("note") || !taskReviewInput(decision, note)) {
       return reviewFailure(400, "请选择验收或退回。退回必须填写原因，最多 400 字符。");
     }
@@ -424,7 +424,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       catch { return reviewFailure(503, "该报告可能已处理，暂时无法核对。已保留本次填写的理由。"); }
       return reviewFailure(409, "该报告已由本账号处理，不能覆盖原记录。", latest);
     }
-    return html(response, 404, taskEvidencePage(principal, null, false));
+    return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
   }
 
   async function refreshTaskReport({ request, response, principal, digest }) {
@@ -436,7 +436,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (result === "recorded" || result === "already-recorded") {
       return redirect(response, taskDetailHref(anchor, back));
     }
-    if (result === "not-found") return html(response, 404, taskEvidencePage(principal, null, false));
+    if (result === "not-found") return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
     const notices = {
       "target-unavailable": "原员工实例不可用，未查询其他员工。",
       "in-progress": "原员工仍在处理，没有最终报告。",
@@ -581,7 +581,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       return html(response, 503, conversationHistoryPage(principal, null, filters, "暂时无法读取会话历史，请稍后重试。"));
     }
     return html(response, data ? status : 404,
-      conversationHistoryPage(principal, data, filters, data ? message : "员工不存在或不可访问。"));
+      conversationHistoryPage(principal, data, filters, data ? message : "员工或会话页不存在，或不可访问。"));
   }
 
   async function archiveConversation({ request, response, principal }) {
