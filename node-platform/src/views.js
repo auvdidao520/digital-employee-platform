@@ -505,7 +505,7 @@ const stopStateText={
   "observed-stopped":"原实例已停止；无法归因于此次网页请求。",
   "already-ended":"原工单已结束，没有执行停止；已记录报告保留。",
   "wrong-round":"原工单已进入其他轮次，未执行停止。",
-  "additional-inputs":"原工单有尚未处理的追加消息，未执行停止。",
+  "additional-inputs":"同轮还有其他请求，未执行停止。",
   "binding-changed":"原实例绑定已变化，未执行停止。",
   unsupported:"原实例没有启用受约束的撤回，不能从网页发起。",
   missing:"工单不存在或不可访问。",

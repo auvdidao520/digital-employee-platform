@@ -14,9 +14,10 @@ import { createPlatformServer } from "../src/server.js";
 test("the native halt checks the original event, exact round and unread inputs before stopping",()=>{
   const binding=randomUUID(), key="1-"+randomUUID();
   const slot={binding,key,taskId:"t1",round:1};
-  let round=2, unread=0, outcome, explicitStops=0;
+  let round=2, unread=0, claimed=false, outcome, explicitStops=0;
   const manager={
     get:()=>({id:"t1",round}),
+    db:{prepare:()=>({get:()=>claimed?{present:1}:undefined})},
     roundOf:()=>({origin_source:"dep",origin_event:"dep-task-"+key+"-a1",outcome}),
     isLive:()=>!outcome,
     unseen:()=>Array(unread).fill({}),
@@ -27,6 +28,9 @@ test("the native halt checks the original event, exact round and unread inputs b
   unread=1;
   assert.equal(applyBoundStop(manager,slot,binding),"additional-inputs");
   unread=0;
+  claimed=true;
+  assert.equal(applyBoundStop(manager,slot,binding),"additional-inputs");
+  claimed=false;
   assert.equal(applyBoundStop(manager,{...slot,key:"2-"+randomUUID()},binding),"wrong-round");
   assert.equal(applyBoundStop(manager,slot,randomUUID()),"binding-changed");
   assert.equal(explicitStops,0);

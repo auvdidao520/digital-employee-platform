@@ -145,6 +145,22 @@ try {
   assert.equal((await readVikaRoundResult(target,different)).state,"stopped");
   assert.equal((await readVikaRoundResult(target,key)).state,"result");
   assert.equal(turns.find(turn=>turn.task.id===sibling.id).task.id,sibling.id);
+  const combinedKey="3-"+randomUUID();
+  assert.equal((await submitVikaWorkOrder(target,{key:combinedKey,title:"Batch with another request",text:"Independent context-C request"})).state,"accepted");
+  const combinedEvent=await connector.waitForEvent(event=>event.id==="dep-task-"+combinedKey+"-a1");
+  const originalLine=row(combinedEvent);
+  const extraLine=row({...combinedEvent,id:"another-owner-request",content:{text:"Do not interrupt this distinct request"}});
+  const combined=manager.create({rows:[originalLine,extraLine],title:"Batch",requester:"fixture",runtime:"pi"});
+  assert.equal(manager.get(combined.id).status,"running");
+  assert.equal(manager.unseen(combined.id).length,0);
+  assert.ok(db.prepare("SELECT seen_at_ms FROM task_inputs WHERE task_id=? AND seq=?").get(combined.id,extraLine.seq).seen_at_ms);
+  assert.equal((await readVikaStop(target,combinedKey,true)).state,"requested");
+  for(let i=0;;i++){
+    const state=(await readVikaStop(target,combinedKey)).state;
+    if(state==="additional-inputs")break;
+    assert.ok(i<30,state);await delay(40);
+  }
+  assert.equal(manager.get(combined.id).status,"running");
   console.log("Pinned native task stop: requested becomes stopped only after the actual guarded worker stop, repeat is idempotent, wrong round did not stop.");
   console.log("Actual Connector and pinned Vika TaskManager: same original task, session and work directory reopened exactly once, distinct native conversation unaffected.");
 } finally {

@@ -655,7 +655,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       "in-progress": "原员工仍在处理，没有最终报告。",
       "awaiting-report": "原员工已结束当前轮次，但最终报告还未生成。",
       "handed-back": "原员工已退回该轮任务，没有最终报告。",
-      "stopped": "原实例确认该轮工单已停止；平台没有发送撤回请求。",
+      "stopped": "原实例确认该轮工单已停止；本次查询只核对状态，不是撤回回执。",
       "ended-without-result": "原员工已结束该轮任务，没有可记录的成功报告。",
       "no-result": "原员工的最终报告没有可展示的正文。",
       "not-observed": "原实例还未查到与这次派工对应的执行轮次。",

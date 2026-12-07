@@ -65,7 +65,13 @@ export function applyBoundStop(manager,slot,currentBinding) {
   const round=manager.roundOf(task);
   if(round.origin_source!=="dep" || round.origin_event!==originId(slot.key)) return "wrong-round";
   if(!manager.isLive(task)) return round.outcome==="stopped" ? "observed-stopped" : "already-ended";
-  if(manager.unseen(task.id).length) return "additional-inputs";
+  // 'seen' only means a worker claimed the input, not that it completed it.
+  // Conservatively refuse any other still-owned input in this native round.
+  const extra=manager.db.prepare(`
+    SELECT 1 FROM task_inputs WHERE task_id=? AND round=? AND role='owner'
+      AND seq IS NOT NULL AND seq IS NOT ? AND handed_back_at_ms IS NULL LIMIT 1
+  `).get(task.id,slot.round,round.origin_seq);
+  if(extra || manager.unseen(task.id).length) return "additional-inputs";
   const stopped=manager.stop(task.id,"owner approved stop of exact DEP work order");
   return manager.roundOf(stopped).outcome==="stopped" ? "stopped" : null;
 }
