@@ -1,3 +1,4 @@
+import { parseEvidenceEmployee } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
 import { createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
@@ -14,7 +15,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -353,16 +354,20 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const params = new URLSearchParams(url.searchParams);
     if (params.getAll("notice").length > 1) throw new RequestError(400, "无效的报告回执");
     params.delete("notice");
+    const backEmployee = params.get("evidenceEmployee");
+    if (backEmployee !== null && (!backEmployee || params.getAll("evidenceEmployee").length !== 1 ||
+        parseEvidenceEmployee(backEmployee) === undefined)) throw new RequestError(400, "无效的员工筛选");
+    params.delete("evidenceEmployee");
     const anchor = dispatchRequestAnchor(params);
     try {
       const record = taskWithOwnerReview(principal.spaceId, anchor);
       const notice = noticeId && reportNotices.get(noticeId);
       const message = record?.accepted && !record.hasReport && notice &&
         notice.digest === digest && notice.anchor === anchor && notice.until > Date.now() ? notice.message : "";
-      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message));
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message, null, backEmployee));
     } catch (error) {
       console.error("任务详情读取失败", error);
-      return html(response, 500, taskEvidencePage(principal, null, true));
+      return html(response, 500, taskEvidencePage(principal, null, true, "", null, backEmployee));
     }
   }
 
@@ -371,13 +376,20 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const anchor = dispatchRequestAnchor(new URLSearchParams({ anchor: form?.get("anchor") ?? "" }));
     const decision = form?.get("decision");
     const note = form?.get("note") ?? "";
+    const backEmployee = form?.get("evidenceEmployee") ?? null;
+    if (backEmployee !== null && (!backEmployee || parseEvidenceEmployee(backEmployee) === undefined)) {
+      throw new RequestError(400, "无效的员工筛选");
+    }
+    const target = "/tasks/detail?" + new URLSearchParams({
+      anchor, ...(backEmployee === null ? {} : { evidenceEmployee: backEmployee })
+    });
     const edit = { decision, note: note.slice(0, taskReviewNoteLimit) };
     const spaceId = principal.spaceId;
     const current = taskWithOwnerReview(spaceId, anchor);
     const reviewFailure = (status, message, record = current) => html(response, status,
-      taskEvidencePage(principal, record, false, "", { ...edit, message }));
+      taskEvidencePage(principal, record, false, "", { ...edit, message }, backEmployee));
     if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false));
-    if (form?.size !== 3 || !taskReviewInput(decision, note)) {
+    if (form?.size !== (backEmployee === null ? 3 : 4) || !form.has("note") || !taskReviewInput(decision, note)) {
       return reviewFailure(400, "请选择验收或退回。退回必须填写原因，最多 400 字符。");
     }
     let result;
@@ -386,7 +398,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       console.error("任务验收写入失败", error);
       return reviewFailure(503, "暂时无法保存，已保留本次填写的理由。");
     }
-    if (result === "recorded" || result === "unchanged") return redirect(response, "/tasks/detail?anchor=" + anchor);
+    if (result === "recorded" || result === "unchanged") return redirect(response, target);
     if (result === "conflict") {
       let latest;
       try { latest = taskWithOwnerReview(spaceId, anchor); }
@@ -507,6 +519,23 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return redirect(response, "/knowledge/import?ticket=" + ticket);
   }
 
+  function showEmployeeEvidence({ response, principal, url }) {
+    const raw = url.searchParams.get("employee") ?? "";
+    const id = parseEvidenceEmployee(raw);
+    if (id === undefined || (url.searchParams.size > 0 &&
+      (url.searchParams.size !== 1 || !url.searchParams.has("employee")))) {
+      return html(response, 400, employeeEvidencePage(principal, null, "无效的员工筛选。"));
+    }
+    let data;
+    try { data = store.employeeEvidenceForSpace(principal.spaceId, id); }
+    catch (error) {
+      console.error("员工证据查询失败", error);
+      return html(response, 503, employeeEvidencePage(principal, null, "暂时无法读取，请稍后重新打开。"));
+    }
+    return html(response, data ? 200 : 404,
+      employeeEvidencePage(principal, data, data ? "" : "员工不存在或不可访问。"));
+  }
+
   function downloadAccountRecords({ response, principal }) {
     let result;
     try { result = store.accountRecordsForExport(principal.spaceId, new Date().toISOString()); }
@@ -549,6 +578,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
       canReview: store.canReviewExpansion(principal.accountId)
     })) }],
+    ["/team/evidence", { query: true, GET: requireSession(showEmployeeEvidence) }],
     ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
     ["/team/review", {
       GET: requireSession(({ response, principal }) => reviewQueue(response, principal)),

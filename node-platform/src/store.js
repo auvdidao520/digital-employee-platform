@@ -1,3 +1,4 @@
+import { employeeEvidenceStore } from "./employee-evidence.js";
 import { recordExportStore } from "./record-export.js";
 import { taskReviewMigration, taskReviewStore } from "./task-reviews.js";
 import { knowledgeImportMigration, knowledgeImportStore } from "./knowledge-imports.js";
@@ -208,6 +209,7 @@ export function openStore(filename) {
       ...expansion,
       ...knowledgeImportStore(db, transaction),
       ...taskReviewStore(db, transaction),
+      employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),
       ...results,
       taskBoardForSpace(spaceId) {
