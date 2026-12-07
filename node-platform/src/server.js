@@ -1,3 +1,4 @@
+import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
 import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
@@ -337,6 +338,11 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   // A short-lived notice keeps POST results on the canonical GET detail page.
   // The URL only contains a random reference; another session cannot reuse it.
   const reportNotices = new Map();
+  function taskWithOwnerReview(spaceId, anchor) {
+    const record = store.taskEvidenceForAnchor(spaceId, anchor);
+    return record?.report ? { ...record, ownerReview: store.taskReviewForSpace(spaceId, anchor) } : record;
+  }
+
   function showTaskEvidence({ response, principal, url, digest }) {
     const noticeId = url.searchParams.get("notice");
     const params = new URLSearchParams(url.searchParams);
@@ -344,7 +350,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     params.delete("notice");
     const anchor = dispatchRequestAnchor(params);
     try {
-      const record = store.taskEvidenceForAnchor(principal.spaceId, anchor);
+      const record = taskWithOwnerReview(principal.spaceId, anchor);
       const notice = noticeId && reportNotices.get(noticeId);
       const message = record?.accepted && !record.hasReport && notice &&
         notice.digest === digest && notice.anchor === anchor && notice.until > Date.now() ? notice.message : "";
@@ -353,6 +359,36 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       console.error("任务详情读取失败", error);
       return html(response, 500, taskEvidencePage(principal, null, true));
     }
+  }
+
+  async function submitTaskReview({ request, response, principal }) {
+    const form = await readForm(request, 8192);
+    const anchor = dispatchRequestAnchor(new URLSearchParams({ anchor: form?.get("anchor") ?? "" }));
+    const decision = form?.get("decision");
+    const note = form?.get("note") ?? "";
+    const edit = { decision, note: note.slice(0, taskReviewNoteLimit) };
+    const spaceId = principal.spaceId;
+    const current = taskWithOwnerReview(spaceId, anchor);
+    const reviewFailure = (status, message, record = current) => html(response, status,
+      taskEvidencePage(principal, record, false, "", { ...edit, message }));
+    if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false));
+    if (form?.size !== 3 || !taskReviewInput(decision, note)) {
+      return reviewFailure(400, "请选择验收或退回。退回必须填写原因，最多 400 字符。");
+    }
+    let result;
+    try { result = store.reviewTask(principal, anchor, decision, note, Date.now()); }
+    catch (error) {
+      console.error("任务验收写入失败", error);
+      return reviewFailure(503, "暂时无法保存，已保留本次填写的理由。");
+    }
+    if (result === "recorded" || result === "unchanged") return redirect(response, "/tasks/detail?anchor=" + anchor);
+    if (result === "conflict") {
+      let latest;
+      try { latest = taskWithOwnerReview(spaceId, anchor); }
+      catch { return reviewFailure(503, "该报告可能已处理，暂时无法核对。已保留本次填写的理由。"); }
+      return reviewFailure(409, "该报告已由本账号处理，不能覆盖原记录。", latest);
+    }
+    return html(response, 404, taskEvidencePage(principal, null, false));
   }
 
   async function refreshTaskReport({ request, response, principal, digest }) {
@@ -506,6 +542,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }), POST: requireSession(submitKnowledgeImport) }],
     ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
+    ["/tasks/review", { POST: requireSession(submitTaskReview) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],
     ["/conversations", {

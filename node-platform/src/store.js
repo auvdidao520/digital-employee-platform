@@ -1,3 +1,4 @@
+import { taskReviewMigration, taskReviewStore } from "./task-reviews.js";
 import { knowledgeImportMigration, knowledgeImportStore } from "./knowledge-imports.js";
 import { dispatchPublicAnchorsMigration } from "./dispatch-anchors.js";
 import { listTeamAudit, teamAuditMigration, teamAuditWriter } from "./team-audit.js";
@@ -56,7 +57,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -205,6 +206,7 @@ export function openStore(filename) {
       ...intents,
       ...expansion,
       ...knowledgeImportStore(db, transaction),
+      ...taskReviewStore(db, transaction),
       ...results,
       taskBoardForSpace(spaceId) {
         // The draft and receipt views must classify each attempt from the same read snapshot.
