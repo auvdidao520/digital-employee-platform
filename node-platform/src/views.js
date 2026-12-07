@@ -139,6 +139,7 @@ export function teamPage(principal, data) {
           <span class="tag ${tag}">${status}</span>
         </div>
         <p class="list-note">${explanation}</p>
+        ${member.role === "leader" ? '<a class="conversation-link" href="/team/leader">查看团队进度</a>' : ""}
         ${member.dispatchEligible ? `<a class="conversation-link" href="/conversations?employee=${member.id}" aria-label="向${escape(member.name)}发起派工">发起派工</a>` : ""}
       </li>`;
     }).join("")}</ul>` : '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
@@ -148,6 +149,31 @@ export function teamPage(principal, data) {
     ${canReview ? '<a class="conversation-link" href="/team/review">增员审批</a>' : ""}
       <p class="list-note"><a class="conversation-link" href="/team/evidence">员工交付证据</a></p>
 </section>${contents}`);
+}
+
+const leaderEvidenceLabels = {
+  unconfirmed:"接收未确认", awaitingReport:"已接收，待报告", reports:"已记录报告",
+  endedWithoutReport:"已核验结束或退回，未报告", ownerAccepted:"已验收", ownerReturned:"验收退回"
+};
+
+function leaderEvidenceCounts(counts) {
+  return `<dl>${Object.entries(leaderEvidenceLabels).map(([key,label])=>
+    `<div><dt>${label}</dt><dd>${counts[key]}</dd></div>`).join("")}</dl>`;
+}
+
+export function leaderSummaryPage(principal, summary, failed = false) {
+  const contents = failed ? '<p class="error" role="alert">暂时无法读取汇总。</p><a class="conversation-link" href="/team/leader">重试读取</a>'
+    : !summary ? '<p class="empty-state">此空间尚未登记数字领导。</p>'
+    : `<h2>${escape(summary.leader.name)}</h2>
+      <p>${summary.partial ? "部分任务已有报告，仍有待处理或无结果的任务。" :
+        summary.hasProgress ? "以下仅反映已核验的派工记录。" : "目前没有需要汇总的派工记录。"}</p>
+      ${summary.hasProgress ? leaderEvidenceCounts(summary.counts) : ""}
+      ${summary.employees.length ? `<ul class="board-grid">${summary.employees.map(employee =>
+        `<li class="panel task-evidence"><strong>${escape(employee.name)}</strong>${leaderEvidenceCounts(employee)}</li>`).join("")}</ul>` : ""}
+      <p class="list-note">汇总不展示工单正文，也不根据接收回执判断完成。详细工单仍在任务看板。</p>
+      <p><a class="conversation-link" href="${escape(summary.tasksPath)}">查看任务看板</a></p>`;
+  return workspacePage(principal, "/team", "数字领导 · 团队进度", `<section class="panel task-evidence">
+    ${contents}<a class="conversation-link" href="/team">返回我的团队</a></section>`);
 }
 
 export function employeeEvidencePage(principal, data, error, retryHref = "/team/evidence") {

@@ -17,7 +17,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -577,6 +577,26 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return redirect(response, "/knowledge/import?ticket=" + ticket);
   }
 
+  function showLeaderSummary({ response, principal }) {
+    try {
+      const summary = store.leaderSummaryForSpace(principal.spaceId);
+      return html(response, summary ? 200 : 404, leaderSummaryPage(principal, summary));
+    } catch (error) {
+      console.error("领导汇总读取失败", error);
+      return html(response, 503, leaderSummaryPage(principal, null, true));
+    }
+  }
+
+  function readLeaderTool(response, authorization, name) {
+    try {
+      const { status, ...result } = leaderRead[name](authorization);
+      return json(response, status, status === 200 ? result : { error: "领导工具未授权" });
+    } catch (error) {
+      console.error("领导工具读取失败", error);
+      return json(response, 503, { error: "暂时无法读取领导空间" });
+    }
+  }
+
   function showEmployeeEvidence({ response, principal, url }) {
     const raw = url.searchParams.get("employee") ?? "";
     const id = parseEvidenceEmployee(raw);
@@ -669,6 +689,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
       canReview: store.canReviewExpansion(principal.accountId)
     })) }],
+    ["/team/leader", { GET: requireSession(showLeaderSummary) }],
     ["/team/evidence", { query: true, GET: requireSession(showEmployeeEvidence) }],
     ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
     ["/team/review", {
@@ -690,11 +711,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/review", { POST: requireSession(submitTaskReview) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
-    ["/api/leader/employees", { GET: ({ request, response }) => {
-      const result = leaderRead.list(request.headers.authorization);
-      if (result.status !== 200) return json(response, result.status, { error: "领导工具未授权" });
-      return json(response, 200, { employees: result.employees });
-    } }],
+    ["/api/leader/employees", { GET: ({ request, response }) =>
+      readLeaderTool(response, request.headers.authorization, "list") }],
+    ["/api/leader/summary", { GET: ({ request, response }) =>
+      readLeaderTool(response, request.headers.authorization, "summary") }],
     ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],
     ["/conversations", {
       query: true,

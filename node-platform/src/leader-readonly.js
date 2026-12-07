@@ -28,16 +28,27 @@ export function createLeaderReadOnly(store, listApprovedEmployees, grants, reser
     throw new Error("领导工具必须使用单独令牌，不得复用员工桥接或知识库凭据");
   }
   const byToken = new Map(grants.map(({ token, ...binding }) => [tokenDigest(token), binding]));
+  function authorizedSpace(authorization) {
+    const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const grant = bearer.test(token) ? byToken.get(tokenDigest(token)) : null;
+    if (!grant) return { status:401 };
+    const current = store.leaderBindingForSpace(grant.spaceId);
+    if (!current || current.memberId !== grant.memberId || current.generation !== grant.generation ||
+        current.bindingKey !== grant.bindingKey) return { status:403 };
+    return { status:200, spaceId:grant.spaceId };
+  }
   return {
+    summary(authorization) {
+      const access = authorizedSpace(authorization);
+      if (access.status !== 200) return access;
+      const summary = store.leaderSummaryForSpace(access.spaceId);
+      return summary ? { status:200, summary } : { status:403 };
+    },
     list(authorization) {
-      const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-      const grant = bearer.test(token) ? byToken.get(tokenDigest(token)) : null;
-      if (!grant) return { status: 401 };
-      const current = store.leaderBindingForSpace(grant.spaceId);
-      if (!current || current.memberId !== grant.memberId || current.generation !== grant.generation ||
-          current.bindingKey !== grant.bindingKey) return { status: 403 };
-      const approved = new Set(listApprovedEmployees(grant.spaceId).map(row => row.memberId));
-      const employees = store.membersForSpace(grant.spaceId).filter(member => member.role === "employee")
+      const access = authorizedSpace(authorization);
+      if (access.status !== 200) return access;
+      const approved = new Set(listApprovedEmployees(access.spaceId).map(row => row.memberId));
+      const employees = store.membersForSpace(access.spaceId).filter(member => member.role === "employee")
         .map(member => ({ id: member.id, name: member.name, dispatchEligible: approved.has(member.id) }));
       return { status: 200, employees };
     }
