@@ -62,7 +62,6 @@
 const CTX = "${ctx}";
 const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let statusChart = null, trendChart = null;
 function stamp() {
   const d = new Date();
   updNote.textContent = "更新于 " + d.toTimeString().slice(0, 8);
@@ -88,8 +87,7 @@ function renderTrend(tasks) {
     days.push(key.slice(5));
     counts.push(tasks.filter(x => (x.createTime || "").slice(0, 10) === key).length);
   }
-  if (!trendChart) trendChart = safeChart(document.getElementById("chartTrend7"), {});
-  if (trendChart) trendChart.setOption({
+  safeChart(document.getElementById("chartTrend7"), {
     animationDuration: 700, tooltip: {}, grid: { left: 30, right: 12, top: 22, bottom: 24 },
     xAxis: { type: "category", data: days }, yAxis: { type: "value", minInterval: 1 },
     series: [{ type: "bar", data: counts, color: "#0071e3", barWidth: "52%",
@@ -105,8 +103,7 @@ function loadDash() {
       `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(x.id)}">\${esc(x.title)}</a></td><td>\${esc(x.employeeName ?? "—")}</td>` +
       `<td><span class="tag \${esc(STATUS_CLASS[x.status])}">\${esc(x.status)}</span></td><td>\${esc(x.score ?? "—")}</td></tr>`).join("");
     const sk = document.getElementById("skelStatus"); if (sk) sk.remove();
-    if (!statusChart) statusChart = safeChart(document.getElementById("chartStatus"), {});
-    if (statusChart) statusChart.setOption({
+    safeChart(document.getElementById("chartStatus"), {
       animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3"],
       series: [{ type: "pie", radius: ["46%", "70%"],
         label: { formatter: "{b} {c}" },

@@ -1,6 +1,54 @@
 // 轻量 UI 助手（Issue #16）：Lucide 图标渲染 / toast / 数字滚动 / 进度条动画 / 入场淡入。
 // 全部原生 JS 实现，不引框架；动效时长克制在 150–400ms，服务于状态感知。
 (function () {
+  // 在 head 中读取偏好，首屏沿用上次选择。
+  var root = document.documentElement;
+  var themeKey = "dep.theme";
+  var themeToggle;
+  try {
+    if (localStorage.getItem(themeKey) === "dark") root.dataset.theme = "dark";
+  } catch (e) { /* 存储不可用时仍可在当前页切换 */ }
+
+  function setDarkTheme(dark) {
+    if (dark === (root.dataset.theme === "dark")) return;
+    if (dark) root.dataset.theme = "dark";
+    else delete root.dataset.theme;
+    if (themeToggle) themeToggle.setAttribute("aria-pressed", String(dark));
+    document.querySelectorAll("[data-theme-chart]").forEach(function (el) {
+      safeChart(el, themedCharts.get(el).option);
+    });
+  }
+
+  function placeThemeToggle() {
+    // 任务详情与智能体控制台会在请求完成后替换顶栏。
+    var bar = document.querySelector(".chat-head, .topbar");
+    var target = bar || document.querySelector(".login-wrap, .main");
+    if (!target || themeToggle.parentNode === target) return;
+    if (bar) target.append(themeToggle);
+    else target.prepend(themeToggle);
+  }
+
+  function setupThemeToggle() {
+    themeToggle = document.createElement("button");
+    themeToggle.type = "button";
+    themeToggle.className = "mini theme-toggle";
+    themeToggle.setAttribute("aria-label", "暗色模式");
+    themeToggle.setAttribute("aria-pressed", String(root.dataset.theme === "dark"));
+    themeToggle.title = "暗色模式";
+    themeToggle.innerHTML = '<i data-lucide="moon" aria-hidden="true"></i><span>暗色模式</span>';
+    themeToggle.addEventListener("click", function () {
+      var dark = root.dataset.theme !== "dark";
+      setDarkTheme(dark);
+      try { localStorage.setItem(themeKey, dark ? "dark" : "light"); } catch (e) { /* 当前页已切换 */ }
+    });
+    window.addEventListener("storage", function (event) {
+      if ((event.key === themeKey || event.key === null) && event.storageArea === localStorage) {
+        setDarkTheme(event.newValue === "dark");
+      }
+    });
+    placeThemeToggle();
+  }
+
   // Lucide：首屏渲染 + 监听动态 DOM（fetch 渲染后自动补图标）；CDN 不可达时静默降级为纯文字
   function icons() { if (window.lucide) lucide.createIcons(); }
   window.icons = icons; // 页面裸调用 icons(...) 依赖此导出（缺失曾导致会话页中断）
@@ -74,9 +122,13 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     setupWorkspaceNav();
+    setupThemeToggle();
     icons();
     if (document.body) {
-      new MutationObserver(scheduleIcons).observe(document.body, { childList: true, subtree: true });
+      new MutationObserver(function () {
+        placeThemeToggle();
+        scheduleIcons();
+      }).observe(document.body, { childList: true, subtree: true });
     }
   });
 
@@ -145,10 +197,23 @@
   };
 })();
 
-// 图表安全初始化：库缺失或初始化异常时降级为占位空态，不影响页面主体渲染
+// 保存图表数据，切换时以对应的 ECharts 内置主题重绘。
+const themedCharts = new WeakMap();
 function safeChart(el, option) {
   if (!el) return null;
   if (!window.echarts) { el.innerHTML = '<div class="empty">图表不可用</div>'; return null; }
-  try { const c = echarts.init(el); c.setOption(option); return c; }
+  try {
+    const dark = document.documentElement.dataset.theme === "dark";
+    let chart = echarts.getInstanceByDom(el);
+    if (chart && themedCharts.get(el)?.dark !== dark) {
+      chart.dispose();
+      chart = null;
+    }
+    if (!chart) chart = echarts.init(el, dark ? "dark" : undefined);
+    chart.setOption(dark ? { ...option, backgroundColor: "transparent" } : option);
+    themedCharts.set(el, { dark, option });
+    el.dataset.themeChart = "";
+    return chart;
+  }
   catch (e) { el.innerHTML = '<div class="empty">图表不可用</div>'; return null; }
 }
