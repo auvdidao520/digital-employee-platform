@@ -112,7 +112,7 @@ test("admin command checks account ownership before contacting a bridge", async 
   assert.equal(existsSync(join(dir, "uncreated")), false);
 
   const old = new DatabaseSync(filename);
-  old.exec("DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1");
+  old.exec("DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1");
   old.close();
   await assert.rejects(run("owner.a"), /拒绝打开非本平台或版本不兼容的数据库/);
   const check = new DatabaseSync(filename, { readOnly: true });

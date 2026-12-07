@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
-import { loginPage, spacePage, teamPage, tasksPage, conversationsPage } from "./views.js";
+import { conversationDispatch } from "./conversation-dispatch.js";
+import { validDispatchRequestId } from "./dispatch-intents.js";
+import { loginPage, spacePage, teamPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -39,10 +42,9 @@ function redirect(response, target) {
   response.end();
 }
 
-async function credentials(request) {
+async function readForm(request, limit) {
   const type = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
-  if (type !== "application/x-www-form-urlencoded") throw new RequestError(415, "需要使用登录表单");
-  const limit = 4096;
+  if (type !== "application/x-www-form-urlencoded") throw new RequestError(415, "需要使用网页表单");
   if (Number(request.headers["content-length"]) > limit) throw new RequestError(413, "请求内容过大");
   const chunks = [];
   let bytes = 0;
@@ -51,21 +53,26 @@ async function credentials(request) {
     if (bytes > limit) throw new RequestError(413, "请求内容过大");
     chunks.push(chunk);
   }
-  let params;
   try {
     const data = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
     decodeURIComponent(data);
-    params = new URLSearchParams(data);
+    return new URLSearchParams(data);
   } catch {
     return null;
   }
+}
+
+async function credentials(request) {
+  const params = await readForm(request, 4096);
+  if (!params) return null;
   const username = params.get("username");
   const password = params.get("password");
   if (params.size !== 2 || username === null || password === null) return null;
   return validCredentials(username, password) ? { username, password } : null;
 }
 
-export function createPlatformServer(store) {
+export function createPlatformServer(store, approvals = []) {
+  const dispatch = conversationDispatch(store, approvals);
   let loginWindowEnd = 0;
   let loginAttempts = 0;
   let activeLogins = 0;
@@ -103,26 +110,100 @@ export function createPlatformServer(store) {
 
   // URL 与 HTTP 方法只在路由表注册一次；Allow 也从同一处生成。
   function requireSession(handler, api = false) {
-    return context => {
-      const { response, principal } = context;
+    return ({ request, response, principal, url }) => {
       if (!principal) {
         return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
       }
-      return handler({ response, principal });
+      return handler({ request, response, principal, url });
     };
+  }
+
+  function readCollection(load, spaceId) {
+    try {
+      return load(spaceId);
+    } catch (error) {
+      console.error(error);
+      return null;
+    }
   }
 
   function workspaceCollection(page, load) {
     return requireSession(({ response, principal }) => {
-      let records;
-      try {
-        records = load(principal.spaceId);
-      } catch (error) {
-        console.error(error);
-        return html(response, 500, page(principal, null));
-      }
-      return html(response, 200, page(principal, records));
+      const records = readCollection(load, principal.spaceId);
+      return html(response, records === null ? 500 : 200, page(principal, records));
     });
+  }
+
+  function conversationPage(principal, records, input = {}) {
+    const employees = dispatch.employees(principal.spaceId);
+    return conversationsPage(principal, records, { requestId: randomUUID(), ...input, employees });
+  }
+
+  async function dispatchOutcome(response, principal, operation, input = {}) {
+    let result;
+    try {
+      result = await operation();
+    } catch (error) {
+      console.error("会话派工接收或入账未确认", error);
+      result = { state: "unconfirmed" };
+    }
+    if (result.state === "accepted") return redirect(response, "/conversations#" + result.anchor);
+
+    const messages = {
+      "invalid-order": [400, "请选择员工并输入有效的派工文本，编码后的请求不能超过 32 KiB。"],
+      "target-unavailable": [403, "该派工目标当前不可用。"],
+      "request-conflict": [409, "原派工的文本或目标已有记录，请勿改投后重试。"],
+      "conflict": [409, "实例拒绝该次派工，请核对已有记录。"],
+      "rejected": [422, "实例拒绝了该次派工。"],
+      "authorization-failed": [502, "实例未确认本次接收。请联系运维检查授权。"],
+      "unconfirmed": [502, "接收未确认。重试会使用同一次派工编号。"]
+    };
+    const [status, error] = messages[result.state];
+    const retryable = result.state === "unconfirmed" || result.state === "authorization-failed";
+    const records = readCollection(store.conversationsForSpace, principal.spaceId);
+    return html(response, records === null ? 500 : status, conversationPage(principal, records, {
+      memberId: input.memberId,
+      requestId: validDispatchRequestId(input.requestId) ? input.requestId : randomUUID(),
+      instruction: input.instruction?.slice(0, 6000), error,
+      retryAnchor: retryable ? result.anchor : undefined,
+      locked: result.state !== "invalid-order" || Boolean(input.anchor)
+    }));
+  }
+
+  async function sendConversation({ request, response, principal }) {
+    const params = await readForm(request, 64 * 1024);
+    const fields = ["memberId", "requestId", "instruction"];
+    const input = {
+      memberId: Number(params?.get("memberId")),
+      requestId: params?.get("requestId"),
+      instruction: params?.get("instruction") ?? ""
+    };
+    const valid = params?.size === fields.length && fields.every(field => params.has(field)) &&
+      /^[1-9][0-9]*$/.test(params.get("memberId"));
+    return dispatchOutcome(response, principal, () => valid ? dispatch.submit(principal.spaceId, input) :
+      { state: "invalid-order" }, input);
+  }
+
+  function dispatchRequestAnchor(params) {
+    const anchor = params?.get("anchor");
+    if (params?.size !== 1 || !anchor || anchor.length !== 52 || !/^dispatch-[\w-]{43}$/.test(anchor)) {
+      throw new RequestError(400, "无效的派工记录");
+    }
+    return anchor;
+  }
+
+  function pendingDispatchDetail({ response, principal, url }) {
+    const anchor = dispatchRequestAnchor(url.searchParams);
+    const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
+    if (!record) throw new RequestError(404, "派工记录不存在");
+    if (record.accepted) return redirect(response, "/conversations#" + anchor);
+    const { title, assignee, instruction } = record;
+    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor }));
+  }
+
+  async function retryConversation({ request, response, principal }) {
+    const anchor = dispatchRequestAnchor(await readForm(request, 1024));
+    return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
   function currentSpace({ spaceId, displayName }) {
@@ -146,7 +227,12 @@ export function createPlatformServer(store) {
     ["/team", { GET: requireSession(({ response, principal }) =>
       html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
-    ["/conversations", { GET: workspaceCollection(conversationsPage, store.conversationsForSpace) }],
+    ["/conversations", {
+      GET: workspaceCollection(conversationPage, store.conversationsForSpace),
+      POST: requireSession(sendConversation)
+    }],
+    ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
+    ["/conversations/retry", { POST: requireSession(retryConversation) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
     ["/api/space", { GET: requireSession(({ response, principal }) =>
@@ -173,12 +259,14 @@ export function createPlatformServer(store) {
       }
       const origin = "http://" + authority;
       const url = URL.parse(request.url, origin);
-      if (!url || url.origin !== origin || !request.url.startsWith("/") || url.search) {
+      if (!url || url.origin !== origin || !request.url.startsWith("/")) {
         throw new RequestError(400, "无效的请求地址或查询参数");
       }
 
-      const methods = routes.get(url.pathname);
-      if (!methods) throw new RequestError(404, "页面不存在");
+      const route = routes.get(url.pathname);
+      const { query, ...methods } = route ?? {};
+      if (url.search && !query) throw new RequestError(400, "无效的请求地址或查询参数");
+      if (!route) throw new RequestError(404, "页面不存在");
       if (!Object.hasOwn(methods, request.method)) {
         response.setHeader("Allow", Object.keys(methods).join(", "));
         throw new RequestError(405, "请求方法不支持");
@@ -191,7 +279,7 @@ export function createPlatformServer(store) {
       const cookieName = sessionCookieName(port);
       const digest = sessionDigest(cookieName, request.headers.cookie);
       return await methods[request.method]({
-        request, response, digest, cookieName,
+        request, response, digest, cookieName, url,
         get principal() { return digest ? store.principalForSession(digest, Date.now()) : undefined; }
       });
     } catch (error) {

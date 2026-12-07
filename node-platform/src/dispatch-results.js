@@ -1,6 +1,10 @@
 import { createHmac } from "node:crypto";
 import { validBridgeBinding, validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
 
+// Use a domain-separated digest instead of sharing the private attempt nonce.
+export const dispatchAnchor = nonce => "dispatch-" +
+  createHmac("sha256", nonce).update("dep:conversation-anchor:v1").digest("base64url");
+
 export const dispatchResultMigration = `
   CREATE TABLE dispatch_acceptances (
     intent_id INTEGER PRIMARY KEY REFERENCES dispatch_intents(id),
@@ -28,6 +32,7 @@ function completeReport(report) {
 // the original attempt; a queued receipt or final report is not user delivery.
 export function dispatchResultStore(db, transaction, findIntent) {
   const acceptance = db.prepare("SELECT bridge_binding AS bridgeBinding FROM dispatch_acceptances WHERE intent_id = ?");
+  const pinnedBinding = db.prepare("SELECT bridge_binding AS bridgeBinding FROM dispatch_destinations WHERE intent_id = ?");
   const insertAcceptance = db.prepare("INSERT INTO dispatch_acceptances VALUES (?, ?)");
   const columns = "r.task_id AS taskId, r.round, r.report_id AS reportId, r.summary, r.draft";
   const read = db.prepare(`
@@ -36,13 +41,22 @@ export function dispatchResultStore(db, transaction, findIntent) {
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
   const conversations = db.prepare(`
-    SELECT i.attempt_nonce AS nonce, i.title, m.name AS assignee, r.intent_id IS NOT NULL AS hasReport
-    FROM dispatch_intents i
-    JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
-    JOIN dispatch_acceptances a ON a.intent_id = i.id
-    LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
-    WHERE i.space_id = ?
-    ORDER BY i.id DESC LIMIT 50
+    WITH history AS (
+      SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee,
+        a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
+      FROM dispatch_intents i
+      JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
+      LEFT JOIN dispatch_acceptances a ON a.intent_id = i.id
+      LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
+      LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
+      WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)
+    ), recent AS (
+      SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
+    )
+    SELECT nonce, title, assignee, accepted, hasReport FROM (
+      SELECT * FROM history WHERE NOT accepted UNION ALL SELECT * FROM recent
+    )
+    ORDER BY accepted, id DESC
   `);
 
   function boundIntent(spaceId, { intentId, bindingGeneration, attemptKey }) {
@@ -53,17 +67,16 @@ export function dispatchResultStore(db, transaction, findIntent) {
 
   return {
     conversationsForSpace(spaceId) {
-      return conversations.all(spaceId).map(({ nonce, ...record }) => {
-        // Derive a public anchor without sharing the nonce used in the internal attempt key.
-        const token = createHmac("sha256", nonce).update("dep:conversation-anchor:v1").digest("base64url");
-        return { ...record, anchor: "dispatch-" + token };
-      });
+      // Always keep unresolved attempts visible, even when newer receipts fill the archive.
+      return conversations.all(spaceId).map(({ nonce, ...record }) => ({ ...record, anchor: dispatchAnchor(nonce) }));
     },
     recordDispatchAcceptance(spaceId, attempt) {
       if (!validBridgeBinding(attempt?.bridgeBinding)) return "invalid-evidence";
       return transaction(() => {
         const intent = boundIntent(spaceId, attempt);
         if (!intent) return "attempt-unavailable";
+        const pinned = pinnedBinding.get(intent.id);
+        if (pinned && pinned.bridgeBinding !== attempt.bridgeBinding) return "evidence-conflict";
         const previous = acceptance.get(intent.id);
         if (previous) return previous.bridgeBinding === attempt.bridgeBinding ? "already-recorded" : "evidence-conflict";
         insertAcceptance.run(intent.id, attempt.bridgeBinding);
