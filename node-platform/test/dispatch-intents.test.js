@@ -82,12 +82,12 @@ test("retry survives restart and cannot silently move an old attempt to a new bi
   } finally { reopened.close(); }
 });
 
-test("v3 database gains only the local intent table and retains the roster", async t => {
+test("v3 database gains the dispatch ledger and retains the roster", async t => {
   const file = await setup(t);
   const legacy = new DatabaseSync(file);
   try {
     legacy.exec(`
-      DROP TABLE dispatch_intents;
+      DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents;
       DROP INDEX team_members_space;
       CREATE INDEX team_members_space ON team_members (space_id, id);
       PRAGMA user_version = 3;
@@ -101,9 +101,89 @@ test("v3 database gains only the local intent table and retains the roster", asy
   } finally { store.close(); }
   const migrated = new DatabaseSync(file, { readOnly: true });
   try {
-    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 4);
+    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 5);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(migrated.prepare("SELECT DISTINCT state FROM vika_bindings").all().map(row => row.state),
       ["pending_verification"]);
   } finally { migrated.close(); }
+});
+
+test("queued receipt and private report are scoped to the exact original attempt", async t => {
+  const file = await setup(t);
+  const markerA = randomUUID(), markerB = randomUUID();
+  const finalReport = draft => ({ state: "result", taskId: "t1", round: 1, reportId: 1, summary: "完成", draft });
+  const reportA = finalReport("甲区的完整结果"), reportB = finalReport("乙区的完整结果");
+  const byIntent = (intent, bridgeBinding) => ({
+    intentId: intent.id, bindingGeneration: intent.bindingGeneration, attemptKey: intent.attemptKey, bridgeBinding
+  });
+  const s = openStore(file);
+  let a, b;
+  try {
+    a = byIntent(s.recordDispatchIntent(1, input(1)).intent, markerA);
+    b = byIntent(s.recordDispatchIntent(2, input(3)).intent, markerB);
+    assert.equal(s.recordDispatchResult(1, a, reportA), "not-accepted");
+    assert.equal(s.recordDispatchAcceptance(2, a), "attempt-unavailable");
+    assert.equal(s.recordDispatchAcceptance(1, { ...a, bindingGeneration: 2 }), "attempt-unavailable");
+    assert.equal(s.recordDispatchAcceptance(1, { ...a, attemptKey: b.attemptKey }), "attempt-unavailable");
+    assert.equal(s.recordDispatchAcceptance(1, { ...a, bridgeBinding: markerA + "\n" }), "invalid-evidence");
+    assert.equal(s.recordDispatchAcceptance(1, a), "recorded");
+    assert.equal(s.recordDispatchAcceptance(2, b), "recorded");
+    assert.equal(s.recordDispatchAcceptance(1, { ...a, bridgeBinding: markerB }), "evidence-conflict");
+    assert.deepEqual(s.dispatchDraftsForSpace(1), []);
+    assert.equal(s.dispatchResultForSpace(1, a.intentId), null);
+    assert.equal(s.recordDispatchResult(2, a, reportA), "attempt-unavailable");
+    assert.equal(s.recordDispatchResult(1, { ...a, bridgeBinding: markerB }, reportA), "evidence-conflict");
+    for (const report of [
+      { ...reportA, state: "awaiting-report" }, { ...reportA, state: "no-result" },
+      { ...reportA, taskId: "t1\n" }, { ...reportA, reportId: 0 },
+      { ...reportA, draft: "字".repeat(200_000) }, { ...reportA, summary: " ", draft: "" }
+    ]) assert.equal(s.recordDispatchResult(1, a, report), "invalid-evidence");
+    assert.equal(s.recordDispatchResult(2, b, reportB), "recorded");
+  } finally { s.close(); }
+  const processFixture = new DatabaseSync(file);
+  try {
+    processFixture.exec("UPDATE vika_bindings SET state = 'archived' WHERE member_id = 1");
+    processFixture.exec("INSERT INTO vika_bindings VALUES (1, 2, 'replacement', 'pending_verification')");
+  } finally { processFixture.close(); }
+  const reopened = openStore(file);
+  try {
+    assert.equal(reopened.recordDispatchAcceptance(1, a), "already-recorded");
+    const next = byIntent(reopened.recordDispatchIntent(1, input(1)).intent, randomUUID());
+    assert.equal(next.bindingGeneration, 2);
+    assert.equal(reopened.recordDispatchResult(1, next, reportA), "not-accepted");
+    assert.equal(reopened.recordDispatchResult(1, a, reportA), "recorded");
+    assert.equal(reopened.recordDispatchResult(1, a, reportA), "already-recorded");
+    assert.equal(reopened.recordDispatchResult(1, a, { ...reportA, draft: "不同文本" }), "evidence-conflict");
+    assert.equal(reopened.recordDispatchResult(1, a, { ...reportA, round: 2 }), "evidence-conflict");
+    const { state: _, ...resultA } = reportA;
+    const { state: __, ...resultB } = reportB;
+    assert.deepEqual({ ...reopened.dispatchResultForSpace(1, a.intentId) }, resultA);
+    assert.deepEqual({ ...reopened.dispatchResultForSpace(2, b.intentId) }, resultB);
+    assert.equal(reopened.dispatchResultForSpace(2, a.intentId), null);
+    assert.equal(reopened.dispatchResultForSpace(1, next.intentId), null);
+    assert.equal(reopened.dispatchDraftsForSpace(1).length, 1);
+  } finally { reopened.close(); }
+});
+
+test("v4 migration preserves the draft, creates empty evidence, and enforces receipt before report", async t => {
+  const file = await setup(t);
+  const setupStore = openStore(file);
+  const previous = setupStore.recordDispatchIntent(1, input(1)).intent;
+  setupStore.close();
+  const old = new DatabaseSync(file);
+  try { old.exec("DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; PRAGMA user_version = 4"); }
+  finally { old.close(); }
+  const upgraded = openStore(file);
+  try {
+    assert.deepEqual(upgraded.dispatchIntentForSpace(1, previous.id), previous);
+    assert.equal(upgraded.dispatchResultForSpace(1, previous.id), null);
+    assert.equal(upgraded.dispatchDraftsForSpace(1).length, 1);
+  } finally { upgraded.close(); }
+  const db = new DatabaseSync(file);
+  try {
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 5);
+    assert.throws(() => db.prepare("INSERT INTO dispatch_results VALUES (?, 't1', 1, 1, 's', 'd')").run(previous.id),
+      /FOREIGN KEY constraint failed/);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { db.close(); }
 });
