@@ -17,10 +17,10 @@ function processStart(pid) {
   } catch { return null; }
 }
 
-export function nativePolicyReady(stateDir) {
+export function nativePolicyReady(stateDir,name=markerName,expectedPid=null) {
   try {
-    const info=JSON.parse(readFileSync(join(stateDir,markerName),"utf8"));
-    return info.version===1 && typeof info.started==="string" && processStart(info.pid)===info.started;
+    const info=JSON.parse(readFileSync(join(stateDir,name),"utf8"));
+    return info.version===1 && (expectedPid===null || info.pid===expectedPid) && typeof info.started==="string" && processStart(info.pid)===info.started;
   } catch { return false; }
 }
 
@@ -88,8 +88,14 @@ export function installBoundFollowupPolicy(TaskManager,stateDir) {
     return beforeRoute.call(this,taskId,rows,role,...rest);
   };
   policies.add(TaskManager.prototype);
+  publishNativePolicy(stateDir,markerName);
+}
+
+export function publishNativePolicy(stateDir,name) {
+  const start=processStart(process.pid);
+  if (!start) throw Error("Native policy requires a dedicated Linux host");
   mkdirSync(stateDir,{recursive:true,mode:0o700});
-  const pending=join(stateDir,markerName+"."+process.pid);
+  const pending=join(stateDir,name+"."+process.pid);
   writeFileSync(pending,JSON.stringify({version:1,pid:process.pid,started:start}),{mode:0o600,flag:"wx"});
-  renameSync(pending,join(stateDir,markerName));
+  renameSync(pending,join(stateDir,name));
 }

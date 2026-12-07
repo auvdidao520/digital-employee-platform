@@ -492,6 +492,39 @@ ${escape(instruction)}</textarea></div>
   </section>`);
 }
 
+function stopHref(anchor,back) {
+  const params=new URLSearchParams({anchor});
+  if(back)params.set(back.name,back.value);
+  return "/tasks/stop?"+params;
+}
+
+const stopStateText={
+  idle:"已核对原实例、原工单和当前轮次。确认后才请求撤回。",
+  requested:"已提交请求，原实例尚未确认停止。",
+  stopped:"原实例已确认：撤回请求已停止原工单。",
+  "observed-stopped":"原实例已停止；无法归因于此次网页请求。",
+  "already-ended":"原工单已结束，没有执行停止；已记录报告保留。",
+  "wrong-round":"原工单已进入其他轮次，未执行停止。",
+  "additional-inputs":"同轮还有其他请求，未执行停止。",
+  "binding-changed":"原实例绑定已变化，未执行停止。",
+  unsupported:"原实例没有启用受约束的撤回，不能从网页发起。",
+  missing:"工单不存在或不可访问。",
+  "not-observed":"原实例还没有可核对的原工单，不能发起撤回。",
+  unavailable:"暂时无法核实撤回状态，不能据此判断已停止。"
+};
+
+export function taskStopPage(principal,{anchor,back,state,detailHref}) {
+  return workspacePage(principal,"/tasks","原工单撤回",`<section class="panel">
+    <p role="status">${stopStateText[state] ?? stopStateText.unavailable}</p>
+    ${state==="idle" ? `<form method="post" action="/tasks/stop/request" class="dispatch-compose">
+      <input type="hidden" name="anchor" value="${escape(anchor)}">${taskBackField(back)}
+      <button class="btn" type="submit">确认撤回原工单</button></form>` : ""}
+    ${["requested","unavailable","not-observed"].includes(state) ?
+      `<p><a class="conversation-link" href="${escape(stopHref(anchor,back))}">核对撤回状态</a></p>` : ""}
+    <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
+  </section>`);
+}
+
 export function taskArtifactsPage(principal, anchor, data, back, detailHref) {
   const contents=data.state==="missing" ? '<p class="empty-state">交付文件不存在、已失效或不可访问。</p>'
     : data.state!=="ready" ? `<p class="error" role="alert">暂时无法核实原实例中的交付文件。</p>
@@ -541,7 +574,7 @@ ${escape(edit?.note ?? "")}</textarea></div>
   </section>`;
 }
 
-export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null, back = null) {
+export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null, back = null, canCheckStop=false) {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
     : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
     : `${dispatchDetails(record)}
@@ -551,6 +584,7 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
       </details>
       ${declaredArtifacts(record.report).length ? `<p><a class="conversation-link" href="${escape(artifactHref(record.anchor,back))}">查看交付文件</a></p>` : ""}
       <p><a class="conversation-link" href="${escape(workFollowupHref(record.anchor,back))}">追问原员工</a></p>` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
+        ${record.terminalState==="stopped" ? '<p class="list-note">原实例已确认停止。此状态不是平台发出的撤回回执。</p>' : ""}
         ${notice ? `<p role="status">${escape(notice)}</p>` : ""}
         ${record.accepted ? `<form method="post" action="/tasks/refresh-report">
           <input type="hidden" name="anchor" value="${escape(record.anchor)}">
@@ -559,6 +593,7 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
         </form>` : ""}`}`;
   return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
     ${contents}${ownerReviewPanel(record, reviewEdit, back)}
+    ${canCheckStop && record?.accepted ? `<p><a class="conversation-link" href="${escape(stopHref(record.anchor,back))}">核对或撤回原工单</a></p>` : ""}
     ${back ? `<p><a class="conversation-link" href="${escape(back.href)}">${escape(back.label)}</a></p>` : ""}
     <a class="conversation-link" href="/tasks">返回任务看板</a>
   </section>`);

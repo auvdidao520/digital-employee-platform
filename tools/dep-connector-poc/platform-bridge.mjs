@@ -1,3 +1,4 @@
+import { readBoundStopStatus,registerBoundStop,stopMarker } from "./bound-stop-policy.mjs";
 import { nativePolicyReady, recordRouteGuard } from "./bound-followup-policy.mjs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
@@ -35,7 +36,7 @@ const eventIdFor = (key,n=0) => "dep-task-" + key + (n ? "-q"+n : "-a1");
 const followupNumber = value => Number.isInteger(value) && value>0 && value<=50;
 const nativeTaskId = value => typeof value==="string" && /^t[1-9][0-9]{0,6}(?![\s\S])/.test(value);
 const nativeSequence = value => Number.isSafeInteger(value) && value>0;
-let latestRound;
+let latestRound, stoppableTask;
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
 function authorized(request) {
   const a = Buffer.from(request.headers.authorization || "");
@@ -200,6 +201,34 @@ const bridge=createServer(async (request, response) => {
       if (attachment) ensureTextAttachment(queue, key, attachment);
       return send(response, 202, { queued: true, binding, key,
         ...(attachment ? { attachmentDigest: attachment.digest } : {}) });
+    }
+    const stop=/^\/work-order-stop\/([^/]+)$/.exec(route);
+    if(stop && eventKey.test(stop[1]) && ["GET","POST"].includes(request.method)){
+      const key=stop[1];
+      if (!nativePolicyReady(queue,stopMarker)) return send(response,412,{error:"Bound stop capability unavailable"});
+      if (request.method==="POST") {
+        let input;
+        try{input=await readInput(request);}
+        catch(error){
+          if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+          return send(response,400,{error:"Invalid stop request"});
+        }
+        if(!isObject(input) || Object.keys(input).length) return send(response,400,{error:"Stop target comes from the original work order"});
+      }
+      const saved=readBoundStopStatus(queue,key,binding);
+      if(saved) return send(response,200,{binding,key,state:saved});
+      stoppableTask ??= native.prepare(`
+        SELECT r.task_id AS taskId,r.round,r.ended_at_ms AS endedAt,r.outcome,t.round AS currentRound
+        FROM task_rounds r JOIN tasks t ON t.id=r.task_id WHERE r.origin_source='dep' AND r.origin_event=? LIMIT 2
+      `);
+      const rows=stoppableTask.all(eventIdFor(key));
+      if(rows.length!==1) return send(response,404,{error:"Original native task not identified"});
+      const [slot]=rows;
+      if(slot.currentRound!==slot.round) return send(response,200,{binding,key,state:"wrong-round"});
+      if(slot.endedAt!==null) return send(response,200,{binding,key,state:slot.outcome==="stopped"?"observed-stopped":"already-ended"});
+      if(request.method==="GET") return send(response,200,{binding,key,state:"idle"});
+      if(!registerBoundStop(queue,{key,binding,taskId:slot.taskId,round:slot.round})) return send(response,409,{error:"Conflicting original stop"});
+      return send(response,200,{binding,key,state:"requested"});
     }
     const followup = /^\/work-order-followups\/([^/]+)(?:\/([1-9][0-9]?))?$/.exec(route);
     if (followup && eventKey.test(followup[1])) {

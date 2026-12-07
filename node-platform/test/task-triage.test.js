@@ -34,7 +34,7 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
       reads.push(key);
       if (reportMode === "timeout") return;
       const result = reportMode === "terminal" ? {state:"ended-without-result"} :
-        {state:"result",taskId:"t2",round:1,reportId:1,summary:"recovered",draft:"synthetic"};
+        reportMode === "stopped" ? {state:"stopped"} : {state:"result",taskId:"t2",round:1,reportId:1,summary:"recovered",draft:"synthetic"};
       return response.writeHead(200,{"Content-Type":"application/json"}).end(
         JSON.stringify({key,result,binding:owner.approval.expectedBinding}));
     }
@@ -127,8 +127,12 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
   failObservationWrite=false;
   assert.match(await refreshAndRead(),/该轮任务/);
   assert.match(await statePage(),/My unconfirmed.*原实例已结束/s);
+  reportMode="stopped";
+  const stopped=await refreshAndRead();
+  assert.match(stopped,/原实例已确认停止。此状态不是平台发出的撤回回执/);
+  assert.match(await statePage(),/My unconfirmed.*原实例已确认停止/s);
   reportMode="final";
   assert.match(await refreshAndRead(),/recovered/);
   assert.doesNotMatch(await statePage(),/My unconfirmed/);
-  assert.deepEqual(reads,Array(4).fill(unknown.proof.attemptKey));
+  assert.deepEqual(reads,Array(5).fill(unknown.proof.attemptKey));
 });

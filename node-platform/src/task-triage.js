@@ -1,11 +1,12 @@
 const observations = new Map([
   ["handed-back", "原实例确认退回任务"],
+  ["stopped", "原实例已确认停止"],
   ["ended-without-result", "原实例已结束，未给出成功报告"]
 ]);
 
 export const triageFilters = new Map([
   ["all", "全部待处理"], ["unconfirmed", "接收未确认"],
-  ["target-unavailable", "原实例不可用"], ["ended", "原实例已退回或无结果"]
+  ["target-unavailable", "原实例不可用"], ["ended", "原实例已停止、退回或无结果"]
 ]);
 
 export function triageHref(filter = "all") {
@@ -22,6 +23,17 @@ export const taskTriageMigration = `
     state TEXT NOT NULL CHECK (state IN ('handed-back', 'ended-without-result')),
     observed_at INTEGER NOT NULL
   ) STRICT;
+`;
+
+export const terminalStopMigration = `
+  ALTER TABLE dispatch_terminal_observations RENAME TO prior_terminal_observations;
+  CREATE TABLE dispatch_terminal_observations (
+    intent_id INTEGER PRIMARY KEY REFERENCES dispatch_acceptances(intent_id),
+    state TEXT NOT NULL CHECK (state IN ('handed-back', 'ended-without-result', 'stopped')),
+    observed_at INTEGER NOT NULL
+  ) STRICT;
+  INSERT INTO dispatch_terminal_observations SELECT intent_id,state,observed_at FROM prior_terminal_observations;
+  DROP TABLE prior_terminal_observations;
 `;
 
 export function taskTriageStore(db, transaction, findIntent) {

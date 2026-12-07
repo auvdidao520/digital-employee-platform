@@ -1,7 +1,7 @@
 import { workFollowupsMigration, workFollowupsStore } from "./work-followups.js";
 import { dailyScheduleMigration, dailyScheduleStore } from "./daily-schedules.js";
 import { leaderSummaryStore } from "./leader-summary.js";
-import { taskTriageMigration, taskTriageStore } from "./task-triage.js";
+import { taskTriageMigration, taskTriageStore, terminalStopMigration } from "./task-triage.js";
 import { conversationHistoryMigration, conversationHistoryStore } from "./conversation-history.js";
 import { employeeEvidenceStore } from "./employee-evidence.js";
 import { recordExportStore } from "./record-export.js";
@@ -64,7 +64,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
