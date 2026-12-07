@@ -788,6 +788,12 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.equal((await retry(cookies[0], pendingAnchor)).status, 403);
   assert.equal(forwarded.length, 3);
 
+  const exported = await app.http("/exports", { method: "POST", cookie: cookies[0] });
+  assert.equal(exported.status,200);
+  const publicIndex = await exported.text();
+  assert.doesNotMatch(publicIndex,/摘录|合成文档|保留正文/);
+  assert.match(publicIndex,/dispatch-/);
+
   await t.test("附件随派工入队，回执必须匹配；隔离 Connector 可读取原始字节", async () => {
     await app.stop();
     setApproval(approval);
@@ -1391,13 +1397,15 @@ test("导出仅包含当前空间可见索引，不携带附件内容、报告�
     assert.match(response.headers.get("Content-Disposition"),/attachment; filename=/);
     assert.equal(response.headers.get("Cache-Control"),"no-store");
     const raw=await response.text();
-    assert.doesNotMatch(raw,/raw worker|private instruction|hidden-file|hidden-bridge|hidden attachment|31001/);
+    assert.doesNotMatch(raw,/raw worker|private instruction|hidden-file|hidden-bridge|hidden attachment|31001|甲方结果|乙方结果/);
     const {version,generatedAt,records}=JSON.parse(raw);
     assert.equal(version,1);
     assert.ok(new Date(generatedAt).getTime()>0);
     if(index===2) { assert.deepEqual(records,[]);continue; }
     assert.equal(records.length,1);
-    assert.equal(records[0].title,index===0?"甲方结果":"乙方结果");
+    assert.equal(records[0].employee,index===0?"甲方员工":"乙方员工");
+    assert.equal(Object.hasOwn(records[0],"title"),false);
+    assert.match(records[0].reference,/^dispatch-/);
     assert.equal(records[0].status,"reported");
     assert.equal(records[0].hasAttachment,true);
     assert.equal(records[0].reportAvailable,true);

@@ -4,9 +4,9 @@ export const recordExportLimit = 2_000;
 
 export function recordExportStore(db) {
   const rows = db.prepare(`
-    SELECT i.title, m.name AS employee, k.anchor, a.intent_id IS NOT NULL AS accepted,
+    SELECT m.name AS employee, k.anchor, a.intent_id IS NOT NULL AS accepted,
            d.intent_id IS NOT NULL AS reserved, r.intent_id IS NOT NULL AS hasReport,
-           f.intent_id IS NOT NULL AS hasAttachment, v.decision, v.reason, v.reviewed_at AS reviewedAt
+           f.intent_id IS NOT NULL AS hasAttachment, v.decision, v.reviewed_at AS reviewedAt
     FROM dispatch_intents i
     JOIN dispatch_public_anchors k ON k.intent_id=i.id
     JOIN team_members m ON m.id=i.member_id AND m.space_id=i.space_id
@@ -23,13 +23,13 @@ export function recordExportStore(db) {
     const records = results.map(row => {
       const afterDraft = row.accepted || row.reserved;
       return {
-        title: row.title,
+        reference: row.anchor,
         employee: row.employee,
         status: afterDraft ? dispatchState(row) : "draft",
         source: afterDraft ? "/tasks/detail?anchor=" + row.anchor : "/tasks",
         reportAvailable: Boolean(row.hasReport),
         hasAttachment: Boolean(row.hasAttachment),
-        review: row.decision ? { decision: row.decision, reason: row.reason, reviewedAt: row.reviewedAt } : null
+        review: row.decision ? { decision: row.decision, reviewedAt: row.reviewedAt } : null
       };
     });
     return { state:"ready", value: { version:1, generatedAt, records } };

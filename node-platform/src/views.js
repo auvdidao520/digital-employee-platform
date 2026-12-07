@@ -114,7 +114,7 @@ const teamMemberStatus = ({ dispatchEligible, role, bindingState }) => {
 export function recordExportPage(principal, error = "") {
   return workspacePage(principal, "/space", "导出个人记录", `<section class="panel">
     <h2>导出会话与任务索引</h2>
-    <p>JSON 文件仅包含本空间的任务标题、负责员工、已确认状态和验收记录。不包含报告正文、附件、凭据或实例地址。</p>
+    <p>JSON 文件仅包含本空间的任务公开编号、负责员工、已确认状态及验收结论。不包含标题、指令、报告正文、验收理由、附件或实例配置。</p>
     ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
     <form method="post" action="/exports">
       <button class="btn" type="submit">下载个人记录</button>
