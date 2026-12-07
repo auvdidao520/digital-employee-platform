@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { positiveSafeInteger } from "./vika-identifiers.js";
 
 export const dispatchMigration = `
   DROP INDEX team_members_space;
@@ -20,7 +21,6 @@ export const dispatchMigration = `
 `;
 
 const requestIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\s\S])/;
-const isPositiveId = value => Number.isSafeInteger(value) && value > 0;
 const isText = (value, max) => typeof value === "string" && value.length <= max && value.trim().length > 0;
 
 function toIntent(row) {
@@ -47,16 +47,17 @@ export function dispatchIntentStore(db, transaction) {
     SELECT d.title, m.name AS assignee
     FROM dispatch_intents d JOIN team_members m ON m.space_id = d.space_id AND m.id = d.member_id
     WHERE d.space_id = ?
+      AND NOT EXISTS (SELECT 1 FROM dispatch_acceptances a WHERE a.intent_id = d.id)
     ORDER BY d.id DESC
     LIMIT 50
   `);
   return {
     dispatchDraftsForSpace(spaceId) {
-      if (!isPositiveId(spaceId)) return [];
+      if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
     },
     recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }) {
-      if (!isPositiveId(spaceId) || !isPositiveId(memberId) ||
+      if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(memberId) ||
           typeof requestId !== "string" || !requestIdPattern.test(requestId) ||
           !isText(title, 200) || !isText(instruction, 6000)) throw new TypeError("无效的派工草稿");
       return transaction(() => {
@@ -72,7 +73,7 @@ export function dispatchIntentStore(db, transaction) {
       });
     },
     dispatchIntentForSpace(spaceId, id) {
-      if (!isPositiveId(spaceId) || !isPositiveId(id)) return null;
+      if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(id)) return null;
       return toIntent(byId.get(spaceId, id));
     }
   };

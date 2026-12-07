@@ -271,7 +271,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -341,6 +341,17 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
   assert.doesNotMatch(html, /甲方草稿_01|乙方|私有执行指令|fixture-a/);
   assert.equal(html.includes(newest.attemptKey), false);
   assert.equal(html.includes(newest.requestId), false);
+  const receipts = openStore(file);
+  try {
+    assert.equal(receipts.recordDispatchAcceptance(1, {
+      intentId: newest.id, bindingGeneration: newest.bindingGeneration,
+      attemptKey: newest.attemptKey, bridgeBinding: randomUUID()
+    }), "recorded");
+  } finally { receipts.close(); }
+  const pendingOnly = await (await getTasks(cookieA)).text();
+  assert.doesNotMatch(pendingOnly, /最新草稿/);
+  assert.match(pendingOnly, /甲方草稿_01/);
+
   const own = await (await getTasks(cookieB)).text();
   assert.match(own, /仅乙方可见.*乙方员工.*未发送/s);
   assert.doesNotMatch(own, /甲方|私有执行指令/);

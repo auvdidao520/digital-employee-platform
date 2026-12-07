@@ -1,0 +1,79 @@
+import { validBridgeBinding, validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
+
+export const dispatchResultMigration = `
+  CREATE TABLE dispatch_acceptances (
+    intent_id INTEGER PRIMARY KEY REFERENCES dispatch_intents(id),
+    bridge_binding TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE dispatch_results (
+    intent_id INTEGER PRIMARY KEY REFERENCES dispatch_acceptances(intent_id),
+    task_id TEXT NOT NULL,
+    round INTEGER NOT NULL CHECK (round > 0),
+    report_id INTEGER NOT NULL CHECK (report_id > 0),
+    summary TEXT NOT NULL,
+    draft TEXT NOT NULL
+  ) STRICT;
+`;
+
+function completeReport(report) {
+  return report?.state === "result" && validNativeTaskId(report.taskId) &&
+    positiveSafeInteger(report.round) && positiveSafeInteger(report.reportId) &&
+    typeof report.summary === "string" && typeof report.draft === "string" &&
+    Buffer.byteLength(report.summary) + Buffer.byteLength(report.draft) <= 512 * 1024 &&
+    Boolean(report.summary.trim() || report.draft.trim());
+}
+
+// Internal evidence ledger. Call only after verifying the bridge response for
+// the original attempt; a queued receipt or final report is not user delivery.
+export function dispatchResultStore(db, transaction, findIntent) {
+  const acceptance = db.prepare("SELECT bridge_binding AS bridgeBinding FROM dispatch_acceptances WHERE intent_id = ?");
+  const insertAcceptance = db.prepare("INSERT INTO dispatch_acceptances VALUES (?, ?)");
+  const columns = "r.task_id AS taskId, r.round, r.report_id AS reportId, r.summary, r.draft";
+  const read = db.prepare(`
+    SELECT ${columns} FROM dispatch_results r JOIN dispatch_intents i ON i.id = r.intent_id
+    WHERE i.space_id = ? AND i.id = ?
+  `);
+  const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
+
+  function boundIntent(spaceId, { intentId, bindingGeneration, attemptKey }) {
+    const intent = findIntent(spaceId, intentId);
+    if (!intent || intent.bindingGeneration !== bindingGeneration || intent.attemptKey !== attemptKey) return null;
+    return intent;
+  }
+
+  return {
+    recordDispatchAcceptance(spaceId, attempt) {
+      if (!validBridgeBinding(attempt?.bridgeBinding)) return "invalid-evidence";
+      return transaction(() => {
+        const intent = boundIntent(spaceId, attempt);
+        if (!intent) return "attempt-unavailable";
+        const previous = acceptance.get(intent.id);
+        if (previous) return previous.bridgeBinding === attempt.bridgeBinding ? "already-recorded" : "evidence-conflict";
+        insertAcceptance.run(intent.id, attempt.bridgeBinding);
+        return "recorded";
+      });
+    },
+    recordDispatchResult(spaceId, attempt, report) {
+      if (!validBridgeBinding(attempt?.bridgeBinding) || !completeReport(report)) return "invalid-evidence";
+      return transaction(() => {
+        const intent = boundIntent(spaceId, attempt);
+        if (!intent) return "attempt-unavailable";
+        const proof = acceptance.get(intent.id);
+        if (!proof) return "not-accepted";
+        if (proof.bridgeBinding !== attempt.bridgeBinding) return "evidence-conflict";
+        const previous = read.get(spaceId, intent.id);
+        if (previous) {
+          const same = Object.keys(previous).every(key => previous[key] === report[key]);
+          return same ? "already-recorded" : "evidence-conflict";
+        }
+        insertResult.run(intent.id, report.taskId, report.round, report.reportId, report.summary, report.draft);
+        return "recorded";
+      });
+    },
+    // The full report remains backend-private; the board never calls this.
+    dispatchResultForSpace(spaceId, intentId) {
+      if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(intentId)) return null;
+      return read.get(spaceId, intentId) ?? null;
+    }
+  };
+}
