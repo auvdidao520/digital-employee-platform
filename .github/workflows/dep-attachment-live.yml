@@ -1,0 +1,29 @@
+name: Disposable Vika attachment smoke
+on:
+  push:
+    branches: [ci/dep-attachment-vika-145]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned daemon dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read fixture through two isolated Vika processes
+        run: node tools/dep-connector-poc/test/attachment-live-smoke.mjs pinned-upstream/superagent
