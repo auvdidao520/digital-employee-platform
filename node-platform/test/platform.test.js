@@ -350,3 +350,37 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
   assert.equal((await app.http("/logout", { cookie: cookieA, method: "POST" })).status, 303);
   assert.equal((await getTasks(cookieA)).headers.get("Location"), "/login");
 });
+
+test("任务看板读取失败时保留导航并给出可重试提示", async t => {
+  const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
+  let failing = true;
+  const secret = "private fixture error details";
+  const logged = t.mock.method(console, "error", () => {});
+  const server = createPlatformServer({
+    principalForSession: () => session,
+    dispatchDraftsForSpace(spaceId) {
+      assert.equal(spaceId, session.spaceId);
+      if (failing) throw new Error(secret);
+      return [];
+    }
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const port = server.address().port;
+  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+  const load = () => fetch("http://127.0.0.1:" + port + "/tasks", { headers: { Cookie: cookie } });
+  const failed = await load();
+  assert.equal(failed.status, 500);
+  assert.equal(failed.headers.get("Cache-Control"), "no-store");
+  const errorHtml = await failed.text();
+  assert.match(errorHtml, /href="\/tasks" aria-current="page"/);
+  assert.match(errorHtml, /role="alert">暂时无法加载任务看板，请稍后刷新。/);
+  assert.equal(errorHtml.includes(secret), false);
+  assert.doesNotMatch(errorHtml, /目前没有派工草稿/);
+  assert.equal(logged.mock.callCount(), 1);
+
+  failing = false;
+  const recovered = await load();
+  assert.equal(recovered.status, 200);
+  assert.match(await recovered.text(), /目前没有派工草稿/);
+});
