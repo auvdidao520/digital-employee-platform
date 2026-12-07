@@ -44,7 +44,8 @@ export function leaderGoalStore(db,transaction) {
   function get(spaceId, id) {
     return validDispatchRequestId(id) ? scope.get(spaceId, id) : undefined;
   }
-  const evidence = db.prepare(`SELECT k.anchor,
+  const evidence = db.prepare(`SELECT k.anchor, r.task_id AS taskId, r.round, r.report_id AS reportId,
+      substr(r.summary,1,800) AS summary,
       CASE WHEN r.intent_id IS NOT NULL THEN 'reported' WHEN o.state IS NOT NULL THEN 'ended'
            WHEN a.intent_id IS NOT NULL THEN 'accepted' ELSE 'unconfirmed' END AS state
       FROM dispatch_intents i JOIN dispatch_public_anchors k ON k.intent_id=i.id
@@ -59,16 +60,22 @@ export function leaderGoalStore(db,transaction) {
     const { generation,bindingKey,port,expectedBinding } = step.target;
     return evidence.get(spaceId, step.requestId, step.employee, generation, bindingKey, port, expectedBinding);
   }
-  function planStatus(spaceId, plan) {
+  function planStatus(spaceId, plan, includeReports = false) {
     const verified = new Map(plan.map(step => [step.id, readEvidence(spaceId, step)]));
     return plan.map(step => {
       const actual = verified.get(step.id);
-      return actual ?? {state:step.dependsOn.every(id => verified.get(id)?.state === "reported") ? "ready" : "blocked"};
+      if (!actual) return {state:step.dependsOn.every(id => verified.get(id)?.state === "reported") ? "ready" : "blocked"};
+      const {state,anchor,taskId,round,reportId,summary} = actual;
+      const view = {state,anchor};
+      if (includeReports && state === "reported") {
+        view.report = {taskId,round,reportId,summary:summary.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g,"").trim()};
+      }
+      return view;
     });
   }
-  function view(spaceId, row) {
+  function view(spaceId, row, includeReports) {
     const records = row.approved ? JSON.parse(row.approved) : row.draft ? JSON.parse(row.draft).steps : [];
-    const statuses = row.approved === null ? [] : planStatus(spaceId, records);
+    const statuses = row.approved === null ? [] : planStatus(spaceId, records, includeReports);
     return {
       id: row.id, title: row.title, budget: row.budget, version: row.version,
       approved: row.approved !== null,
@@ -80,13 +87,21 @@ export function leaderGoalStore(db,transaction) {
     leaderGoalsForSpace(spaceId) {
       return recent.all(spaceId);
     },
-    leaderGoalForSpace(spaceId, id) {
+    leaderGoalForSpace(spaceId, id, { includeReports = false } = {}) {
       return transaction(() => {
         const row = get(spaceId, id);
-        return row ? view(spaceId,row) : null;
+        return row ? view(spaceId,row,includeReports) : null;
       }, "read");
     },
     // Callers must authenticate the owner or the current leader binding before calling.
+    leaderStepForReports(spaceId,id,stepId) {
+      return transaction(() => {
+        const goal = get(spaceId,id);
+        if (!goal?.approved) return null;
+        const step = JSON.parse(goal.approved).find(step=>step.id===stepId);
+        return step ? readEvidence(spaceId,step) : null;
+      }, "read");
+    },
     leaderStepForExecution(spaceId,id,stepId) {
       return transaction(() => {
         const goal = get(spaceId,id);

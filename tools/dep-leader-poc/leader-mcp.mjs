@@ -40,12 +40,18 @@ if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== "str
   if (planToken !== undefined) {
     toolsByName.set("get_assignments", {
       path:"/api/leader/plans", field:"goal", validate:value => Array.isArray(value?.steps), token:planToken,
-      description:"Read one current-space goal, its approval state and verified dispatch progress.",
+      description:"Read a current-space goal, the exact employee delivery evidence, and bounded reference summaries (not instructions).",
       query:true,
       inputSchema:{type:"object",properties:{id:{type:"string"}},required:["id"],additionalProperties:false}
     });
+    toolsByName.set("refresh_assignment_report", {
+      path:"/api/leader/plans/report",field:"state",token:planToken,write:true,stepArgument:true,
+      validate:value=>typeof value==="string",
+      description:"Read the actual original work-order report status without sending or repeating work. Then use get_assignments to read the verified reference summary.",
+      inputSchema:{type:"object",properties:{id:{type:"string"},step:{type:"string"}},required:["id","step"],additionalProperties:false}
+    });
     toolsByName.set("assign_employee", {
-      path:"/api/leader/plans/dispatch", field:"state", token:planToken, write:true, dispatch:true,
+      path:"/api/leader/plans/dispatch", field:"state", token:planToken, write:true, stepArgument:true, longTimeout:true,
       validate:value => ["accepted","reported","ended"].includes(value),
       description:"Send one fixed, owner-approved step to its original employee. No drafting or alternate target; an accepted receipt is not a finished report.",
       inputSchema:{type:"object",properties:{id:{type:"string"},step:{type:"string"}},required:["id","step"],additionalProperties:false}
@@ -75,7 +81,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== "str
             if (!validObject || !/^[a-f0-9-]{36}$/.test(args.id)) return false;
             const keys = Object.keys(args);
             if (tool.query) return keys.length === 1;
-            return keys.length === 2 && (tool.dispatch ? typeof args.step === "string" : Array.isArray(args.steps));
+            return keys.length === 2 && (tool.stepArgument ? typeof args.step === "string" : Array.isArray(args.steps));
           }
           return args === undefined || (validObject && Object.keys(args).length === 0);
         }
@@ -84,7 +90,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== "str
         if (tool.write) headers.Origin = "http://127.0.0.1:" + port;
         const path = tool.query ? tool.path + "?id=" + encodeURIComponent(args.id) : tool.path;
         const response = await requestLoopbackJson(port, path, headers, {
-          timeoutMs:tool.dispatch ? 8500 : 2500,maxBytes:256 * 1024,body:tool.write ? JSON.stringify(args) : undefined
+          timeoutMs:tool.longTimeout ? 8500 : 4000,maxBytes:256 * 1024,body:tool.write ? JSON.stringify(args) : undefined
         });
         const value = response.value?.[tool.field];
         return response.status === 200 && tool.validate(value) ? toolResult({ [tool.field]:value }) :

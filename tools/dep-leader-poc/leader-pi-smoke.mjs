@@ -34,11 +34,21 @@ for (const [owner,role,name,binding] of [
 const token = randomBytes(32).toString("base64url");
 const planToken = randomBytes(32).toString("base64url");
 const sentOrders=[];
+const readyReports=new Map();
 const worker=createServer(async(request,response)=>{
+  const binding=request.headers["x-dep-binding"];
+  if (request.method==="GET" && request.url.startsWith("/work-order-results/")) {
+    const key=decodeURIComponent(request.url.slice("/work-order-results/".length));
+    const record=readyReports.get(key);
+    assert.equal(record?.binding,binding);
+    response.writeHead(200,{"Content-Type":"application/json"});
+    response.end(JSON.stringify({key,binding,result:record.result}));
+    return;
+  }
   assert.equal(request.url,"/work-orders");
   let bytes="";for await(const chunk of request)bytes+=chunk;
   const order=JSON.parse(bytes);
-  sentOrders.push(order);
+  sentOrders.push({...order,binding});
   response.writeHead(202,{"Content-Type":"application/json"});
   response.end(JSON.stringify({key:order.key,binding:request.headers["x-dep-binding"],queued:true}));
 });
@@ -80,7 +90,11 @@ const model=createServer(async(request,response)=>{
     ],
     3:[["assign_employee",{id:goal.id,step:"collect"}]],
     5:[["get_assignments",{id:goal.id}],["assign_employee",{id:goal.id,step:"report"}],
-      ["assign_employee",{id:goal.id,step:"collect"}]]
+      ["assign_employee",{id:goal.id,step:"collect"}]],
+    7:[["refresh_assignment_report",{id:goal.id,step:"collect"}]],
+    9:[["get_assignments",{id:goal.id}],["assign_employee",{id:goal.id,step:"report"}]],
+    11:[["refresh_assignment_report",{id:goal.id,step:"report"}]],
+    13:[["get_assignments",{id:goal.id}]]
   };
   const calls=scenarios[turn]?.map(([name,args],index)=>({
     index,id:"fixture-"+turn+"-"+index,type:"function",
@@ -153,7 +167,30 @@ try{
   assert.deepEqual(sentOrders.map(order=>order.text),[step.text]);
   const final=store.leaderGoalForSpace(1,goal.id);
   assert.deepEqual(final.steps.map(item=>item.state),["accepted","blocked"]);
-  console.log("Pinned Vika PiAgent listed goals, proposed a draft, could not dispatch before owner approval, dispatched one original step, and could not bypass its dependent report gate.");
+  function provide(index,summary) {
+    const order=sentOrders[index];
+    readyReports.set(order.key,{binding:order.binding,result:{
+      state:"result",taskId:"t"+(index+1),round:1,reportId:index+1,summary,
+      draft:"PRIVATE RAW fixture report text "+index
+    }});
+  }
+  provide(0,"Verified worker-one evidence");
+  await turn(4,"Read the original first work-order result.");
+  assert.equal(store.leaderGoalForSpace(1,goal.id).steps[0].state,"reported");
+  await turn(5,"Check verified context and advance the dependent step.");
+  assert.deepEqual(sentOrders.map(order=>order.text),[step.text,dependent.text]);
+  assert.equal(sentOrders[1].binding,otherApproved.expectedBinding);
+  assert.match(JSON.stringify(history[9].messages),/Verified worker-one evidence/);
+  provide(1,"Verified worker-two delivery");
+  await turn(6,"Read the original second work-order result.");
+  await turn(7,"Retrieve verified assignment summaries.");
+  assert.equal(history.length,14);
+  assert.deepEqual(errors,[]);
+  const verified=JSON.stringify(history[13].messages.filter(message=>message.role==="tool"));
+  assert.match(verified,/Verified worker-one evidence/);
+  assert.match(verified,/Verified worker-two delivery/);
+  assert.doesNotMatch(verified,/PRIVATE RAW|worker-three"|expectedBinding/);
+  console.log("Pinned Vika PiAgent planned, could not act before owner approval, enforced a real report dependency, then received both original workers' verified summaries without raw report bodies.");
 } finally{
   if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
   await agent?.stop();

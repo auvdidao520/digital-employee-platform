@@ -20,11 +20,17 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
     ["bravo","leader","Leader B","leader-b"],["bravo","employee","Private B","worker-b"],
     ["alpha","employee","Second A","worker-a2"]
   ]) assert.ok(store.registerMember(username,role,name,key));
-  const ledgers = new Map(), sent = [];
+  const ledgers = new Map(), sent = [], reports = new Map();
   const bridge = createServer(async (req,res) => {
     const binding = req.headers["x-dep-binding"];
-    assert.equal(req.url,"/work-orders");
     assert.ok(ledgers.has(binding));
+    if (req.method==="GET" && req.url.startsWith("/work-order-results/")) {
+      const key=decodeURIComponent(req.url.slice("/work-order-results/".length));
+      const found=reports.get(key);
+      assert.equal(found?.binding,binding);
+      return res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({key,binding,result:found.result}));
+    }
+    assert.equal(req.url,"/work-orders");
     let data = "";
     for await (const chunk of req) data += chunk;
     const payload = JSON.parse(data);
@@ -128,10 +134,14 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
   const path = "/tasks/detail?anchor="+state.steps[0].anchor+"&leaderGoal="+id;
   assert.match(await (await browser(path)).text(),/返回派工计划/);
   assert.equal((await browser(path,right)).status,404);
-  const [rawId] = sent[0].key.split("-");
-  assert.equal(store.recordDispatchResult(1,{
-    intentId:Number(rawId),bindingGeneration:1,attemptKey:sent[0].key,bridgeBinding:approvals[0].expectedBinding
-  },{state:"result",taskId:"t1",round:1,reportId:1,summary:"Verified",draft:"Fixture only"}),"recorded");
+  reports.set(sent[0].key,{binding:approvals[0].expectedBinding,
+    result:{state:"result",taskId:"t1",round:1,reportId:1,summary:"Verified first report",draft:"Fixture only"}});
+  assert.equal((await tools(api+"/report",planB,{id,step:"proof"})).status,404);
+  assert.equal((await tools(api+"/report",readOnly,{id,step:"proof"})).status,401);
+  assert.deepEqual(await (await tools(api+"/report",planA,{id,step:"proof"})).json(),{state:"reported"});
+  const verified=(await (await tools(api+"?id="+id,planA)).json()).goal;
+  assert.deepEqual(verified.steps[0].report,{taskId:"t1",round:1,reportId:1,summary:"Verified first report"});
+  assert.equal(verified.steps[1].state,"ready");
   assert.deepEqual(await (await tools(api+"/dispatch",planA,{id,step:"report"})).json(),{state:"accepted"});
   assert.equal((await browser(plans+"/dispatch",left,{id,step:"report"})).status,303);
   assert.equal(sent.length,3);
