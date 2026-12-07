@@ -1,14 +1,18 @@
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { passwordRecord, validCredentials } from "./auth.js";
+import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { createPlatformServer } from "./server.js";
 import { openStore } from "./store.js";
 
 const defaultDatabase = fileURLToPath(new URL("../data/platform.sqlite", import.meta.url));
 const legacyDatabase = fileURLToPath(new URL("../../data/dep.db", import.meta.url));
 const filename = resolve(process.env.DEP_NODE_DB || defaultDatabase);
-const [command, username, displayName, ...extra] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
+
+function validDisplayName(value) {
+  return Boolean(value?.trim()) && [...value].length <= 60 && !/\p{Cc}/u.test(value);
+}
 
 async function readPassword() {
   let bytes = 0;
@@ -24,9 +28,26 @@ async function readPassword() {
 async function run() {
   process.umask(0o077);
   if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
+  if (command === "register-member") {
+    const [owner, role, name, binding, ...extra] = args;
+    if (!owner || !validUsername(owner) || !["leader", "employee"].includes(role) ||
+        !validDisplayName(name) || !binding || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(binding) || extra.length) {
+      throw new Error("用法：npm run member:add -- <账号> <leader|employee> <名称> <实例标识>");
+    }
+    const store = openStore(filename);
+    try {
+      if (!store.registerMember(owner, role, name.trim(), binding)) {
+        throw new Error("登记失败：账号不存在、实例标识已占用，或空间已有领导");
+      }
+    } finally {
+      store.close();
+    }
+    console.log("已登记成员，实例待验证");
+    return;
+  }
   if (command === "create-account") {
-    if (!username || !displayName?.trim() || [...displayName].length > 60 ||
-        /\p{Cc}/u.test(displayName) || extra.length) {
+    const [username, displayName, ...extra] = args;
+    if (!username || !validDisplayName(displayName) || extra.length) {
       throw new Error("用法：npm run account:add -- <账号> <姓名>，通过标准输入提供密码");
     }
     if (process.stdin.isTTY) throw new Error("请通过标准输入提供密码，参见 node-platform/README.md");

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
-import { loginPage, spacePage } from "./views.js";
+import { loginPage, spacePage, teamPage } from "./views.js";
 
 const stylesheet = readFileSync(new URL("./style.css", import.meta.url));
 class RequestError extends Error {
@@ -122,6 +122,8 @@ export function createPlatformServer(store) {
     ["/style.css", { GET: ({ response }) => send(response, 200, "text/css; charset=utf-8", stylesheet) }],
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
+    ["/team", { GET: requireSession(({ response, principal }) =>
+      html(response, 200, teamPage(store.membersForSpace(principal.spaceId)))) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
     ["/api/space", { GET: requireSession(({ response, principal }) =>

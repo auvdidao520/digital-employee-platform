@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/main.js",
     "account:add": "node src/main.js create-account",
+    "member:add": "node src/main.js register-member",
     "test": "node --test"
   }
 }
