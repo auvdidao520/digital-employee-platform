@@ -65,7 +65,7 @@ export function dispatchIntentStore(db, transaction) {
   const bindings = db.prepare(`
     SELECT m.id AS memberId, m.name, b.generation, b.binding_key AS bindingKey
     FROM team_members m JOIN vika_bindings b ON b.member_id = m.id
-    WHERE m.space_id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
+    WHERE m.space_id = ? AND m.role = ? AND b.state = 'pending_verification'
     ORDER BY m.id
   `);
   const destination = db.prepare(`
@@ -96,7 +96,8 @@ export function dispatchIntentStore(db, transaction) {
     LIMIT 50
   `);
   return {
-    dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
+    dispatchBindingsForSpace: spaceId => bindings.all(spaceId, "employee"),
+    leaderBindingForSpace: spaceId => bindings.get(spaceId, "leader") ?? null,
     reservedDispatchForAnchor(spaceId, anchor) {
       const record = reservedByAnchor.get(spaceId, anchor);
       return record ? { ...toIntent(byId.get(spaceId, record.id)), assignee: record.assignee,
@@ -118,7 +119,7 @@ export function dispatchIntentStore(db, transaction) {
           !isText(title, 200) || !isText(instruction, 6000)) throw new TypeError("无效的派工草稿");
       return transaction(() => {
         if (approval && (approval.spaceId !== spaceId || approval.memberId !== memberId ||
-            !bindings.all(spaceId).some(row => row.memberId === memberId &&
+            !bindings.all(spaceId, "employee").some(row => row.memberId === memberId &&
               row.generation === approval.generation && row.bindingKey === approval.bindingKey))) {
           return { state: "target-unavailable" };
         }

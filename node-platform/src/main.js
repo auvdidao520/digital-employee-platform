@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { readDispatchApprovals } from "./dispatch-approvals.js";
 import { createPlatformServer } from "./server.js";
+import { readLeaderAccess } from "./leader-readonly.js";
 import { readKnowledgeAccess } from "./private-knowledge.js";
 import { openStore, readMemberBinding, readTeamAdminAudit } from "./store.js";
 import { validEmployeeQuota } from "./team-expansion.js";
@@ -165,8 +166,9 @@ async function run() {
   if (!/^\d{1,5}$/.test(configuredPort) || port > 65535) throw new Error("DEP_NODE_PORT 必须是有效端口");
   const approvals = readDispatchApprovals(process.env.DEP_NODE_DISPATCH_APPROVALS);
   const knowledge = readKnowledgeAccess(process.env.DEP_NODE_KNOWLEDGE_ACCESS);
+  const leaderAccess = readLeaderAccess(process.env.DEP_NODE_LEADER_ACCESS);
   const store = openStore(filename);
-  const server = createPlatformServer(store, approvals, knowledge);
+  const server = createPlatformServer(store, approvals, knowledge, leaderAccess);
   try {
     server.listen(port, "127.0.0.1");
     await once(server, "listening");
