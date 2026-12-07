@@ -3,7 +3,7 @@ import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachme
 import { dispatchAnchor } from "./dispatch-anchors.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
-import { readVikaRoundResult } from "./vika-work-order.js";
+import { readVikaArtifacts, readVikaRoundResult } from "./vika-work-order.js";
 import { dispatchTitle, submitVikaWorkOrder } from "./vika-submit-order.js";
 
 export function conversationDispatch(store, approvals) {
@@ -80,6 +80,19 @@ export function conversationDispatch(store, approvals) {
   }
 
   return {
+    async artifacts(spaceId, anchor, fileId) {
+      const intent=store.reservedDispatchForAnchor(spaceId,anchor);
+      if (!intent?.accepted) return {state:"missing"};
+      const report=store.dispatchResultForSpace(spaceId,intent.id);
+      if (!report) return {state:"missing"};
+      const pinned=store.dispatchReportDestination(spaceId,intent.id);
+      const approval=reportTarget(spaceId,intent,pinned);
+      if (!approval) return {state:"unavailable"};
+      const result=await readVikaArtifacts(approval,intent.attemptKey,report,fileId);
+      if (reportTarget(spaceId,intent,pinned)!==approval) return {state:"unavailable"};
+      if (result.state==="missing" && fileId===null) return {state:"ready",files:[]};
+      return result;
+    },
     async refreshReport(spaceId, anchor) {
       const intent = store.reservedDispatchForAnchor(spaceId, anchor);
       if (!intent?.accepted) return "not-found";

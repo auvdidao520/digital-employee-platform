@@ -1,3 +1,4 @@
+import { artifactIdPattern, checkedArtifactBytes, declaredArtifacts, validArtifactMetadata } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { requestVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
 import { validBridgeBinding, validNativeTaskId, positiveSafeInteger, validDispatchAttemptKey } from "./vika-identifiers.js";
 
@@ -10,12 +11,13 @@ const isObject = value => value !== null && typeof value === "object" && !Array.
 
 // Backend primitive only. Callers must load the config and attempt key
 // from the same authorized binding generation, never from browser input.
-async function readBoundAttempt(config, key, { route, acceptsPayload, timeoutMs }) {
+async function readBoundAttempt(config, key, { route, acceptsPayload, timeoutMs, suffix = "", missing = false }) {
   validateVikaBridgeConfig(config);
   if (!validDispatchAttemptKey(key)) throw new TypeError("无效的 Vika 派工编号");
-  const { status, value } = await requestVikaBridgeJson(config, route + encodeURIComponent(key), {
+  const { status, value } = await requestVikaBridgeJson(config, route + encodeURIComponent(key) + suffix, {
     expectedBinding: config.expectedBinding, timeoutMs, maxBytes: 512 * 1024
   });
+  if (missing && status === 404) return noResult("missing");
   if (status === 401 || status === 403) return noResult("authorization-failed");
   if (status === 409) return noResult("binding-mismatch");
   if (status !== 200 || !validBridgeBinding(value?.binding) || value.key !== key ||
@@ -62,4 +64,29 @@ export async function readVikaRoundResult(config, key, { timeoutMs = 2500 } = {}
     return noResult("unavailable");
   }
   return { state, taskId, round, reportId, summary, draft };
+}
+
+
+// Validate the native report identity in addition to the existing attempt and binding.
+export async function readVikaArtifacts(config, key, report, fileId, { timeoutMs = 2500 } = {}) {
+  if (fileId !== null && (typeof fileId !== "string" || !artifactIdPattern.test(fileId))) return { state:"missing" };
+  const expected = new Set(declaredArtifacts(report).map(file=>file.id));
+  if (!expected.size || (fileId!==null && !expected.has(fileId))) {
+    return fileId===null ? {state:"ready",files:[]} : {state:"missing"};
+  }
+  const response=await readBoundAttempt(config,key,{
+    route:"/work-order-artifacts/", timeoutMs, missing:true,
+    suffix:fileId === null ? "" : "/" + fileId,
+    acceptsPayload: value => isObject(value.report) && Array.isArray(value.files)
+  });
+  if (response.state!=="verified") return {state:response.state};
+  const { report:actual, files }=response.value;
+  if (actual.taskId!==report.taskId || actual.round!==report.round || actual.reportId!==report.reportId ||
+      files.length>(fileId === null ? 5 : 1) || new Set(files.map(file=>file?.id)).size!==files.length ||
+      !files.every(file=>validArtifactMetadata(file) && expected.has(file.id))) return {state:"unavailable"};
+  if (fileId === null) return {state:"ready",files:files.map(({id,name,size})=>({id,name,size}))};
+  const [file]=files;
+  if (!file || file.id!==fileId) return {state:"missing"};
+  const bytes=checkedArtifactBytes(file);
+  return bytes===null ? {state:"unavailable"} : {state:"ready",name:file.name,bytes};
 }
