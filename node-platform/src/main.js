@@ -1,3 +1,5 @@
+import { conversationDispatch } from "./conversation-dispatch.js";
+import { createScheduleRunner } from "./schedule-runner.js";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,7 +170,10 @@ async function run() {
   const knowledge = readKnowledgeAccess(process.env.DEP_NODE_KNOWLEDGE_ACCESS);
   const leaderAccess = readLeaderAccess(process.env.DEP_NODE_LEADER_ACCESS);
   const store = openStore(filename);
-  const server = createPlatformServer(store, approvals, knowledge, leaderAccess);
+  const schedulesEnabled=process.env.DEP_NODE_ENABLE_SCHEDULES==="1";
+  const dispatch=conversationDispatch(store,approvals);
+  const runner=schedulesEnabled ? createScheduleRunner(store,dispatch) : null;
+  const server=createPlatformServer(store,approvals,knowledge,leaderAccess,{dispatch,schedulesEnabled});
   try {
     server.listen(port, "127.0.0.1");
     await once(server, "listening");
@@ -177,7 +182,17 @@ async function run() {
     throw error;
   }
 
-  server.once("close", () => store.close());
+  let active;
+  function scheduleTick() {
+    if (!active) active=runner.step().catch(error=>console.error("定时派工循环暂时不可用",error))
+      .finally(()=>{active=null;});
+  }
+  const timer=runner ? setInterval(scheduleTick,1000).unref() : null;
+  server.once("close", () => {
+    if (timer) clearInterval(timer);
+    if (active) void active.finally(()=>store.close());
+    else store.close();
+  });
   process.once("SIGINT", () => server.close());
   process.once("SIGTERM", () => server.close());
   console.log("数字员工平台 http://127.0.0.1:" + server.address().port);

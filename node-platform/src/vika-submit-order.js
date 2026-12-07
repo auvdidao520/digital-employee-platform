@@ -15,6 +15,12 @@ export function validVikaOrderText(value, limit) {
     !value.includes("\0") && value.isWellFormed() && !/^--[a-z][a-z-]*(?![\s\S])/i.test(value);
 }
 
+export function dispatchTitle(instruction) {
+  if (!validVikaOrderText(instruction,6000)) return null;
+  const title=instruction.trim().split(/\r?\n/,1)[0].slice(0,80).toWellFormed();
+  return validVikaOrderText(title,200) ? title : null;
+}
+
 export function serializeVikaOrder({ key, title, text, attachment = null }) {
   if (!validDispatchAttemptKey(key) || !validVikaOrderText(title, 200) || !validVikaOrderText(text, 6000)) return null;
   if (attachment !== null && !parseTextAttachment(attachment)) return null;
