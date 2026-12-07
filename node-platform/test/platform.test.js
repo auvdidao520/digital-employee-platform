@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { request } from "node:http";
@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { openStore } from "../src/store.js";
 import { createPlatformServer } from "../src/server.js";
 
 const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
@@ -299,4 +300,53 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   app = await start(t, file, port);
   assert.match(await (await getTeam(cookies[0])).text(), /甲方领导/);
+});
+
+test("任务看板从会话派生归属，显示最近草稿但不带执行内容", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const first = { username: "tasks.a", displayName: "甲方", password: randomBytes(18).toString("hex") };
+  const second = { username: "tasks.b", displayName: "乙方", password: randomBytes(18).toString("hex") };
+  for (const account of [first, second]) assert.equal(addAccount(file, account).status, 0);
+  const app = await start(t, file);
+  const cookieA = readCookie(await app.login(first));
+  const cookieB = readCookie(await app.login(second));
+  const getTasks = cookie => app.http("/tasks", { cookie });
+  assert.equal((await getTasks()).headers.get("Location"), "/login");
+  assert.match(await (await getTasks(cookieA)).text(), /目前没有派工草稿/);
+  const s = openStore(file);
+  let newest;
+  try {
+    assert.equal(s.registerMember(first.username, "employee", "甲方 <员工>", "fixture-a"), true);
+    assert.equal(s.registerMember(second.username, "employee", "乙方员工", "fixture-b"), true);
+    for (let i = 1; i <= 51; i++) {
+      const title = i === 51 ? "甲方 <最新草稿>" : "甲方草稿_" + String(i).padStart(2, "0");
+      const result = s.recordDispatchIntent(1, { memberId: 1, requestId: randomUUID(), title, instruction: "私有执行指令甲" });
+      assert.equal(result.state, "recorded");
+      newest = result.intent;
+    }
+    assert.equal(s.recordDispatchIntent(2, {
+      memberId: 2, requestId: randomUUID(), title: "仅乙方可见", instruction: "私有执行指令乙"
+    }).state, "recorded");
+    const drafts = s.dispatchDraftsForSpace(1);
+    assert.equal(drafts.length, 50);
+    assert.deepEqual({ ...drafts[0] }, { title: newest.title, assignee: "甲方 <员工>" });
+    assert.equal(drafts.at(-1).title, "甲方草稿_02");
+  } finally { s.close(); }
+  const res = await getTasks(cookieA);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Cache-Control"), "no-store");
+  const html = await res.text();
+  assert.match(html, /href="\/tasks" aria-current="page"/);
+  assert.match(html, /甲方 &lt;最新草稿&gt;.*指派给 甲方 &lt;员工&gt;.*未发送/s);
+  assert.doesNotMatch(html, /甲方草稿_01|乙方|私有执行指令|fixture-a/);
+  assert.equal(html.includes(newest.attemptKey), false);
+  assert.equal(html.includes(newest.requestId), false);
+  const own = await (await getTasks(cookieB)).text();
+  assert.match(own, /仅乙方可见.*乙方员工.*未发送/s);
+  assert.doesNotMatch(own, /甲方|私有执行指令/);
+  assert.equal((await app.http("/tasks?spaceId=2", { cookie: cookieA })).status, 400);
+  assert.equal((await app.http("/tasks", { cookie: cookieA, method: "POST" })).status, 405);
+  assert.equal((await app.http("/tasks/1", { cookie: cookieA })).status, 404);
+  assert.equal((await app.http("/logout", { cookie: cookieA, method: "POST" })).status, 303);
+  assert.equal((await getTasks(cookieA)).headers.get("Location"), "/login");
 });

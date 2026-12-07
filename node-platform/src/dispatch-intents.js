@@ -42,7 +42,19 @@ export function dispatchIntentStore(db, transaction) {
     WHERE m.space_id = ? AND m.id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
     RETURNING ${columns}
   `);
+  // The board gets only display fields, never the instruction or delivery identifiers.
+  const draftsForSpace = db.prepare(`
+    SELECT d.title, m.name AS assignee
+    FROM dispatch_intents d JOIN team_members m ON m.space_id = d.space_id AND m.id = d.member_id
+    WHERE d.space_id = ?
+    ORDER BY d.id DESC
+    LIMIT 50
+  `);
   return {
+    dispatchDraftsForSpace(spaceId) {
+      if (!isPositiveId(spaceId)) return [];
+      return draftsForSpace.all(spaceId);
+    },
     recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }) {
       if (!isPositiveId(spaceId) || !isPositiveId(memberId) ||
           typeof requestId !== "string" || !requestIdPattern.test(requestId) ||
