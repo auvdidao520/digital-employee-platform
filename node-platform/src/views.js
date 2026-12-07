@@ -8,6 +8,7 @@ const glyphs = {
   space: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   conversation: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   team: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4"/><circle cx="9" cy="7" r="4"/><path d="M16 3a4 4 0 0 1 0 8"/>',
+  knowledge: '<path d="M4 3h6a2 2 0 0 1 2 2v16a4 4 0 0 0-4-3H4zm16 0h-6a2 2 0 0 0-2 2v16a4 4 0 0 1 4-3h4z"/>',
   tasks: '<path d="m3 7 2 2 3-4m-5 12 2 2 3-4M12 7h9m-9 10h9"/>',
   bot: '<rect x="3" y="8" width="18" height="12" rx="3"/><path d="M12 8V4m-4 9h.01m8 0h.01m-7 3h6"/>',
   logout: '<path d="M10 17l5-5-5-5m5 5H3m8-8h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7"/>'
@@ -59,7 +60,8 @@ export function loginPage(error = "") {
 
 const navigation = [
   ["/space", "个人空间", "space"], ["/conversations", "会话", "conversation"],
-  ["/team", "我的团队", "team"], ["/tasks", "任务看板", "tasks"]
+  ["/team", "我的团队", "team"], ["/tasks", "任务看板", "tasks"],
+  ["/knowledge", "知识库", "knowledge"]
 ];
 
 // Original JSP layout: sidebar, content topbar, panels. Unsupported legacy
@@ -181,6 +183,38 @@ export function expansionReviewPage(principal, requests, error = "") {
     ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
     ${contents}
     <a class="conversation-link" href="/team">返回我的团队</a>
+  </section>`);
+}
+
+const knowledgeUnavailable = '<p class="error" role="alert">暂时无法读取知识库，请稍后刷新。</p>';
+
+export function knowledgePage(principal, data, query = "") {
+  const form = data.state === "disabled" ? "" : `<form class="dispatch-compose" method="get" action="/knowledge">
+    <div class="field"><label for="knowledge-query">搜索资料</label>
+      <input id="knowledge-query" name="q" value="${escape(query)}" pattern=".{0,160}"></div>
+    <button class="btn" type="submit">搜索</button>
+    ${query ? '<a class="conversation-link" href="/knowledge">清空搜索</a>' : ""}
+  </form>`;
+  const contents = data.state === "disabled" ? '<p class="empty-state">此账号尚未开通知识库。</p>'
+    : data.state === "invalid" ? '<p class="error" role="alert">请输入不超过 160 字的搜索词。</p>'
+    : data.state === "unavailable" ? knowledgeUnavailable
+    : data.files.length ? `<ul class="conversation-entries">${data.files.map(({ name, summary }) =>
+      `<li><div class="expansion-record">
+        <a href="/knowledge/detail?file=${encodeURIComponent(name)}"><strong>${escape(name)}</strong></a>
+        ${summary ? `<details><summary>查看摘要</summary><p>${escape(summary)}</p></details>` : ""}
+      </div></li>`).join("")}</ul>`
+      : `<p class="empty-state">${query ? "没有匹配的资料。" : "知识库暂时没有资料。"}</p>`;
+  return workspacePage(principal, "/knowledge", "知识库", `<section class="panel">
+    <h2>私有资料</h2>${form}${contents}
+  </section>`);
+}
+
+export function knowledgeFilePage(principal, name, data) {
+  const contents = data.state === "ready" ? `<h2>${escape(name)}</h2><div class="dispatch-original"><pre>${escape(data.body)}</pre></div>`
+    : data.state === "unavailable" ? knowledgeUnavailable
+      : '<p class="empty-state">资料不存在或不可访问。</p>';
+  return workspacePage(principal, "/knowledge", "资料预览", `<section class="panel">
+    ${contents}<a class="conversation-link" href="/knowledge">返回知识库</a>
   </section>`);
 }
 

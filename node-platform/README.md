@@ -155,3 +155,17 @@ npm run team:audit -- <账号> [上一页的 nextBefore]
 ### 派工状态刷新
 
 会话和任务看板只刷新当前显示的接收/报告状态，不主动查询 Vika，也不会替换编辑中的派工内容。掉线、后台标签页和会话到期时停止等待；掉线后保留上次确认的状态。状态查询按空间校验，并以稳定公开编号的索引定位历史记录。升级在同一事务中补齐旧编号，不改变现有工单链接。隔离云端以 50,000 条合成历史、49 条命中加 1 条未命中测量：SQLite 查询中位数从约 288 ms 降到 0.15 ms，首次补建索引约 307 ms；不代表线上 HTTP 延迟。
+
+### OpenViking 私有知识库（只读预览）
+
+Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，不在 SQLite 自建检索索引。只有宿主明确分配 OpenViking 用户身份的空间可以访问；审批员不因审批资格获得知识库权限。此版只列出私有目录顶层、短文件名的 Markdown/文本资料，不含导入、删除、共享或员工侧授权。
+
+启用前使用 OpenViking 0.5.7 的 `api_key` 模式，为每个批准空间配置独立普通用户密钥。由宿主管理员准备各用户私有目录 `viking://~/resources/digital-employee`；无认证的开发模式不开放。通过 `DEP_NODE_KNOWLEDGE_ACCESS` 指向宿主账号可读、其他账号不可读的配置文件（Linux 权限 0600），例如：
+
+```json
+{"port":1933,"spaces":[{"spaceId":1,"account":"dep-fixture","user":"workspace-a","apiKey":"<普通用户密钥>"}]}
+```
+
+不要把配置或密钥放入仓库、SQLite 或浏览器。Node 固定请求本机回环端口，不跟随重定向，也不接收前端的检索范围或任意 URI。不同平台空间不能复用同一 OpenViking 账户下的用户或密钥；每次读取前用凭据验证认证模式、账号、用户及普通用户角色。启动未配置时，知识库显示未开通，不连接后端。
+
+隔离联调：`node tools/dep-openviking-poc/private-knowledge-smoke.mjs /path/to/openviking-server`。脚本使用临时 OpenViking 数据目录、合成普通用户和本地合成模型端点。不需要真实模型密钥，也不接入现存实例。
