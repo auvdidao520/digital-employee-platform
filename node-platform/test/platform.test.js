@@ -745,7 +745,9 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
     assert.equal(pendingPage.includes(secret), false);
   }
   assert.doesNotMatch(await page(cookies[1]), /摘录|接收未确认/);
-  assert.equal((await retry(cookies[1], anchor)).status, 403);
+  const foreignRetry=await retry(cookies[1],anchor);
+  assert.equal(foreignRetry.status,404);
+  assert.doesNotMatch(await foreignRetry.text(),/摘录|合成文档/);
   assert.equal((await retry(cookies[0], anchor, { instruction: "伪造文本" })).status, 400);
   assert.equal(forwarded.length, 1);
 
