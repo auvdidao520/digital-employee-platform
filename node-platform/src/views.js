@@ -132,12 +132,13 @@ export function tasksPage(principal, drafts) {
 </section>`);
 }
 
-export function conversationsPage(principal, records) {
-  const entries = records.map(({ id, title, assignee }) => `
-    <li><a href="#dispatch-${id}"><strong>${escape(title)}</strong><span>${escape(assignee)}</span></a></li>`
+function conversationHistory(records) {
+  if (records === null) return '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
+  const entries = records.map(({ anchor, title, assignee }) => `
+    <li><a href="#${anchor}"><strong>${escape(title)}</strong><span>${escape(assignee)}</span></a></li>`
   ).join("");
-  const details = records.map(({ id, title, assignee, hasReport }) => `
-  <section class="conversation-detail" id="dispatch-${id}" tabindex="-1">
+  const details = records.map(({ anchor, title, assignee, hasReport }) => `
+  <section class="conversation-detail" id="${anchor}" tabindex="-1">
     <h2>${escape(title)}</h2>
     <dl>
       <div><dt>负责员工</dt><dd>${escape(assignee)}</dd></div>
@@ -146,13 +147,16 @@ export function conversationsPage(principal, records) {
     </dl>
     <a class="conversation-link" href="#conversation-list">返回派工动态</a>
   </section>`).join("");
-  return workspacePage(principal, "/conversations", "会话", `
-<section class="panel conversation-panel">
+  return `
   <div class="conversation-list" id="conversation-list" tabindex="-1">
     <div class="panel-header"><h2>派工动态</h2><a class="conversation-link" href="/tasks">查看派工草稿</a></div>
     ${entries ? `<ul class="conversation-entries">${entries}</ul>` : '<p class="empty-state">暂无已接收的派工记录。</p>'}
   </div>
   ${details}
-  <p class="list-note conversation-note">此处可查看派工进展。消息和附件发送暂未开放。</p>
-</section>`);
+  <p class="list-note conversation-note">此处可查看派工进展。消息和附件发送暂未开放。</p>`;
+}
+
+export function conversationsPage(principal, records) {
+  return workspacePage(principal, "/conversations", "会话",
+    `<section class="panel conversation-panel">${conversationHistory(records)}</section>`);
 }
