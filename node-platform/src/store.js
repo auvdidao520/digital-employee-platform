@@ -27,6 +27,29 @@ const migrations = [`
   ) STRICT;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
+`, `
+  ALTER TABLE team_members RENAME TO legacy_team_members;
+  CREATE TABLE team_members (
+    id INTEGER PRIMARY KEY,
+    space_id INTEGER NOT NULL REFERENCES spaces(id),
+    role TEXT NOT NULL CHECK (role IN ('leader', 'employee')),
+    name TEXT NOT NULL
+  ) STRICT;
+  INSERT INTO team_members SELECT id, space_id, role, name FROM legacy_team_members;
+  CREATE TABLE vika_bindings (
+    member_id INTEGER NOT NULL REFERENCES team_members(id),
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    binding_key TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN ('pending_verification', 'archived')),
+    PRIMARY KEY (member_id, generation)
+  ) STRICT;
+  CREATE UNIQUE INDEX one_current_vika_binding_per_member
+    ON vika_bindings (member_id) WHERE state <> 'archived';
+  INSERT INTO vika_bindings (member_id, generation, binding_key, state)
+    SELECT id, 1, binding_key, 'pending_verification' FROM legacy_team_members;
+  DROP TABLE legacy_team_members;
+  CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
+  CREATE INDEX team_members_space ON team_members (space_id, id);
 `];
 
 function checkDatabaseHeader(filename) {
@@ -61,9 +84,9 @@ export function readMemberBinding(filename, owner, binding) {
       throw new Error(incompatibleDatabase);
     }
     const query = db.prepare(`
-      SELECT 1 FROM team_members m JOIN spaces s ON s.id = m.space_id
-      JOIN accounts a ON a.id = s.owner_id
-      WHERE a.username = ? AND m.binding_key = ?
+      SELECT 1 FROM vika_bindings b JOIN team_members m ON m.id = b.member_id
+      JOIN spaces s ON s.id = m.space_id JOIN accounts a ON a.id = s.owner_id
+      WHERE a.username = ? AND b.binding_key = ? AND b.state = 'pending_verification'
     `);
     return Boolean(query.get(owner, binding));
   } finally {
@@ -120,9 +143,14 @@ export function openStore(filename) {
     const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
     const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
     const insertMember = db.prepare(`
-      INSERT INTO team_members (space_id, role, name, binding_key)
-      SELECT s.id, ?, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
-      WHERE a.username = ? ON CONFLICT DO NOTHING
+      INSERT INTO team_members (space_id, role, name)
+      SELECT s.id, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
+      WHERE a.username = ? ON CONFLICT DO NOTHING RETURNING id
+    `);
+    const findBindingKey = db.prepare("SELECT 1 FROM vika_bindings WHERE binding_key = ?");
+    const insertBinding = db.prepare(`
+      INSERT INTO vika_bindings (member_id, generation, binding_key, state)
+      VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
       SELECT role, name FROM team_members WHERE space_id = ?
@@ -144,7 +172,15 @@ export function openStore(filename) {
           return true;
         });
       },
-      registerMember: (owner, role, name, binding) => insertMember.run(role, name, binding, owner).changes === 1,
+      registerMember(owner, role, name, binding) {
+        return transaction(() => {
+          if (findBindingKey.get(binding)) return false;
+          const member = insertMember.get(role, name, owner);
+          if (!member) return false;
+          insertBinding.run(member.id, binding);
+          return true;
+        });
+      },
       membersForSpace: spaceId => listMembers.all(spaceId),
       accountCredentials: username => findUser.get(username),
       replaceSession(previousDigest, digest, accountId, now, expiresAt) {
