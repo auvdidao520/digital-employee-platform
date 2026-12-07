@@ -66,7 +66,8 @@ const envelope = {
   occurred_at: Date.now(),
   subject: { type: 'platform_task', id: String(spec.taskId) },
   actor: { id: spec.actorId || 'dep:space-owner', type: 'user' },
-  content: { title: spec.title || '', text: spec.text || '', attachments: [] },
+  content: { title: spec.title || '', text: spec.text || '', attachments: spec.attachment ? [spec.attachment] : [] },
+  ...(spec.attachment ? { message: { id: replyMessageId, type: 'file' } } : {}),
   reply_route: { action: 'message.reply', input: { message_id: replyMessageId } },
 };
 

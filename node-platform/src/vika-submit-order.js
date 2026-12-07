@@ -1,3 +1,4 @@
+import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachment.mjs";
 import { requestVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
 import { validDispatchAttemptKey } from "./vika-identifiers.js";
 
@@ -14,9 +15,10 @@ export function validVikaOrderText(value, limit) {
     !value.includes("\0") && value.isWellFormed() && !/^--[a-z][a-z-]*(?![\s\S])/i.test(value);
 }
 
-export function serializeVikaOrder({ key, title, text }) {
+export function serializeVikaOrder({ key, title, text, attachment = null }) {
   if (!validDispatchAttemptKey(key) || !validVikaOrderText(title, 200) || !validVikaOrderText(text, 6000)) return null;
-  const body = JSON.stringify({ key, title, text });
+  if (attachment !== null && !parseTextAttachment(attachment)) return null;
+  const body = JSON.stringify({ key, title, text, ...(attachment ? { attachment } : {}) });
   return Buffer.byteLength(body) <= 32_768 ? body : null;
 }
 
@@ -24,16 +26,17 @@ export function serializeVikaOrder({ key, title, text }) {
 // No automatic retry, alternate route or new key on an unconfirmed response.
 export async function submitVikaWorkOrder(config, order, { timeoutMs = 6000 } = {}) {
   const { port, token, expectedBinding } = config;
-  const { key } = order;
+  const { key, attachment } = order;
   validateVikaBridgeConfig({ port, token, expectedBinding });
   const body = serializeVikaOrder(order);
   if (body === null) return { state: "invalid-order" };
 
-  const { status, value } = await requestVikaBridgeJson({ port, token }, "/work-orders", {
+  const { status, value } = await requestVikaBridgeJson({ port, token }, attachment ? "/work-orders/text-attachment" : "/work-orders", {
     timeoutMs, maxBytes: 4096, expectedBinding, body, successStatus: 202
   });
   if (rejectedStatuses.has(status)) return { state: rejectedStatuses.get(status) };
-  if (status !== 202 || value?.queued !== true || value.key !== key || value.binding !== expectedBinding) {
+  if (status !== 202 || value?.queued !== true || value.key !== key || value.binding !== expectedBinding ||
+      (attachment && value.attachmentDigest !== parseTextAttachment(attachment)?.digest)) {
     return { state: "unconfirmed" };
   }
   return { state: "accepted", attemptKey: key, bridgeBinding: value.binding };

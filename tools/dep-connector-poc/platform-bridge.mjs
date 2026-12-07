@@ -1,10 +1,11 @@
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { attachmentReference, ensureTextAttachment, parseTextAttachment, storeTextAttachment } from "./text-attachment.mjs";
 import { prepareRoundResult } from "./round-result.mjs";
 
 const data = resolve(process.env.DEP_RUNTIME_DATA || "/runtime/data");
@@ -85,12 +86,16 @@ function legacyEnvelopes(name, id) {
   }
   return entries.filter(entry => entry.id === id);
 }
-function orderStatus({ key, title, text }) {
+function orderStatus({ key, title, text }, attachment = null) {
   const id = eventIdFor(key);
   const compare = envelope => {
     if (envelope?.id !== id || typeof envelope.content?.title !== "string" ||
         typeof envelope.content?.text !== "string") throw new Error("Invalid queued envelope");
-    return envelope.content.title === title && envelope.content.text === text ? "same" : "conflict";
+    const refs = envelope.content.attachments ?? [];
+    const ref = attachment && attachmentReference(attachment);
+    const sameFile = ref ? refs.length === 1 && Object.entries(ref).every(([field, value]) => refs[0]?.[field] === value)
+      : refs.length === 0;
+    return envelope.content.title === title && envelope.content.text === text && sameFile ? "same" : "conflict";
   };
 
   const recorded = committedEnvelope(id);
@@ -108,6 +113,17 @@ function orderStatus({ key, title, text }) {
   if (!legacy.length) return "missing";
   return legacy.map(compare).includes("conflict") ? "conflict" : "same";
 }
+function queueTextAttachment({ key, title, text }, attachment) {
+  storeTextAttachment(queue, key, attachment);
+  const temp = mkdtempSync(resolve(queue, ".submit-"));
+  try {
+    const spec = resolve(temp, "order.json");
+    writeFileSync(spec, JSON.stringify({ taskId: key, title, text, attachment: attachmentReference(attachment) }),
+      { mode: 0o600 });
+    return spawnSync(process.execPath, [submit, "--state", queue, "--file", spec], { timeout: 3_000, stdio: "ignore" });
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
 createServer(async (request, response) => {
   try {
     if (!authorized(request)) return send(response, 401, { error: "Unauthorized" });
@@ -119,7 +135,8 @@ createServer(async (request, response) => {
     }
     if (request.headers["x-dep-binding"] !== binding)
       return send(response, 409, { error: "Runtime binding changed; reconciliation required" });
-    if (route === "/work-orders" && request.method === "POST") {
+    const withAttachment = route === "/work-orders/text-attachment";
+    if ((route === "/work-orders" || withAttachment) && request.method === "POST") {
       let input;
       try { input = await readInput(request); }
       catch (error) {
@@ -131,18 +148,25 @@ createServer(async (request, response) => {
           || !title.trim() || !text.trim() || title.length > 200 || text.length > 6_000) {
         return send(response, 400, { error: "Invalid work order" });
       }
+      const attachment = withAttachment ? parseTextAttachment(input.attachment) : null;
+      if (withAttachment ? !attachment : input.attachment !== undefined) {
+        return send(response, 400, { error: "Invalid text attachment" });
+      }
       if (!await connectorReady()) return send(response, 503, { ready: false });
-      let status = orderStatus(input);
+      let status = orderStatus(input, attachment);
       if (status === "missing") {
-        const result = spawnSync(process.execPath, [submit, "--state", queue, "--task", key,
-          "--title", title, "--text", text], { timeout: 3_000, stdio: "ignore" });
+        const result = attachment ? queueTextAttachment(input, attachment) :
+          spawnSync(process.execPath, [submit, "--state", queue, "--task", key,
+            "--title", title, "--text", text], { timeout: 3_000, stdio: "ignore" });
         if (result.error || result.status !== 0) return send(response, 502, { error: "Queue submission failed" });
         // A zero exit can also mean the submitter skipped an already-queued ID.
-        status = orderStatus(input);
+        status = orderStatus(input, attachment);
       }
       if (status === "conflict") return send(response, 409, { error: "Event payload conflict" });
       if (status !== "same") return send(response, 503, { error: "Queue submission unconfirmed" });
-      return send(response, 202, { queued: true, binding, key });
+      if (attachment) ensureTextAttachment(queue, key, attachment);
+      return send(response, 202, { queued: true, binding, key,
+        ...(attachment ? { attachmentDigest: attachment.digest } : {}) });
     }
     const result = /^\/work-order-results\/([^/]+)$/.exec(route);
     if (result && request.method === "GET" && eventKey.test(result[1])) {
