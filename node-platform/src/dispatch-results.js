@@ -40,20 +40,21 @@ export function dispatchResultStore(db, transaction, findIntent) {
     WHERE i.space_id = ? AND i.id = ?
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
-  const history = `SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee,
+  const history = `SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee, f.name AS attachmentName,
         a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
       FROM dispatch_intents i
       JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
       LEFT JOIN dispatch_acceptances a ON a.intent_id = i.id
       LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
       LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
+      LEFT JOIN dispatch_attachments f ON f.intent_id = i.id
       WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)`;
   const allHistory = db.prepare(history);
   const conversations = db.prepare(`
     WITH history AS (${history}), recent AS (
       SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
     )
-    SELECT nonce, title, assignee, accepted, hasReport FROM (
+    SELECT nonce, title, assignee, attachmentName, accepted, hasReport FROM (
       SELECT * FROM history WHERE NOT accepted UNION ALL SELECT * FROM recent
     )
     ORDER BY accepted, id DESC

@@ -1,7 +1,7 @@
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { dispatchDestinationMigration, dispatchIntentStore, dispatchMigration } from "./dispatch-intents.js";
+import { dispatchAttachmentMigration, dispatchDestinationMigration, dispatchIntentStore, dispatchMigration } from "./dispatch-intents.js";
 import { dispatchResultStore, dispatchResultMigration } from "./dispatch-results.js";
 
 const applicationId = 0x4445504e;
@@ -52,7 +52,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -155,8 +155,12 @@ export function openStore(filename) {
       VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
-      SELECT role, name FROM team_members WHERE space_id = ?
-      ORDER BY role = 'leader' DESC, id
+      SELECT m.id, m.role, m.name, (
+        SELECT b.state FROM vika_bindings b WHERE b.member_id = m.id
+        ORDER BY b.state = 'archived', b.generation DESC LIMIT 1
+      ) AS bindingState
+      FROM team_members m WHERE m.space_id = ?
+      ORDER BY m.role = 'leader' DESC, m.id
     `);
     const findPrincipal = db.prepare(`
       SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId

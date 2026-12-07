@@ -5,6 +5,7 @@ import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
+import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { loginPage, spacePage, teamPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
 
@@ -12,7 +13,8 @@ const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
   ["theme-dark.css", "text/css; charset=utf-8"],
   ["theme.js", "text/javascript; charset=utf-8"],
-  ["tasks-filter.js", "text/javascript; charset=utf-8"]
+  ["tasks-filter.js", "text/javascript; charset=utf-8"],
+  ["conversation-attachment.js", "text/javascript; charset=utf-8"]
 ].map(([name, mime]) => {
   const contents = readFileSync(new URL(name, import.meta.url));
   return ["/" + name, { GET: ({ response }) => send(response, 200, mime, contents) }];
@@ -134,10 +136,29 @@ export function createPlatformServer(store, approvals = []) {
     });
   }
 
-  function conversationPage(principal, records, input = {}) {
-    const employees = dispatch.employees(principal.spaceId);
+  function conversationPage(principal, records, input = {}, employees = dispatch.employees(principal.spaceId)) {
     return conversationsPage(principal, records, { requestId: randomUUID(), ...input, employees });
   }
+
+  function teamRoster(spaceId) {
+    const eligible = new Set(dispatch.employees(spaceId).map(employee => employee.memberId));
+    return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id) }));
+  }
+
+  const showConversations = requireSession(({ response, principal, url }) => {
+    const params = url.searchParams;
+    const raw = params.get("employee");
+    const memberId = Number(raw);
+    if (url.search && (params.size !== 1 || !/^[1-9][0-9]*$/.test(raw) || !positiveSafeInteger(memberId))) {
+      throw new RequestError(400, "无效的会话入口");
+    }
+    const employees = dispatch.employees(principal.spaceId);
+    const unavailable = raw !== null && !employees.some(employee => employee.memberId === memberId);
+    const records = readCollection(store.conversationsForSpace, principal.spaceId);
+    const data = unavailable ? { error: "该员工当前不可派工，请回团队页查看状态。" } : { memberId };
+    return html(response, records === null ? 500 : unavailable ? 404 : 200,
+      conversationPage(principal, records, data, employees));
+  });
 
   async function dispatchOutcome(response, principal, operation, input = {}) {
     let result;
@@ -151,6 +172,7 @@ export function createPlatformServer(store, approvals = []) {
 
     const messages = {
       "invalid-order": [400, "请选择员工并输入有效的派工文本，编码后的请求不能超过 32 KiB。"],
+      "invalid-attachment": [400, "附件须为一个不超过 4 KiB 的 UTF-8 .txt 文件。请选择文件后重试。"],
       "target-unavailable": [403, "该派工目标当前不可用。"],
       "request-conflict": [409, "原派工的文本或目标已有记录，请勿改投后重试。"],
       "conflict": [409, "实例拒绝该次派工，请核对已有记录。"],
@@ -165,15 +187,19 @@ export function createPlatformServer(store, approvals = []) {
       memberId: input.memberId,
       requestId: validDispatchRequestId(input.requestId) ? input.requestId : randomUUID(),
       instruction: input.instruction?.slice(0, 6000), error,
+      attachmentName: input.attachment?.name,
       retryAnchor: retryable ? result.anchor : undefined,
-      locked: result.state !== "invalid-order" || Boolean(input.anchor)
+      locked: !["invalid-order", "invalid-attachment"].includes(result.state) || Boolean(input.anchor)
     }));
   }
 
   async function sendConversation({ request, response, principal }) {
     const params = await readForm(request, 64 * 1024);
     const fields = ["memberId", "requestId", "instruction"];
+    const hasAttachment = params?.has("attachmentName") || params?.has("attachmentContent");
+    if (hasAttachment) fields.push("attachmentName", "attachmentContent");
     const input = {
+      attachment: hasAttachment ? { name: params.get("attachmentName"), content: params.get("attachmentContent") } : null,
       memberId: Number(params?.get("memberId")),
       requestId: params?.get("requestId"),
       instruction: params?.get("instruction") ?? ""
@@ -197,8 +223,8 @@ export function createPlatformServer(store, approvals = []) {
     const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
     if (!record) throw new RequestError(404, "派工记录不存在");
     if (record.accepted) return redirect(response, "/conversations#" + anchor);
-    const { title, assignee, instruction } = record;
-    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor }));
+    const { title, assignee, instruction, attachment } = record;
+    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor, attachmentName: attachment?.name }));
   }
 
   async function retryConversation({ request, response, principal }) {
@@ -221,6 +247,7 @@ export function createPlatformServer(store, approvals = []) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
 
+  const postConversation = requireSession(sendConversation);
   const routes = new Map([
     ["/", { GET: ({ response, principal }) => redirect(response, principal ? "/space" : "/login") }],
     ["/login", {
@@ -235,13 +262,16 @@ export function createPlatformServer(store, approvals = []) {
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
-    ["/team", { GET: requireSession(({ response, principal }) =>
-      html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
+    ["/team", { GET: workspaceCollection(teamPage, teamRoster) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/conversations", {
-      GET: workspaceCollection(conversationPage, store.conversationsForSpace),
-      POST: requireSession(sendConversation)
+      query: true,
+      GET: showConversations,
+      POST: context => {
+        if (context.url.search) throw new RequestError(400, "无效的派工地址");
+        return postConversation(context);
+      }
     }],
     ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
     ["/conversations/retry", { POST: requireSession(retryConversation) }],
