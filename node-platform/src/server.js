@@ -1,3 +1,4 @@
+import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -7,7 +8,7 @@ import {
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -120,9 +121,9 @@ export function createPlatformServer(store, approvals = []) {
     };
   }
 
-  function readCollection(load, spaceId) {
+  function readCollection(load, spaceId, principal) {
     try {
-      return load(spaceId);
+      return load(spaceId, principal);
     } catch (error) {
       console.error(error);
       return null;
@@ -131,7 +132,7 @@ export function createPlatformServer(store, approvals = []) {
 
   function workspaceCollection(page, load) {
     return requireSession(({ response, principal }) => {
-      const records = readCollection(load, principal.spaceId);
+      const records = readCollection(load, principal.spaceId, principal);
       return html(response, records === null ? 500 : 200, page(principal, records));
     });
   }
@@ -232,6 +233,70 @@ export function createPlatformServer(store, approvals = []) {
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
+  function expansionData(spaceId) {
+    return readCollection(id => ({
+      capacity: store.employeeQuotaForSpace(id),
+      requests: store.expansionRequestsForSpace(id)
+    }), spaceId);
+  }
+
+  function showExpansion({ response, principal }) {
+    const data = expansionData(principal.spaceId);
+    return html(response, data ? 200 : 500, expansionPage(principal, data));
+  }
+
+  async function submitExpansion({ request, response, principal }) {
+    const form = await readForm(request, expansionFormByteLimit);
+    const input = Object.fromEntries(["name", "role", "purpose"].map(key => [key, form?.get(key) ?? ""]));
+    if (form?.size === 3 && validExpansion(input)) {
+      try {
+        const state = store.createExpansionRequest(principal.spaceId, input);
+        if (state === "created" || state === "already-pending") return redirect(response, "/team/expansion");
+      } catch (error) {
+        console.error("增员申请保存失败", error);
+        return html(response, 503, expansionPage(principal, expansionData(principal.spaceId), input,
+          "暂时无法保存申请，请稍后重试。"));
+      }
+    }
+    return html(response, 400, expansionPage(principal, expansionData(principal.spaceId), {
+      name: [...input.name].slice(0, expansionTextLimits.name).join(""),
+      role: input.role, purpose: [...input.purpose].slice(0, expansionTextLimits.purpose).join("")
+    }, `请填写员工名称、岗位和用途，名称不超过 ${expansionTextLimits.name} 字，用途不超过 ${expansionTextLimits.purpose} 字。`));
+  }
+
+  function reviewFailure(response, principal, error) {
+    console.error("增员审批暂不可用", error);
+    return html(response, 500, expansionReviewPage(principal, null, "暂时无法完成审批操作，请返回审批队列后重试。"));
+  }
+
+  function reviewQueue(response, principal, status = 200, message = "") {
+    let requests;
+    try { requests = store.expansionReviewQueue(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
+    if (requests === null) throw new RequestError(403, "没有增员审批权限");
+    return html(response, status, expansionReviewPage(principal, requests, message));
+  }
+
+  async function submitExpansionReview({ request, response, principal }) {
+    let authorized;
+    try { authorized = store.canReviewExpansion(principal.accountId); }
+    catch (error) { return reviewFailure(response, principal, error); }
+    if (!authorized) throw new RequestError(403, "没有增员审批权限");
+    const form = await readForm(request, 1024);
+    const raw = form?.get("id");
+    const id = /^\d{1,15}$/.test(raw ?? "") ? Number(raw) : NaN;
+    const decision = form?.get("decision");
+    if (form?.size !== 2 || !Number.isSafeInteger(id) || id <= 0 || !validExpansionDecision(decision)) {
+      return reviewQueue(response, principal, 400, "请选择有效的申请和审批结果。");
+    }
+    let outcome;
+    try { outcome = store.reviewExpansion(principal.accountId, id, decision); }
+    catch (error) { return reviewFailure(response, principal, error); }
+    if (outcome === "forbidden") throw new RequestError(403, "没有增员审批权限");
+    if (validExpansionDecision(outcome)) return redirect(response, "/team/review");
+    return reviewQueue(response, principal, 409, "该申请已被处理或当前无法审批，未新增员工。");
+  }
+
   // A short-lived notice keeps POST results on the canonical GET detail page.
   // The URL only contains a random reference; another session cannot reuse it.
   const reportNotices = new Map();
@@ -297,7 +362,15 @@ export function createPlatformServer(store, approvals = []) {
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
-    ["/team", { GET: workspaceCollection(teamPage, teamRoster) }],
+    ["/team", { GET: workspaceCollection(teamPage, (spaceId, principal) => ({
+      members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
+      canReview: store.canReviewExpansion(principal.accountId)
+    })) }],
+    ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
+    ["/team/review", {
+      GET: requireSession(({ response, principal }) => reviewQueue(response, principal)),
+      POST: requireSession(submitExpansionReview)
+    }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
