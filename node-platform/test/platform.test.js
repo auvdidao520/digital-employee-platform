@@ -170,7 +170,9 @@ test("拒绝不合法输入、跨站请求和其他应用的数据库", { timeou
   assert.equal((await post(JSON.stringify(Object.fromEntries(body)))).status, 415);
   assert.equal((await post(new URLSearchParams({ username: bob.username, password: "a".repeat(4200) }))).status, 413);
   assert.equal((await app.http("/logout", { method: "POST", cookie, headers: { Origin: "null" } })).status, 403);
-  assert.equal((await app.http("/logout", { cookie })).status, 405);
+  const wrongMethod = await app.http("/logout", { cookie });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get("Allow"), "POST");
   assert.equal((await app.http("/api/space", { cookie })).status, 200);
   assert.equal((await app.http("/api/space", { cookie: cookie + "; " + cookie })).status, 401);
 

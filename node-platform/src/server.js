@@ -6,11 +6,6 @@ import {
 import { loginPage, spacePage } from "./views.js";
 
 const stylesheet = readFileSync(new URL("./style.css", import.meta.url));
-const routes = new Map([
-  ["/", "GET"], ["/login", "GET, POST"], ["/logout", "POST"], ["/style.css", "GET"],
-  ["/space", "GET"], ["/api/session", "GET"], ["/api/space", "GET"]
-]);
-
 class RequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -98,6 +93,41 @@ export function createPlatformServer(store) {
     }
   }
 
+  // URL 与 HTTP 方法只在路由表注册一次；Allow 也从同一处生成。
+  function requireSession(handler, api = false) {
+    return context => {
+      const { response, principal } = context;
+      if (!principal) {
+        return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
+      }
+      return handler(context);
+    };
+  }
+
+  function currentSpace({ spaceId, displayName }) {
+    return { id: spaceId, name: displayName + "的个人空间" };
+  }
+
+  const routes = new Map([
+    ["/", { GET: ({ response, principal }) => redirect(response, principal ? "/space" : "/login") }],
+    ["/login", {
+      GET: ({ response, principal }) => principal ? redirect(response, "/space") : html(response, 200, loginPage()),
+      POST: ({ request, response, digest }) => login(request, response, digest)
+    }],
+    ["/logout", { POST: ({ response, digest }) => {
+      if (digest) store.revokeSession(digest);
+      response.setHeader("Set-Cookie", sessionCookie());
+      return redirect(response, "/login");
+    } }],
+    ["/style.css", { GET: ({ response }) => send(response, 200, "text/css; charset=utf-8", stylesheet) }],
+    ["/space", { GET: requireSession(({ response, principal }) =>
+      html(response, 200, spacePage(principal, currentSpace(principal)))) }],
+    ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
+      json(response, 200, { accountId, username, displayName }), true) }],
+    ["/api/space", { GET: requireSession(({ response, principal }) =>
+      json(response, 200, currentSpace(principal)), true) }]
+  ]);
+
   const server = createServer({
     headersTimeout: 5_000, requestTimeout: 10_000, connectionsCheckingInterval: 1_000
   }, async (request, response) => {
@@ -122,10 +152,10 @@ export function createPlatformServer(store) {
         throw new RequestError(400, "无效的请求地址或查询参数");
       }
 
-      const allowed = routes.get(url.pathname);
-      if (!allowed) throw new RequestError(404, "页面不存在");
-      if (!allowed.split(", ").includes(request.method)) {
-        response.setHeader("Allow", allowed);
+      const methods = routes.get(url.pathname);
+      if (!methods) throw new RequestError(404, "页面不存在");
+      if (!Object.hasOwn(methods, request.method)) {
+        response.setHeader("Allow", Object.keys(methods).join(", "));
         throw new RequestError(405, "请求方法不支持");
       }
       if (request.method === "POST" && request.headers.origin !== origin) {
@@ -133,31 +163,10 @@ export function createPlatformServer(store) {
       }
 
       const digest = sessionDigest(request.headers.cookie);
-      if (url.pathname === "/login" && request.method === "POST") {
-        return await login(request, response, digest);
-      }
-      if (url.pathname === "/logout") {
-        if (digest) store.revokeSession(digest);
-        response.setHeader("Set-Cookie", sessionCookie());
-        return redirect(response, "/login");
-      }
-      if (url.pathname === "/style.css") return send(response, 200, "text/css; charset=utf-8", stylesheet);
-
-      const principal = digest ? store.principalForSession(digest, Date.now()) : undefined;
-      if (url.pathname === "/") return redirect(response, principal ? "/space" : "/login");
-      if (url.pathname === "/login") {
-        return principal ? redirect(response, "/space") : html(response, 200, loginPage());
-      }
-      if (!principal) {
-        if (url.pathname.startsWith("/api/")) return json(response, 401, { error: "请先登录" });
-        return redirect(response, "/login");
-      }
-
-      const { accountId, username, displayName, spaceId } = principal;
-      if (url.pathname === "/api/session") return json(response, 200, { accountId, username, displayName });
-      const space = { id: spaceId, name: displayName + "的个人空间" };
-      if (url.pathname === "/api/space") return json(response, 200, space);
-      return html(response, 200, spacePage(principal, space));
+      return await methods[request.method]({
+        request, response, digest,
+        get principal() { return digest ? store.principalForSession(digest, Date.now()) : undefined; }
+      });
     } catch (error) {
       if (response.destroyed || response.headersSent) return;
       if (error instanceof RequestError) {
