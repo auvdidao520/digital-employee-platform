@@ -62,6 +62,9 @@ test("pause blocks new work to the exact employee but keeps that employee's old 
   assert.equal(await dispatch.refreshReport(1,record.anchor),"recorded");
   assert.equal(store.taskEvidenceForAnchor(1,record.anchor).report.summary,"Prior approved work");
   assert.equal(await dispatch.startFollowup(1,record.anchor,randomUUID(),"Must not start a new round"),"target-unavailable");
+  const {id}=store.reservedDispatchForAnchor(1,record.anchor);
+  assert.equal(store.reserveWorkFollowup(1,id,randomUUID(),"Direct write must also refuse a paused binding").state,"target-unavailable");
+  assert.deepEqual(store.workFollowupsForSpace(1,id),[]);
   assert.equal((await change(a,{...pause,action:"resume"})).status,303);
   assert.equal(dispatch.employees(1).length,1);
   assert.equal((await dispatch.submit(1,{memberId:1,requestId:randomUUID(),instruction:"New approved work"})).state,"accepted");
