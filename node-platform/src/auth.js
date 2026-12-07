@@ -6,9 +6,11 @@ const cost = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 ** 2 };
 export const sessionCookieName = port => "dep_node_session_" + port;
 export const sessionSeconds = 8 * 60 * 60;
 
+export const validUsername = username => typeof username === "string" && /^[a-z0-9][a-z0-9_.-]{2,31}$/.test(username);
+
 export function validCredentials(username, password) {
   const bytes = Buffer.byteLength(password);
-  return /^[a-z0-9][a-z0-9_.-]{2,31}$/.test(username)
+  return validUsername(username)
     && bytes >= 12 && bytes <= 128 && !/\p{Cc}/u.test(password);
 }
 

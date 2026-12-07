@@ -29,3 +29,15 @@ npm start
 未来的账号内业务路由可复用存储层的 `principalForSession`，以返回的 `accountId` 和 `spaceId` 作为服务端范围。密码使用 [OWASP 推荐的 scrypt 参数配置之一](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt)，每个账号有独立随机盐；数据库只保留会话令牌摘要。
 
 在 `node-platform/` 下运行 `npm test`。测试通过实际 Node 入口启动临时服务，并在隔离的 SQLite 文件中创建随机口令的测试账号。
+
+
+## 团队与待验证实例
+
+仅负责本机平台的管理员可以在终端登记成员。实例标识是人工登记用的唯一名字，不是地址或登录凭据：
+
+```bash
+npm run member:add -- demo.user leader '数字领导' demo-leader
+npm run member:add -- demo.user employee '技术助理' demo-tech
+```
+
+登录后从「个人空间」切到「我的团队」。成员只对所属账号可见，登记后统一显示「待验证」，不会启动或连接 Vika。重复标识、重复领导和不存在的账号会被拒绝。原 Node.js 底座数据库会自动增量升级，账号与会话保留；仍不要与 Java 版共用数据库。

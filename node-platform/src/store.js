@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const applicationId = 0x4445504e;
 const incompatibleDatabase = "拒绝打开非本平台或版本不兼容的数据库";
-const schema = `
+const migrations = [`
   CREATE TABLE accounts (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
     salt BLOB NOT NULL, hash BLOB NOT NULL
@@ -17,8 +17,17 @@ const schema = `
     expires_at INTEGER NOT NULL
   ) STRICT;
   PRAGMA application_id = ${applicationId};
-  PRAGMA user_version = 1;
-`;
+`, `
+  CREATE TABLE team_members (
+    id INTEGER PRIMARY KEY,
+    space_id INTEGER NOT NULL REFERENCES spaces(id),
+    role TEXT NOT NULL CHECK (role IN ('leader', 'employee')),
+    name TEXT NOT NULL,
+    binding_key TEXT NOT NULL UNIQUE
+  ) STRICT;
+  CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
+  CREATE INDEX team_members_space ON team_members (space_id, id);
+`];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -61,18 +70,24 @@ export function openStore(filename) {
 
   try {
     db.exec("PRAGMA busy_timeout = 2500");
-    const { application_id: id } = db.prepare("PRAGMA application_id").get();
-    const { user_version: version } = db.prepare("PRAGMA user_version").get();
-    if (id !== applicationId || version !== 1) {
+    function stamp() {
+      return [db.prepare("PRAGMA application_id").get().application_id,
+        db.prepare("PRAGMA user_version").get().user_version];
+    }
+    const isCurrent = ([id, version]) => id === applicationId && version === migrations.length;
+    if (!isCurrent(stamp())) {
       transaction(() => {
-        // 另一个进程可能已在取得写锁前完成初始化。
-        const { application_id: lockedId } = db.prepare("PRAGMA application_id").get();
-        const { user_version: lockedVersion } = db.prepare("PRAGMA user_version").get();
-        if (lockedId === applicationId && lockedVersion === 1) return;
-        if (lockedId || lockedVersion || db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) {
+        // 取得写锁后再读版本，避免并发进程重复执行升级。
+        const [id, version] = stamp();
+        const empty = id === 0 && version === 0 &&
+          !db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get();
+        if (!empty && (id !== applicationId || version < 1 || version > migrations.length)) {
           throw new Error(incompatibleDatabase);
         }
-        db.exec(schema);
+        for (let next = version; next < migrations.length; next++) {
+          db.exec(migrations[next]);
+        }
+        db.exec("PRAGMA user_version = " + migrations.length);
       });
     }
 
@@ -85,6 +100,15 @@ export function openStore(filename) {
     const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
     const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
     const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
+    const insertMember = db.prepare(`
+      INSERT INTO team_members (space_id, role, name, binding_key)
+      SELECT s.id, ?, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
+      WHERE a.username = ? ON CONFLICT DO NOTHING
+    `);
+    const listMembers = db.prepare(`
+      SELECT role, name FROM team_members WHERE space_id = ?
+      ORDER BY role = 'leader' DESC, id
+    `);
     const findPrincipal = db.prepare(`
       SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId
       FROM sessions s JOIN accounts a ON a.id = s.account_id
@@ -101,6 +125,8 @@ export function openStore(filename) {
           return true;
         });
       },
+      registerMember: (owner, role, name, binding) => insertMember.run(role, name, binding, owner).changes === 1,
+      membersForSpace: spaceId => listMembers.all(spaceId),
       accountCredentials: username => findUser.get(username),
       replaceSession(previousDigest, digest, accountId, now, expiresAt) {
         transaction(() => {

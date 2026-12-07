@@ -256,3 +256,47 @@ test("受保护路由每个请求只解析一次会话", async t => {
     assert.equal(queries, 1, path);
   }
 });
+
+
+test("团队登记只在所属空间可见，非破坏升级保留旧会话", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const first = { username: "team.a", displayName: "同部门甲", password: randomBytes(18).toString("hex") };
+  const second = { username: "team.b", displayName: "同部门乙", password: randomBytes(18).toString("hex") };
+  for (const account of [first, second]) assert.equal(addAccount(file, account).status, 0);
+  let app = await start(t, file);
+  const cookies = [];
+  for (const account of [first, second]) cookies.push(readCookie(await app.login(account)));
+  const port = app.url.port;
+  await app.stop();
+  // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
+  const v1 = new DatabaseSync(file);
+  try { v1.exec("DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  finally { v1.close(); }
+
+  function register(owner, role, name, key) {
+    return spawnSync(process.execPath, [entry, "register-member", owner, role, name, key], {
+      env: envFor(file), encoding: "utf8", timeout: 10_000
+    }).status;
+  }
+  app = await start(t, file, port);
+  const getTeam = cookie => app.http("/team", { cookie });
+  assert.equal((await getTeam()).headers.get("Location"), "/login");
+  assert.match(await (await getTeam(cookies[0])).text(), /团队还没有成员/);
+  assert.equal(register(first.username, "leader", "甲方领导", "vika-a-leader"), 0);
+  assert.equal(register(first.username, "employee", "甲方 <员工>", "vika-a-employee"), 0);
+  assert.equal(register(second.username, "employee", "乙方员工", "vika-a-employee"), 1);
+  assert.equal(register(first.username, "leader", "重复领导", "vika-a-leader-two"), 1);
+  assert.equal(register("missing.user", "employee", "不存在的账号", "vika-c"), 1);
+  assert.equal(register(second.username, "employee", "乙方员工", "vika-b-employee"), 0);
+  const htmlA = await (await getTeam(cookies[0])).text();
+  const htmlB = await (await getTeam(cookies[1])).text();
+  assert.match(htmlA, /甲方领导.*数字领导/s);
+  assert.match(htmlA, /甲方 &lt;员工&gt;.*待验证/s);
+  assert.doesNotMatch(htmlA, /乙方员工|vika-a-employee/);
+  assert.match(htmlB, /乙方员工/);
+  assert.doesNotMatch(htmlB, /甲方/);
+  assert.match(htmlA, /href="\/team" aria-current="page"/);
+  await app.stop();
+  app = await start(t, file, port);
+  assert.match(await (await getTeam(cookies[0])).text(), /甲方领导/);
+});
