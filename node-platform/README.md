@@ -216,12 +216,18 @@ node --test test/migration-rehearsal.test.js
 
 测试只创建系统临时目录中的合成 v13 SQLite，不读 `DEP_NODE_DB`。中途失败采用预置冲突表，确认同一事务中前一步已执行的 `ALTER TABLE` 也会回滚；最后重新复制原始快照，核对其数据、数据库版本与哈希。
 
-如需核对旧代码本身而不是只查 SQLite，在保存的旧版本工作树里执行下面的离线读取，路径必须指向**可丢弃的恢复副本**。该命令不启动应用、不会调用 Vika。不要把旧版程序指向新版工作副本来“降级”。
+如需核对旧代码本身而不是只查 SQLite，在保存的旧版本工作树里执行下面的离线读取，路径必须指向**可丢弃的恢复副本**。该命令不启动应用、不会调用 Vika。最后两个参数是原始记录中的空间编号和该空间应显示的会话条数（示例为 1 和 2）。不要把旧版程序指向新版工作副本来“降级”。
 
 ```sh
 node --input-type=module -e '
+import assert from "node:assert/strict";
+import { statSync } from "node:fs";
 import { openStore } from "./node-platform/src/store.js";
-const store = openStore(process.argv[1]);
-try { console.log(store.conversationsForSpace(Number(process.argv[2])).length); }
-finally { store.close(); }' /path/to/disposable-restored-copy.sqlite 1
+const [file, rawSpace, rawExpected] = process.argv.slice(1);
+assert.ok(statSync(file).isFile(), "恢复副本必须存在");
+assert.match(rawSpace, /^[1-9][0-9]*$/);
+assert.match(rawExpected, /^(?:0|[1-9][0-9]*)$/);
+const store = openStore(file);
+try { assert.equal(store.conversationsForSpace(Number(rawSpace)).length, Number(rawExpected)); }
+finally { store.close(); }' /path/to/disposable-restored-copy.sqlite 1 2
 ```
