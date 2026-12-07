@@ -108,11 +108,11 @@ try {
   }
   assert.equal(check(a.id, a.id, a), "bridge-confirmed");
   assert.equal(check(b.id, b.id, b), "bridge-confirmed");
-  assert.throws(() => check(a.id, b.id, b));
-  assert.throws(() => check(a.id, a.id, b, a.binding));
+  assert.throws(() => check(a.id, b.id, b), e => e.status === 1 && e.stderr.includes("该账号没有登记此实例标识"));
+  assert.throws(() => check(a.id, a.id, b, a.binding), e => e.status === 1 && e.stdout.trim() === "binding-mismatch");
   assert.equal((await get(b.bridgePort, a.token)).status, 401);
   await stop(b.core);
-  assert.equal((await get(b.bridgePort, b.token)).ok, false);
+  assert.equal((await get(b.bridgePort, b.token)).status, 503);
   assert.equal(check(a.id, a.id, a), "bridge-confirmed");
   console.log("Two real instances: independent binding, wrong owner and cross-instance access rejected, alpha stays ready after bravo stops.");
 } finally {
