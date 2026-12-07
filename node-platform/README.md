@@ -173,3 +173,11 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 ### 导入 UTF-8 文本
 
 只为需要上传的已授权用户在宿主知识库配置对应行启用 `"allowImport":true`。未启用的用户仍可只读，审批角色不会因此得到上传权限。支持一个 4 KiB 内的 `.md` 或 `.txt` 文件；每次导入生成独立私有地址，重复提交原请求不覆盖其他文件。OpenViking 确认写入和向量索引完成后才在知识库显示；失败或状态未确认时可以只重试这一份。成功后 SQLite 不再保留文件原文，失败时为重试保留。更换同一账号和用户的密钥不影响已导入资料；旧未确认尝试不会用新密钥重投。请求超时不等于 OpenViking 停止处理，界面在原租约过后才可重试同一地址和原件。应用不离线排队或调度全站导入。
+
+### 数字领导协作工具：只读员工目录
+
+此阶段只提供 MCP 工具 `list_employees`。它只返回当前领导个人空间的员工名称和派工资格，不创建任务、不查询报告，也不授予跨空间能力。不需要修改 Vika Core。仅在已经独立部署并验证的领导实例中配置工具，不要让其工作目录或凭据与员工共享。
+
+可选的 `DEP_NODE_LEADER_ACCESS` 指向宿主私有的 0600 JSON 文件，逐条包含 `spaceId`、`memberId`、`generation`、`bindingKey`、专属于该领导工具的随机 `token`。该令牌不是 Vika bridge token，也不使用用户登录 Cookie。平台每次查询都重新核对当前领导绑定；撤销或更换代际后旧令牌不能继续读取。模型不传空间、路径或任意工具名称。不要把授权文件、令牌或实例配置放进仓库。
+
+在独立领导的 Pi 工作区通过 MCP 项目配置加载 `tools/dep-leader-poc/leader-mcp.mjs`，仅向其进程提供 `DEP_LEADER_TOOL_PORT` 与 `DEP_LEADER_TOOL_TOKEN`。使用真实 Vika 版本的隔离验收脚本 `node tools/dep-leader-poc/leader-pi-smoke.mjs /path/to/pinned/superagent`，该脚本只使用一次性账号、局部数据库、合成模型和只读工具；不会启动用户的 Vika 实例。

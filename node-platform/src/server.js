@@ -1,3 +1,4 @@
+import { createLeaderReadOnly } from "./leader-readonly.js";
 import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
@@ -101,9 +102,10 @@ async function credentials(request) {
   return validCredentials(username, password) ? { username, password } : null;
 }
 
-export function createPlatformServer(store, approvals = [], knowledgeAccess = null) {
+export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = []) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
   const dispatch = conversationDispatch(store, approvals);
+  const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess);
   let loginWindowEnd = 0;
   let loginAttempts = 0;
   let activeLogins = 0;
@@ -507,6 +509,11 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
+    ["/api/leader/employees", { GET: ({ request, response }) => {
+      const result = leaderRead.list(request.headers.authorization);
+      if (result.status !== 200) return json(response, result.status, { error: "领导工具未授权" });
+      return json(response, 200, { employees: result.employees });
+    } }],
     ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],
     ["/conversations", {
       query: true,
