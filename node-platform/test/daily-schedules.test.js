@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { openStore } from "../src/store.js";
+import { createPlatformServer } from "../src/server.js";
+import { conversationDispatch } from "../src/conversation-dispatch.js";
+import { createScheduleRunner } from "../src/schedule-runner.js";
+import { nextDaily, scheduleFields } from "../src/daily-schedules.js";
+import { tokenDigest, sessionCookieName } from "../src/auth.js";
+
+const before=Date.parse("2026-12-10T00:59:00Z");
+const due=before+60_000;
+const input={member:"1",time:"09:00",zone:"Asia/Shanghai",instruction:"Synthetic daily check"};
+function dirFixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),"dep-schedule-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  return join(dir,"p.sqlite");
+}
+function seed(store,n,port) {
+  const username="user-"+n,bindingKey="worker-"+n;
+  assert.ok(store.createAccount(username,username,{salt:randomBytes(16),hash:randomBytes(64)}));
+  assert.ok(store.registerMember(username,"employee","Worker "+n,bindingKey));
+  return { principal:{accountId:n,spaceId:n,username,displayName:username},
+    session:randomBytes(32).toString("base64url"),
+    approval:{spaceId:n,memberId:n,generation:1,bindingKey,port,
+      expectedBinding:randomUUID(),token:randomUUID()+randomUUID()} };
+}
+
+test("daily slot snapshots the original target and a stable claim through restarts and pause", t=>{
+  const file=dirFixture(t);
+  let store=openStore(file);
+  t.after(()=>store.close());
+  const {approval}=seed(store,1,31000);
+  assert.equal(nextDaily(540,"Asia/Shanghai",before),due);
+  assert.equal(nextDaily(540,"Asia/Shanghai",due),due+86_400_000);
+  assert.equal(scheduleFields({...input,time:"24:00"}),null);
+  assert.equal(scheduleFields({...input,zone:"Europe/London"}),null);
+  assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+  assert.equal(store.claimDailySchedule(before),null);
+  const first=store.claimDailySchedule(due);
+  assert.ok(first);
+  assert.equal(store.claimDailySchedule(due),null);
+  const secondConnection=openStore(file);
+  try { assert.equal(secondConnection.claimDailySchedule(due+1),null); }
+  finally {secondConnection.close();}
+  assert.ok(store.setDailySchedulePaused(1,1,true,due));
+  store.close();
+  store=openStore(file);
+  const recovered=store.claimDailySchedule(due+30_001);
+  assert.equal(recovered.requestId,first.requestId);
+  assert.equal(recovered.expectedBinding,approval.expectedBinding);
+  assert.notEqual(recovered.leaseKey,first.leaseKey);
+  assert.equal(store.finishDailySchedule(first,"rejected"),false);
+  assert.equal(store.finishDailySchedule(recovered,"unconfirmed"),true);
+  assert.equal(store.claimDailySchedule(due+86_400_000*2),null);
+  assert.equal(store.dailySchedulesForSpace(1).runs.length,1);
+  const restart=due+86_400_000*2;
+  assert.ok(store.setDailySchedulePaused(1,1,false,restart));
+  assert.equal(store.claimDailySchedule(restart),null);
+  const missed=store.claimDailySchedule(restart+86_400_000*3);
+  assert.ok(missed);
+  assert.equal(store.dailySchedulesForSpace(1).runs.length,2);
+  assert.equal(store.claimDailySchedule(restart+86_400_000*3),null);
+});
+
+test("scheduled UI isolates accounts and recorded execution uses the authorized original only", async t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const sent=[];
+  let bridgeBinding;
+  const listener=createServer(async(req,res)=>{
+    assert.equal(req.url,"/work-orders");
+    assert.equal(req.headers["x-dep-binding"],bridgeBinding);
+    let body="";for await(const chunk of req)body+=chunk;
+    const parsed=JSON.parse(body);
+    sent.push(parsed);
+    res.writeHead(202,{"Content-Type":"application/json"}).end(JSON.stringify({key:parsed.key,binding:bridgeBinding,queued:true}));
+  });
+  await once(listener.listen(0,"127.0.0.1"),"listening");
+  t.after(()=>new Promise(resolve=>listener.close(resolve)));
+  const [a,b]=[1,2].map(n=>seed(store,n,listener.address().port));
+  bridgeBinding=a.approval.expectedBinding;
+  const approvals=[a.approval,b.approval];
+  const dispatch=conversationDispatch(store,approvals);
+  let now=before;
+  const runner=createScheduleRunner(store,dispatch,{clock:()=>now});
+  const sessionDigests=new Map([a,b].map(x=>[tokenDigest(x.session),x.principal]));
+  const website=createPlatformServer({...store,principalForSession:digest=>sessionDigests.get(digest)},approvals,null,[],{
+    dispatch,schedulesEnabled:true,scheduleClock:()=>now
+  });
+  await once(website.listen(0,"127.0.0.1"),"listening");
+  t.after(()=>new Promise(resolve=>website.close(resolve)));
+  const port=website.address().port,base="http://127.0.0.1:"+port;
+  function http(path, user=a, form) {
+    return fetch(base+path,{redirect:"manual",method:form?"POST":"GET",
+      headers:{Cookie:sessionCookieName(port)+"="+user.session,...(form?{Origin:base}:{})},
+      body:form?new URLSearchParams(form):undefined});
+  }
+  const path="/tasks/schedules";
+  assert.equal((await http(path,a,{...input,id:""})).status,303);
+  assert.equal((await http(path,a,{...input,id:""})).status,409);
+  assert.equal((await http(path,a,{...input,id:"",zone:"UTC",time:"01:00"})).status,409);
+  assert.equal(store.dailySchedulesForSpace(1).plans.length,1);
+  const first=await (await http(path)).text();
+  assert.match(first,/下次触发：2026-12-10 09:00 北京时间/);
+  assert.match(first,/Synthetic daily check/);
+  assert.doesNotMatch(await (await http(path,b)).text(),/Synthetic daily check/);
+  assert.equal((await http(path+"?edit=1",b)).status,404);
+  assert.equal((await http(path,b,{...input,id:"1",member:"2"})).status,404);
+  assert.equal((await http(path+"/pause",b,{id:"1",operation:"pause"})).status,404);
+  assert.equal((await http(path+"/pause",a,{id:"1",operation:"pause"})).status,303);
+  now=due;
+  assert.equal(await runner.step(),false);
+  assert.deepEqual(sent,[]);
+  assert.equal((await http(path,a,{...input,id:"1",time:"09:01"})).status,303);
+  assert.equal((await http(path+"/pause",a,{id:"1",operation:"resume"})).status,303);
+  now+=60_000;
+  const race=await Promise.all([runner.step(),runner.step(),runner.step()]);
+  assert.deepEqual(race,[true,true,true]);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].text,input.instruction);
+  assert.equal(await runner.step(),false);
+  const {anchor}=store.dailySchedulesForSpace(1).runs[0];
+  assert.match(await (await http(path)).text(),/实例已接收/);
+  const detail=await (await http("/tasks/detail?anchor="+anchor+"&schedule=runs")).text();
+  assert.match(detail,/返回执行记录/);
+  assert.doesNotMatch(await (await http(path,b)).text(),/实例已接收/);
+  const record=store.reservedDispatchForAnchor(1,anchor);
+  const proof={intentId:record.id,bindingGeneration:record.bindingGeneration,attemptKey:record.attemptKey,bridgeBinding};
+  assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t1",round:1,reportId:1,summary:"Run proof",draft:"Transient fixture"}),"recorded");
+  assert.match(await (await http(path)).text(),/已记录结果/);
+  assert.equal(store.reviewTask(a.principal,anchor,"accepted","",now),"recorded");
+  assert.match(await (await http(path)).text(),/已人工验收/);
+  // Change the host's bridge marker without editing the existing plan.
+  const drift=conversationDispatch(store,[{...a.approval,expectedBinding:randomUUID()},b.approval]);
+  const resumed=createScheduleRunner(store,drift,{clock:()=>now});
+  now+=86_400_000;
+  assert.equal(await resumed.step(),true);
+  assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"target-unavailable");
+  assert.equal(sent.length,1);
+});

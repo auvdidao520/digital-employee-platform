@@ -1,3 +1,4 @@
+import { scheduleFields } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
 import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
@@ -17,7 +18,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -107,9 +108,9 @@ async function credentials(request) {
   return validCredentials(username, password) ? { username, password } : null;
 }
 
-export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = []) {
+export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = [],
+  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now } = {}) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
-  const dispatch = conversationDispatch(store, approvals);
   const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, [
     ...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)
   ]);
@@ -270,14 +271,14 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   function pendingDispatchDetail({ response, principal, url }) {
     const params = new URLSearchParams(url.searchParams);
     const back = taskBackLink(params);
-    if (back && back.name !== "triage") throw new RequestError(400, "无效的返回入口");
+    if (back && !["triage","schedule"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
     return showPendingDispatch(response, principal, dispatchRequestAnchor(params), back);
   }
 
   async function retryConversation({ request, response, principal }) {
     const form = await readForm(request, 1024);
     const back = taskBackLink(form);
-    if (back && back.name !== "triage") throw new RequestError(400, "无效的返回入口");
+    if (back && !["triage","schedule"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
     const anchor = dispatchRequestAnchor(form);
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor, back });
   }
@@ -290,6 +291,79 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }
     const data = readCollection(spaceId => dispatch.triage(spaceId, filter), principal.spaceId);
     return html(response, data ? 200 : 503, tasksTriagePage(principal, data, filter));
+  }
+
+  function renderSchedules(response, principal, view = {}, status = 200) {
+    const data = readCollection(id => ({
+      ...store.dailySchedulesForSpace(id), employees:dispatch.employees(id)
+    }), principal.spaceId);
+    return html(response,data ? status : 503,schedulesPage(principal,data,{ ...view,schedulesEnabled }));
+  }
+
+  function scheduleId(value) {
+    const id = Number(value);
+    return /^[1-9][0-9]*$/.test(value ?? "") && positiveSafeInteger(id) ? id : null;
+  }
+
+  function showSchedules({response,principal,url}) {
+    if (!url.search) return renderSchedules(response, principal);
+    const id=scheduleId(url.searchParams.get("edit"));
+    if (url.searchParams.size!==1 || !id) throw new RequestError(400,"无效的计划编号");
+    try {
+      const plan=store.dailyScheduleForSpace(principal.spaceId,id);
+      return plan ? renderSchedules(response,principal,{edit:plan}) :
+        renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
+    } catch (error) {
+      console.error("定时计划读取失败",error);
+      return renderSchedules(response,principal,{message:"暂时无法读取要编辑的计划。"},503);
+    }
+  }
+
+  async function saveSchedule({request,response,principal,url}) {
+    if (url.search) throw new RequestError(400,"无效的计划保存地址");
+    const form=await readForm(request,65_536);
+    const names=["id","member","time","zone","instruction"];
+    if (form?.size!==names.length || names.some(name=>form.getAll(name).length!==1)) {
+      return renderSchedules(response,principal,{message:"无效的计划表单。"},400);
+    }
+    const raw=Object.fromEntries(names.map(name=>[name,form.get(name)]));
+    const id=raw.id ? scheduleId(raw.id) : null;
+    if (raw.id && !id) return renderSchedules(response,principal,{message:"无效的计划编号。"},400);
+    const fields=scheduleFields(raw);
+    const edit={id,memberId:Number(raw.member),time:raw.time?.slice(0,5),zone:raw.zone,instruction:raw.instruction.slice(0,6000)};
+    try {
+      if (id!==null && !store.dailyScheduleForSpace(principal.spaceId,id)) {
+        return renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
+      }
+      if (!fields) return renderSchedules(response,principal,{edit,message:"请选择员工、时区和有效时间，填写派工内容。"},400);
+      const target=dispatch.scheduleTarget(principal.spaceId,fields.memberId);
+      const result=store.saveDailySchedule(principal.spaceId,id,raw,target,scheduleClock());
+      if (result==="saved") return redirect(response,"/tasks/schedules");
+      if (result==="missing") return renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
+      const message=result==="limit" ? "最多保存 20 个计划。" :
+        result==="duplicate" ? "同一员工已有相同的每日计划，没有重复创建。" : "原员工授权无效，计划未保存。";
+      return renderSchedules(response,principal,{edit,message},409);
+    } catch (error) {
+      console.error("保存定时计划失败",error);
+      return renderSchedules(response,principal,{edit,message:"暂时无法保存，已保留输入。"},503);
+    }
+  }
+
+  async function setSchedulePause({request,response,principal}) {
+    const form=await readForm(request,1024);
+    const id=scheduleId(form?.get("id")), operation=form?.get("operation");
+    if (form?.size!==2 || !id || !["pause","resume"].includes(operation)) {
+      return renderSchedules(response,principal,{message:"无效的暂停或继续操作。"},400);
+    }
+    try {
+      if (!store.setDailySchedulePaused(principal.spaceId,id,operation==="pause",scheduleClock())) {
+        return renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
+      }
+      return redirect(response,"/tasks/schedules");
+    } catch (error) {
+      console.error("更新定时计划状态失败",error);
+      return renderSchedules(response,principal,{message:"暂时无法更新计划状态。"},503);
+    }
   }
 
   function readDispatchStatuses({ response, principal, url }) {
@@ -377,7 +451,15 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const employee = params?.get("evidenceEmployee") ?? null;
     const history = params?.get("history") ?? null;
     const triage = params?.get("triage") ?? null;
-    if ([employee,history,triage].filter(value => value !== null).length > 1) throw new RequestError(400, "只允许一个返回入口");
+    const schedule = params?.get("schedule") ?? null;
+    if ([employee,history,triage,schedule].filter(value => value !== null).length > 1) {
+      throw new RequestError(400, "只允许一个返回入口");
+    }
+    if (schedule !== null) {
+      if (params.getAll("schedule").length !== 1 || schedule !== "runs") throw new RequestError(400, "无效的计划返回入口");
+      params.delete("schedule");
+      return { name:"schedule", value:schedule, href:"/tasks/schedules#schedule-runs", label:"返回执行记录" };
+    }
     if (triage !== null) {
       if (params.getAll("triage").length !== 1 || !triageFilters.has(triage)) throw new RequestError(400, "无效的派工筛选");
       params.delete("triage");
@@ -698,6 +780,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
     ["/tasks/triage", { query:true, GET:requireSession(showTasksTriage) }],
+    ["/tasks/schedules", { query:true, GET:requireSession(showSchedules), POST:requireSession(saveSchedule) }],
+    ["/tasks/schedules/pause", { POST:requireSession(setSchedulePause) }],
     ["/knowledge", { query: true, GET: requireSession(showKnowledge) }],
     ["/knowledge/detail", { query: true, GET: requireSession(showKnowledgeFile) }],
     ["/knowledge/import", { query: true, GET: requireSession(({ response, principal, url }) => {

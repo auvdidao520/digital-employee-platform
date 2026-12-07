@@ -4,7 +4,7 @@ import { dispatchAnchor } from "./dispatch-anchors.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { readVikaRoundResult } from "./vika-work-order.js";
-import { submitVikaWorkOrder, validVikaOrderText } from "./vika-submit-order.js";
+import { dispatchTitle, submitVikaWorkOrder } from "./vika-submit-order.js";
 
 export function conversationDispatch(store, approvals) {
   const inFlight = new Map();
@@ -46,6 +46,11 @@ export function conversationDispatch(store, approvals) {
     if (!binding || binding.generation !== intent.bindingGeneration) return null;
     return targets(spaceId).find(approval => matches(approval, binding) &&
       approval.port === pinned.port && approval.expectedBinding === pinned.bridgeBinding) ?? null;
+  }
+
+  function scheduleTarget(spaceId, memberId) {
+    const binding=store.dispatchBindingsForSpace(spaceId).find(row => row.memberId===memberId);
+    return binding ? targets(spaceId).find(approval => matches(approval,binding)) ?? null : null;
   }
 
   const pendingReports = new Map();
@@ -97,14 +102,17 @@ export function conversationDispatch(store, approvals) {
         .filter(binding => allowed.some(approval => matches(approval, binding)))
         .map(({ memberId, name }) => ({ memberId, name }));
     },
-    async submit(spaceId, { memberId, requestId, instruction, attachment = null }) {
-      if (!positiveSafeInteger(memberId) || !validDispatchRequestId(requestId) ||
-          !validVikaOrderText(instruction, 6000)) return { state: "invalid-order" };
-      if (attachment && !parseTextAttachment(attachment)) return { state: "invalid-attachment" };
-      const title = instruction.trim().split(/\r?\n/, 1)[0].slice(0, 80).toWellFormed();
-      if (!validVikaOrderText(title, 200)) return { state: "invalid-order" };
-
-      return send(spaceId, { memberId, requestId, title, instruction, attachment });
+    scheduleTarget,
+    async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null) {
+      const title=dispatchTitle(instruction);
+      if (!positiveSafeInteger(memberId) || !validDispatchRequestId(requestId) || !title) return { state:"invalid-order" };
+      if (attachment && !parseTextAttachment(attachment)) return { state:"invalid-attachment" };
+      if (original) {
+        const approval=scheduleTarget(spaceId,memberId);
+        if (!approval || !matches(approval,original) || approval.port!==original.port ||
+            approval.expectedBinding!==original.expectedBinding) return { state:"target-unavailable" };
+      }
+      return send(spaceId,{memberId,requestId,title,instruction,attachment});
     },
     async resume(spaceId, anchor) {
       const original = store.reservedDispatchForAnchor(spaceId, anchor);

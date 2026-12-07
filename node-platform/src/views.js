@@ -1,3 +1,4 @@
+import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
 import { knowledgeHref } from "./private-knowledge.js";
 import { historyHref, historyQuery } from "./conversation-history.js";
@@ -344,7 +345,7 @@ export function tasksPage(principal, data) {
   ${contents}
 </section>
 ${data ? `<section class="panel task-evidence">
-  <div class="panel-header"><h2>派工与回传</h2><a class="conversation-link" href="/tasks/triage">处理派工异常</a></div>
+  <div class="panel-header"><h2>派工与回传</h2><div><a class="conversation-link" href="/tasks/triage">处理派工异常</a> · <a class="conversation-link" href="/tasks/schedules">定时任务</a></div></div>
   ${data.records.length ? `<ul class="conversation-entries">${data.records.map(record =>
     `<li><a href="/tasks/detail?anchor=${record.anchor}"><strong>${escape(record.title)}</strong>
     <span>${escape(record.assignee)} · ${statusLabel(record)}</span></a></li>`).join("")}</ul>`
@@ -370,6 +371,62 @@ export function tasksTriagePage(principal, data, filter) {
     <p class="list-note">接收未确认不等于执行失败。只允许按原编号和原实例核对或重试。</p>
     ${list}${data?.hasMore ? '<p class="list-note">仅显示最近 50 条；更早记录可在会话历史查询。</p>' : ""}
     <a class="conversation-link" href="/tasks">返回任务看板</a>
+  </section>`);
+}
+
+const scheduleRunLabels = {
+  triggered:"已触发，等待提交",accepted:"实例已接收",unconfirmed:"接收未确认",
+  "target-unavailable":"原实例不可用",rejected:"派工已被拒绝",conflict:"原派工冲突",
+  reported:"已记录结果","owner-accepted":"已人工验收"
+};
+
+export function schedulesPage(principal, data, { edit, message, schedulesEnabled }) {
+  const editId=edit?.id ?? "";
+  const text=edit?.instruction ?? "";
+  const time=edit?.time ?? (edit?.minuteOfDay === undefined ? "09:00" : timeOfDay(edit.minuteOfDay));
+  const zone=edit?.zone ?? "Asia/Shanghai";
+  const options=[...scheduleZones].map(([id])=>`<option value="${id}"${id===zone?" selected":""}>${id==="UTC"?"UTC":"北京时间 (UTC+8)"}</option>`).join("");
+  const form = data?.employees.length ? `<form class="dispatch-compose" method="post" action="/tasks/schedules">
+    <input type="hidden" name="id" value="${editId}">
+    <div class="field"><label for="schedule-member">执行员工</label><select id="schedule-member" name="member" required>
+      <option value="">请选择</option>${data.employees.map(employee=>`<option value="${employee.memberId}"${employee.memberId===edit?.memberId?" selected":""}>${escape(employee.name)}</option>`).join("")}
+    </select></div>
+    <div class="field"><label for="schedule-time">每天运行时间</label><input id="schedule-time" name="time" type="time" value="${escape(time)}" required></div>
+    <div class="field"><label for="schedule-zone">时区</label><select id="schedule-zone" name="zone">${options}</select></div>
+    <div class="field"><label for="schedule-instruction">派工内容</label><textarea id="schedule-instruction" name="instruction" rows="4" maxlength="6000" required>
+${escape(text)}</textarea></div>
+    <button class="btn" type="submit">保存计划</button>
+    ${editId ? '<a class="conversation-link" href="/tasks/schedules">取消编辑</a>' : ""}
+  </form>` : `<p class="empty-state">暂无可派工员工。可查看或暂停已有计划。</p>
+    ${text ? `<p>未保存的派工内容：</p><div class="dispatch-original"><pre>${escape(text)}</pre></div>` : ""}`;
+  const contents=data ? `${schedulesEnabled ? "" : '<p class="list-note">本服务的定时运行器未启用，保存计划不会立即执行。</p>'}
+    <h2>${editId ? "编辑计划" : "新建每日计划"}</h2>
+    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${form}
+    <h2>计划列表</h2>
+    ${data.plans.length ? `<ul class="conversation-entries">${data.plans.map(plan=>`<li><div class="expansion-record">
+      <strong>${escape(plan.instruction.split(/\r?\n/,1)[0].slice(0,80))}</strong>
+      <p>${escape(plan.employee)} · 每天 ${timeOfDay(plan.minuteOfDay)} ${plan.zone==="UTC"?"UTC":"北京时间"}</p>
+      <p>${plan.paused?"已暂停":"下次触发："+scheduledTime(plan.nextDue,plan.zone)}</p>
+      <a class="conversation-link" href="/tasks/schedules?edit=${plan.id}">编辑计划</a>
+      <form method="post" action="/tasks/schedules/pause">
+        <input type="hidden" name="id" value="${plan.id}">
+        <button class="mini" type="submit" name="operation" value="${plan.paused?"resume":"pause"}">${plan.paused?"继续计划":"暂停计划"}</button>
+      </form>
+    </div></li>`).join("")}</ul>` : '<p class="empty-state">尚未创建计划。</p>'}
+    <p class="list-note">暂停不撤回已触发的工单。服务恢复后，每个计划最多补触发一次最近错过的时间。</p>
+    <h2 id="schedule-runs">执行记录</h2>
+    ${data.runs.length ? `<ul class="conversation-entries">${data.runs.map(run=>{
+      const label=scheduleRunLabels[run.status];
+      const path=["unconfirmed","rejected","conflict","target-unavailable","triggered"].includes(run.status)?"/conversations/detail":"/tasks/detail";
+      return `<li><div class="expansion-record">
+        <strong>${escape(run.employee)}</strong>
+        <p>${scheduledTime(run.due,"UTC")} · ${label}</p>
+        ${run.anchor ? `<a class="conversation-link" href="${path}?${escape(new URLSearchParams({anchor:run.anchor,schedule:"runs"}).toString())}">查看原工单</a>` : ""}
+      </div></li>`;
+    }).join("")}</ul>` : '<p class="empty-state">暂无执行记录。</p>'}`
+    : `<p class="error" role="alert">暂时无法读取定时任务。${message ? " " + escape(message) : ""}</p><a class="conversation-link" href="/tasks/schedules">重新打开</a>`;
+  return workspacePage(principal,"/tasks","定时任务",`<section class="panel">
+    ${contents}<p><a class="conversation-link" href="/tasks">返回任务看板</a></p>
   </section>`);
 }
 
