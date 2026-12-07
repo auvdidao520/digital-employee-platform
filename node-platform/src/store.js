@@ -1,3 +1,4 @@
+import { recordExportStore } from "./record-export.js";
 import { taskReviewMigration, taskReviewStore } from "./task-reviews.js";
 import { knowledgeImportMigration, knowledgeImportStore } from "./knowledge-imports.js";
 import { dispatchPublicAnchorsMigration } from "./dispatch-anchors.js";
@@ -207,6 +208,7 @@ export function openStore(filename) {
       ...expansion,
       ...knowledgeImportStore(db, transaction),
       ...taskReviewStore(db, transaction),
+      accountRecordsForExport: recordExportStore(db),
       ...results,
       taskBoardForSpace(spaceId) {
         // The draft and receipt views must classify each attempt from the same read snapshot.

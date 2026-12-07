@@ -1,3 +1,4 @@
+import { recordExportLimit } from "./record-export.js";
 import { createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
 import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
@@ -13,7 +14,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -506,6 +507,21 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return redirect(response, "/knowledge/import?ticket=" + ticket);
   }
 
+  function downloadAccountRecords({ response, principal }) {
+    let result;
+    try { result = store.accountRecordsForExport(principal.spaceId, new Date().toISOString()); }
+    catch (error) {
+      console.error("导出个人记录失败", error);
+      return html(response, 503, recordExportPage(principal, "暂时无法生成文件，请稍后重试。"));
+    }
+    if (result.state === "too-many") {
+      return html(response, 422, recordExportPage(principal,
+        `记录超过单次导出上限 ${recordExportLimit} 条，未生成不完整的文件。`));
+    }
+    response.setHeader("Content-Disposition", 'attachment; filename="digital-employee-records.json"');
+    return json(response, 200, result.value);
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -525,6 +541,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
+    ["/exports", {
+      GET: requireSession(({ response, principal }) => html(response, 200, recordExportPage(principal))),
+      POST: requireSession(downloadAccountRecords)
+    }],
     ["/team", { GET: workspaceCollection(teamPage, (spaceId, principal) => ({
       members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
       canReview: store.canReviewExpansion(principal.accountId)

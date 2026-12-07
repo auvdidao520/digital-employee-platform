@@ -1354,3 +1354,86 @@ test("验收存储同时失去读写能力时不再读库，保留导航与填�
   assert.doesNotMatch(body,/read failure|write failure/);
   assert.equal(reads,1);
 });
+
+test("导出仅包含当前空间可见索引，不携带附件内容、报告正文或实例配置", async t => {
+  const file=databaseFixture(t);
+  const users=["alpha","bravo","empty"].map(name=>({
+    username:name+".export",displayName:name,password:randomBytes(18).toString("hex")
+  }));
+  for(const user of users)assert.equal(addAccount(file,user).status,0);
+  const store=openStore(file);
+  t.after(()=>store.close());
+  for(let index=0;index<2;index++){
+    const {username}=users[index];
+    const id=index+1;
+    const bindingKey="hidden-bridge-"+id;
+    assert.equal(store.registerMember(username,"employee",id===1?"甲方员工":"乙方员工",bindingKey),true);
+    const proof=randomUUID();
+    const attachment={name:"hidden-file.txt",content:Buffer.from("hidden attachment "+id).toString("base64")};
+    const {intent}=store.recordDispatchIntent(id,{
+      memberId:id,requestId:randomUUID(),title:id===1?"甲方结果":"乙方结果",instruction:"private instruction "+id,
+      attachment
+    },{spaceId:id,memberId:id,generation:1,bindingKey,port:31000+id,expectedBinding:proof});
+    const receipt={intentId:intent.id,bindingGeneration:intent.bindingGeneration,attemptKey:intent.attemptKey,bridgeBinding:proof};
+    assert.equal(store.recordDispatchAcceptance(id,receipt),"recorded");
+    assert.equal(store.recordDispatchResult(id,receipt,{state:"result",taskId:"t1",round:1,reportId:1,
+      summary:"raw worker summary",draft:"raw worker report"}),"recorded");
+  }
+  const app=await start(t,file);
+  const cookies=await Promise.all(users.map(async user=>readCookie(await app.login(user))));
+  const download=cookie=>app.http("/exports",{method:"POST",cookie});
+  assert.equal((await app.http("/exports")).headers.get("Location"),"/login");
+  const text=await (await app.http("/exports",{cookie:cookies[0]})).text();
+  assert.match(text,/下载个人记录/);
+  for(let index=0;index<3;index++){
+    const response=await download(cookies[index]);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get("Content-Disposition"),/attachment; filename=/);
+    assert.equal(response.headers.get("Cache-Control"),"no-store");
+    const raw=await response.text();
+    assert.doesNotMatch(raw,/raw worker|private instruction|hidden-file|hidden-bridge|hidden attachment|31001/);
+    const {version,generatedAt,records}=JSON.parse(raw);
+    assert.equal(version,1);
+    assert.ok(new Date(generatedAt).getTime()>0);
+    if(index===2) { assert.deepEqual(records,[]);continue; }
+    assert.equal(records.length,1);
+    assert.equal(records[0].title,index===0?"甲方结果":"乙方结果");
+    assert.equal(records[0].status,"reported");
+    assert.equal(records[0].hasAttachment,true);
+    assert.equal(records[0].reportAvailable,true);
+    assert.equal((await app.http(records[0].source,{cookie:cookies[index]})).status,200);
+    assert.equal((await app.http(records[0].source,{cookie:cookies[1-index]})).status,404);
+  }
+});
+
+test("个人记录导出遇到写入限制或查询异常时不给出残缺文件", async t => {
+  const principal={accountId:1,spaceId:1,username:"owner",displayName:"导出用户"};
+  let tooMany=true;
+  t.mock.method(console,"error",()=>{});
+  const server=createPlatformServer({
+    principalForSession:()=>principal,
+    accountRecordsForExport(space){
+      assert.equal(space,1);
+      if(tooMany)return {state:"too-many"};
+      throw new Error("fixture export failure");
+    }
+  });
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  await once(server.listen(0,"127.0.0.1"),"listening");
+  const port=server.address().port;
+  const origin="http://127.0.0.1:"+port;
+  const download=()=>fetch(origin+"/exports",{method:"POST",headers:{
+    Origin:origin,Cookie:"dep_node_session_"+port+"="+randomBytes(32).toString("base64url")
+  }});
+  const large=await download();
+  assert.equal(large.status,422);
+  assert.equal(large.headers.get("Content-Disposition"),null);
+  assert.match(await large.text(),/未生成不完整的文件/);
+  tooMany=false;
+  const failed=await download();
+  assert.equal(failed.status,503);
+  assert.equal(failed.headers.get("Content-Disposition"),null);
+  const page=await failed.text();
+  assert.match(page,/工作台.*请稍后重试.*下载个人记录/s);
+  assert.doesNotMatch(page,/fixture export failure/);
+});

@@ -96,7 +96,7 @@ export function spacePage(principal, space) {
     <div><dt>姓名</dt><dd>${escape(principal.displayName)}</dd></div>
     <div><dt>账号</dt><dd>${escape(principal.username)}</dd></div>
   </dl>
-</section>`);
+<p><a class="conversation-link" href="/exports">导出个人记录</a></p></section>`);
 }
 
 function quotaText(capacity) {
@@ -110,6 +110,18 @@ const teamMemberStatus = ({ dispatchEligible, role, bindingState }) => {
   if (!bindingState) return ["待绑定", "tag-wait", "登记 Vika 实例后才能验证。"];
   return ["待验证", "tag-wait", "需要宿主验证并批准当前实例。"];
 };
+
+export function recordExportPage(principal, error = "") {
+  return workspacePage(principal, "/space", "导出个人记录", `<section class="panel">
+    <h2>导出会话与任务索引</h2>
+    <p>JSON 文件仅包含本空间的任务标题、负责员工、已确认状态和验收记录。不包含报告正文、附件、凭据或实例地址。</p>
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    <form method="post" action="/exports">
+      <button class="btn" type="submit">下载个人记录</button>
+    </form>
+    <p><a class="conversation-link" href="/space">返回个人空间</a></p>
+  </section>`);
+}
 
 export function teamPage(principal, data) {
   if (!data) return workspacePage(principal, "/team", "我的团队",
