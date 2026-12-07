@@ -9,6 +9,8 @@
 3. **执行底层 — Vika（OVSA）**：已绑定的数字员工即 Vika 实例，任务经 VikingBot Gateway 的 Chat API 下发执行、执行事件回流，上下文由 OpenViking 承载；未绑定员工走平台内流转（见下「Vika 接入」一节）。
 4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**DeepEval 独立 PoC 已合入，尚未接入真实业务绩效结算**，结算是 QLExpress 公式引擎按可配置公式执行的。
 
+Node.js 迁移版提供独立的登录与个人空间入口。见 [Node.js 本地启动与测试](node-platform/README.md)。
+
 ## 开发流程
 
 本仓库遵循 OpenViking 仓库的贡献规范（见 CONTRIBUTING.md）：
