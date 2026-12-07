@@ -1361,6 +1361,64 @@ test("验收存储同时失去读写能力时不再读库，保留导航与填�
   assert.equal(reads,1);
 });
 
+test("员工交付证据只统计本空间的接收、可信报告及人工判定，并保留来源筛选", async t => {
+  const { dispatchAnchor } = await import("../src/dispatch-anchors.js");
+  const file=databaseFixture(t);
+  const [owner, other]=["alpha","bravo"].map(name=>({
+    username:name+".evidence",displayName:name,password:randomBytes(18).toString("hex")
+  }));
+  for(const account of [owner,other])assert.equal(addAccount(file,account).status,0);
+  const store=openStore(file);
+  t.after(()=>store.close());
+  for(const [username,name,key] of [
+    [owner.username,"甲员工","evidence-alpha"],[owner.username,"未有证据员工","evidence-empty"],
+    [other.username,"乙员工","evidence-bravo"]
+  ]) assert.equal(store.registerMember(username,"employee",name,key),true);
+  function create(space,member,title,recorded,withReport) {
+    const {intent}=store.recordDispatchIntent(space,{
+      memberId:member,requestId:randomUUID(),title,instruction:"不公开全文"
+    });
+    const proof={intentId:intent.id,bindingGeneration:intent.bindingGeneration,attemptKey:intent.attemptKey,bridgeBinding:randomUUID()};
+    if(recorded) assert.equal(store.recordDispatchAcceptance(space,proof),"recorded");
+    if(withReport) assert.equal(store.recordDispatchResult(space,proof,{state:"result",taskId:"t1",round:1,reportId:1,
+      summary:"私有正文 "+title,draft:"只能在详情显示"}),"recorded");
+    return dispatchAnchor(intent.attemptKey.slice(intent.attemptKey.indexOf("-")+1));
+  }
+  const mine=create(1,1,"甲方样本",true,true);
+  const theirs=create(2,3,"乙方样本",true,true);
+  create(1,1,"未接收草稿",false,false);
+  create(1,1,"有回执无报告",true,false);
+  assert.equal(store.reviewTask({spaceId:1,accountId:1},mine,"returned","待补来源",1),"recorded");
+  const app=await start(t,file);
+  const [a,b]=await Promise.all([owner,other].map(async account=>readCookie(await app.login(account))));
+  const board="/team/evidence", detail="/tasks/detail";
+  assert.equal((await app.http(board)).headers.get("Location"),"/login");
+  const allA=await (await app.http(board,{cookie:a})).text();
+  assert.match(allA,/甲员工.*已接收.*<dd>2<\/dd>.*已记录报告.*<dd>1<\/dd>.*已退回.*<dd>1<\/dd>/s);
+  assert.match(allA,/未有证据员工.*暂无可核对的派工证据/s);
+  assert.match(allA,/甲方样本.*已退回/s);
+  assert.match(allA,/近期派工中已记录报告的样本/);
+  assert.doesNotMatch(allA,/乙方|私有正文|未接收草稿|有回执无报告/);
+  const filtered=await (await app.http(board+"?employee=1",{cookie:a})).text();
+  assert.match(filtered,/value="1" selected/);
+  assert.match(filtered,new RegExp("anchor="+mine+"&amp;evidenceEmployee=1"));
+  const source=detail+"?anchor="+mine+"&evidenceEmployee=1";
+  const item=await (await app.http(source,{cookie:a})).text();
+  assert.match(item,/私有正文 甲方样本/);
+  assert.match(item,/href="\/team\/evidence\?employee=1">返回员工交付证据/);
+  assert.equal((await app.http(source,{cookie:b})).status,404);
+  assert.equal((await app.http(board+"?employee=3",{cookie:a})).status,404);
+  assert.equal((await app.http(board+"?employee=x",{cookie:a})).status,400);
+  const boardB=await (await app.http(board,{cookie:b})).text();
+  assert.match(boardB,new RegExp("anchor="+theirs+"&amp;evidenceEmployee=all"));
+  assert.doesNotMatch(boardB,/甲方|待补来源/);
+  const review=await app.http("/tasks/review",{method:"POST",cookie:b,body:new URLSearchParams({
+    anchor:theirs,decision:"accepted",note:"",evidenceEmployee:"3"
+  })});
+  assert.equal(review.status,303);
+  assert.equal(review.headers.get("Location"),detail+"?anchor="+theirs+"&evidenceEmployee=3");
+});
+
 test("导出仅包含当前空间可见索引，不携带附件内容、报告正文或实例配置", async t => {
   const file=databaseFixture(t);
   const users=["alpha","bravo","empty"].map(name=>({

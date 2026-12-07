@@ -1,3 +1,4 @@
+import { evidenceFilterHref } from "./employee-evidence.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
 import { dispatchState, dispatchStatusText } from "./dispatch-state.js";
 import { employeeRoles, expansionTextLimits } from "./team-expansion.js";
@@ -143,7 +144,34 @@ export function teamPage(principal, data) {
     <div class="panel-header"><h2>员工名额</h2><a class="conversation-link" href="/team/expansion">增员申请</a></div>
     <p class="list-note">${quotaText(capacity)}，数字领导不计入。</p>
     ${canReview ? '<a class="conversation-link" href="/team/review">增员审批</a>' : ""}
-  </section>${contents}`);
+      <p class="list-note"><a class="conversation-link" href="/team/evidence">员工交付证据</a></p>
+</section>${contents}`);
+}
+
+export function employeeEvidencePage(principal, data, error, retryHref = evidenceFilterHref("all")) {
+  const status = { accepted: "已验收", returned: "已退回" };
+  const section = data ? `<form method="get" action="/team/evidence" class="dispatch-compose">
+    <div class="field"><label for="evidence-employee">按员工筛选</label>
+    <select id="evidence-employee" name="employee">
+      <option value="all">全部员工</option>
+      ${data.roster.map(({ id, name }) => `<option value="${id}"${id === data.employee ? " selected" : ""}>${escape(name)}</option>`).join("")}
+    </select></div><button class="btn" type="submit">查看</button>
+  </form>
+  <p class="list-note">只统计已确认的接收、报告与人工验收记录，不生成分数。</p>
+  ${data.totals.length ? `<ul class="board-grid">${data.totals.map(row => `<li class="panel task-evidence">
+    <strong>${escape(row.name)}</strong>
+    ${row.accepted ? `<dl><div><dt>已接收</dt><dd>${row.accepted}</dd></div>
+      <div><dt>已记录报告</dt><dd>${row.reports}</dd></div>
+      <div><dt>已验收</dt><dd>${row.approved}</dd></div>
+      <div><dt>已退回</dt><dd>${row.returned}</dd></div></dl>` : '<p>暂无可核对的派工证据。</p>'}</li>`).join("")}</ul>` : "<p>暂无数字员工。</p>"}
+  <h2>近期派工中已记录报告的样本</h2>
+  ${data.samples.length ? `<ul class="conversation-entries">${data.samples.map(item => `<li>
+    <a href="/tasks/detail?${escape(new URLSearchParams({ anchor: item.anchor, evidenceEmployee:String(data.employee ?? "all") }).toString())}">
+      <strong>${escape(item.title)}</strong><span>${escape(item.name)} · ${status[item.decision] ?? "未验收"}</span></a></li>`).join("")}</ul>`
+    : '<p class="empty-state">暂无已记录的报告样本。</p>'}` : `<p class="error" role="alert">${escape(error)}</p>
+      <a class="conversation-link" href="${escape(retryHref)}">重新打开员工证据</a>`;
+  return workspacePage(principal, "/team", "员工交付证据", `<section class="panel">${section}
+    <p><a class="conversation-link" href="/team">返回我的团队</a></p></section>`);
 }
 
 const requestStates = { pending: "待审批", approved: "已批准", rejected: "已驳回" };
@@ -306,7 +334,7 @@ function statusLabel(record, kind = "summary", live = true) {
   return `<span data-dispatch-status="${escape(record.anchor)}" data-dispatch-status-kind="${kind}">${label}</span>`;
 }
 
-function ownerReviewPanel(record, edit) {
+function ownerReviewPanel(record, edit, backEmployee) {
   if (!record?.report) return "";
   const { anchor, ownerReview: prior } = record;
   const error = edit?.message ? `<p class="error" role="alert">${escape(edit.message)}</p>` : "";
@@ -322,6 +350,7 @@ function ownerReviewPanel(record, edit) {
   return `<section class="task-evidence"><h3>人工验收</h3>${error}
     <form class="dispatch-compose" method="post" action="/tasks/review">
       <input type="hidden" name="anchor" value="${escape(anchor)}">
+      ${backEmployee !== null ? `<input type="hidden" name="evidenceEmployee" value="${escape(backEmployee)}">` : ""}
       <div class="field"><label for="task-review-decision">处理结果</label>
       <select id="task-review-decision" name="decision" required>
         <option value="">请选择</option>
@@ -337,7 +366,7 @@ ${escape(edit?.note ?? "")}</textarea></div>
   </section>`;
 }
 
-export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null) {
+export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null, backEmployee = null) {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
     : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
     : `${dispatchDetails(record)}
@@ -351,7 +380,8 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
           <button class="btn" type="submit">查询员工报告</button>
         </form>` : ""}`}`;
   return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
-    ${contents}${ownerReviewPanel(record, reviewEdit)}
+    ${contents}${ownerReviewPanel(record, reviewEdit, backEmployee)}
+    ${backEmployee !== null ? `<p><a class="conversation-link" href="${escape(evidenceFilterHref(backEmployee))}">返回员工交付证据</a></p>` : ""}
     <a class="conversation-link" href="/tasks">返回任务看板</a>
   </section>`);
 }
