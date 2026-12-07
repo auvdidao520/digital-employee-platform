@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { readVikaWorkOrder } from "../src/vika-work-order.js";
+import { readVikaRoundResult, readVikaWorkOrder } from "../src/vika-work-order.js";
 
 const alpha = "11223344-aabb-ccdd-eeff-123456789abc";
 const bravo = "11223345-aabb-ccdd-eeff-123456789abc";
@@ -46,6 +46,8 @@ test("does not expose body or confuse no native task, ambiguous result and a mis
   assert.deepEqual(await read(), { state: "ambiguous" });
   payload = body(bravo, [row("foreign")]);
   assert.deepEqual(await read(), { state: "binding-mismatch" });
+  payload = body(bravo, null);
+  assert.deepEqual(await read(), { state: "unavailable" });
   payload = { ...body(alpha, [row("foreign")]), key: key.replace("1-", "2-") };
   assert.deepEqual(await read(), { state: "unavailable" });
   payload = body(alpha, [{ ...row("invalid"), id: "t1\n" }]);
@@ -71,4 +73,36 @@ test("invalid route keys never contact the bridge; HTTP errors and stalled respo
   assert.deepEqual(await readVikaWorkOrder(cfg, key), { state: "unavailable" });
   behavior = res => res.write('{"orders":');
   assert.deepEqual(await readVikaWorkOrder(cfg, key, { timeoutMs: 100 }), { state: "unavailable" });
+});
+
+test("round client validates binding and exact attempt, and never falls back to a cached draft", async t => {
+  const report = { state: "result", taskId: "t1", round: 2, reportId: 19, summary: "完成", draft: "新稿\n含中文" };
+  let envelope = { binding: alpha, key, result: report };
+  const paths = [];
+  const port = await bridge(t, (req, res) => {
+    paths.push(req.url);
+    assert.equal(req.headers["x-dep-binding"], alpha);
+    assert.equal(req.headers.authorization, "Bearer " + token);
+    if (!envelope) return res.writeHead(404).end();
+    res.end(JSON.stringify(envelope));
+  });
+  const load = () => readVikaRoundResult({ port, token, expectedBinding: alpha }, key);
+  assert.deepEqual(await load(), report);
+  envelope = { ...envelope, result: { ...report, state: "no-result", draft: "不要显示" } };
+  assert.deepEqual(await load(), { state: "no-result", taskId: "t1", round: 2, reportId: 19 });
+  envelope = { ...envelope, result: { state: "awaiting-report", draft: "不要显示" } };
+  assert.deepEqual(await load(), { state: "awaiting-report" });
+  envelope = { binding: alpha, key, result: { ...report, round: 0 } };
+  assert.deepEqual(await load(), { state: "unavailable" });
+  envelope = { binding: alpha, key, result: { ...report, reportId: "19" } };
+  assert.deepEqual(await load(), { state: "unavailable" });
+  envelope = { binding: alpha, key, result: { ...report, summary: "", draft: " " } };
+  assert.deepEqual(await load(), { state: "unavailable" });
+  envelope = { binding: alpha, key: key.replace("1-", "2-"), result: report };
+  assert.deepEqual(await load(), { state: "unavailable" });
+  envelope = { binding: bravo, key, result: report };
+  assert.deepEqual(await load(), { state: "binding-mismatch" });
+  envelope = null;
+  assert.deepEqual(await load(), { state: "unavailable" });
+  assert.deepEqual(new Set(paths), new Set(["/work-order-results/" + key]));
 });

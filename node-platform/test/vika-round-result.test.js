@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { readVikaRoundResult } from "../src/vika-work-order.js";
 import { prepareRoundResult } from "../../tools/dep-connector-poc/round-result.mjs";
 
 function fixture(t, path = ":memory:") {
@@ -145,4 +146,6 @@ test("bridge HTTP returns only the matching round and requires its own binding",
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { binding, key,
     result: { state: "result", taskId: "t1", round: 2, reportId: 2, summary: "", draft: "new" } });
+  assert.deepEqual(await readVikaRoundResult({ port, token, expectedBinding: binding }, key),
+    { state: "result", taskId: "t1", round: 2, reportId: 2, summary: "", draft: "new" });
 });
