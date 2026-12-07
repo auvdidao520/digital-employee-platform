@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { openStore, readMemberBinding } from "../src/store.js";
 
-test("v2 roster migrates to pending bindings, retaining ownership and member IDs", async t => {
+async function legacyDatabase(t) {
   const directory = await mkdtemp(join(tmpdir(), "dep-ledger-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const filename = join(directory, "platform.sqlite");
@@ -31,7 +34,11 @@ test("v2 roster migrates to pending bindings, retaining ownership and member IDs
         (102, 11, 'employee', 'A employee', 'bravo'), (201, 22, 'employee', 'B employee', 'charlie');
     `);
   } finally { v2.close(); }
+  return filename;
+}
 
+test("v2 roster migrates to pending bindings, retaining ownership and member IDs", async t => {
+  const filename = await legacyDatabase(t);
   assert.throws(() => readMemberBinding(filename, "owner.a", "alpha"), /版本不兼容/);
   const store = openStore(filename);
   try {
@@ -60,5 +67,46 @@ test("v2 roster migrates to pending bindings, retaining ownership and member IDs
     assert.equal(readMemberBinding(filename, "owner.a", "alpha"), false);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM vika_bindings WHERE member_id = 101").get().n, 1);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { db.close(); }
+});
+
+test("a failed v2 migration rolls back the table rename, roster and version", async t => {
+  const filename = await legacyDatabase(t);
+  const db = new DatabaseSync(filename);
+  try {
+    // Force the migration to fail after renaming and copying the roster.
+    db.exec("CREATE TABLE vika_bindings (reserved TEXT)");
+    assert.throws(() => openStore(filename), /table vika_bindings already exists/);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 2);
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'legacy_team_members'").get(), undefined);
+    assert.deepEqual(db.prepare("SELECT id, binding_key FROM team_members ORDER BY id").all().map(Object.values),
+      [[101, "alpha"], [102, "bravo"], [201, "charlie"]]);
+    db.exec("DROP TABLE vika_bindings");
+  } finally { db.close(); }
+  const retry = openStore(filename);
+  retry.close();
+  assert.equal(readMemberBinding(filename, "owner.a", "alpha"), true);
+});
+
+test("concurrent CLI registrations from two owners leave exactly one member and binding", async t => {
+  const filename = await legacyDatabase(t);
+  openStore(filename).close();
+  const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
+  const run = promisify(execFile);
+  const owners = ["owner.a", "owner.b"];
+  const results = await Promise.allSettled(owners.map(owner => run(process.execPath,
+    [entry, "register-member", owner, "employee", "Race entrant", "contested"],
+    { env: { ...process.env, DEP_NODE_DB: filename }, timeout: 7000 })));
+  assert.equal(results.filter(x => x.status === "fulfilled").length, 1);
+  const winner = results.findIndex(x => x.status === "fulfilled");
+  const loser = 1 - winner;
+  assert.equal(results[loser].reason.code, 1);
+  assert.match(results[loser].reason.stderr, /登记失败/);
+  assert.equal(readMemberBinding(filename, owners[winner], "contested"), true);
+  assert.equal(readMemberBinding(filename, owners[loser], "contested"), false);
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM team_members WHERE name = 'Race entrant'").get().n, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM vika_bindings WHERE binding_key = 'contested'").get().n, 1);
   } finally { db.close(); }
 });
