@@ -10,11 +10,11 @@ const roundStatesWithoutEvidence = new Set([
 ]);
 const isNativeId = value => typeof value === "string" && nativeIdPattern.test(value);
 const isPositiveInteger = value => Number.isSafeInteger(value) && value > 0;
-
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // Backend primitive only. Callers must load the config and attempt key
 // from the same authorized binding generation, never from browser input.
-async function readBoundAttempt(config, key, route, timeoutMs) {
+async function readBoundAttempt(config, key, { route, acceptsPayload, timeoutMs }) {
   validateVikaBridgeConfig(config);
   if (typeof key !== "string" || !keyPattern.test(key)) throw new TypeError("无效的 Vika 派工编号");
   const { status, value } = await readVikaBridgeJson(config, route + encodeURIComponent(key), {
@@ -22,16 +22,18 @@ async function readBoundAttempt(config, key, route, timeoutMs) {
   });
   if (status === 401 || status === 403) return noResult("authorization-failed");
   if (status === 409) return noResult("binding-mismatch");
-  if (status !== 200 || !validBridgeBinding(value?.binding) || value.key !== key) return noResult("unavailable");
+  if (status !== 200 || !validBridgeBinding(value?.binding) || value.key !== key ||
+      !acceptsPayload(value)) return noResult("unavailable");
   if (value.binding !== config.expectedBinding) return noResult("binding-mismatch");
   return { state: "verified", value };
 }
 
 export async function readVikaWorkOrder(config, key, { timeoutMs = 2500 } = {}) {
-  const response = await readBoundAttempt(config, key, "/work-orders/", timeoutMs);
+  const response = await readBoundAttempt(config, key, {
+    route: "/work-orders/", acceptsPayload: value => Array.isArray(value.orders), timeoutMs
+  });
   if (response.state !== "verified") return response;
   const { value } = response;
-  if (!Array.isArray(value.orders)) return noResult("unavailable");
   if (value.orders.length === 0) return noResult("not-observed");
   if (value.orders.length !== 1) return noResult("ambiguous");
   const order = value.orders[0];
@@ -46,7 +48,9 @@ export async function readVikaWorkOrder(config, key, { timeoutMs = 2500 } = {}) 
 // A selected report is evidence about the matching attempt, not a user-facing
 // delivery receipt. Never fall back to the aggregate work-order draft.
 export async function readVikaRoundResult(config, key, { timeoutMs = 2500 } = {}) {
-  const response = await readBoundAttempt(config, key, "/work-order-results/", timeoutMs);
+  const response = await readBoundAttempt(config, key, {
+    route: "/work-order-results/", acceptsPayload: value => isObject(value.result), timeoutMs
+  });
   if (response.state !== "verified") return response;
   const result = response.value.result;
   const state = result?.state;

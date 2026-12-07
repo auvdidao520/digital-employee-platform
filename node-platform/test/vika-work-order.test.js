@@ -46,6 +46,8 @@ test("does not expose body or confuse no native task, ambiguous result and a mis
   assert.deepEqual(await read(), { state: "ambiguous" });
   payload = body(bravo, [row("foreign")]);
   assert.deepEqual(await read(), { state: "binding-mismatch" });
+  payload = body(bravo, null);
+  assert.deepEqual(await read(), { state: "unavailable" });
   payload = { ...body(alpha, [row("foreign")]), key: key.replace("1-", "2-") };
   assert.deepEqual(await read(), { state: "unavailable" });
   payload = body(alpha, [{ ...row("invalid"), id: "t1\n" }]);
