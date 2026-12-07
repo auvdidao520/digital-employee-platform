@@ -142,7 +142,8 @@ async function run() {
       const result=store.rotateEmployeeBinding(owner,adminNumber(member),adminNumber(generation),binding);
       if(result.state!=="pending_verification"){
         const errors={"must-pause":"先暂停该员工的新派工。",unresolved:"先核对旧工单与已发追问，仍有未确认结果。",
-          "binding-already-used":"实例标识已使用，不能复用。"};
+          "binding-already-used":"实例标识已使用，不能复用。",
+          "has-live-attachments":"旧代报告的交付文件仍依赖原实例；暂不能换绑。"};
         throw new Error(errors[result.state]??"员工、绑定代际或参数不匹配。");
       }
       console.log(JSON.stringify(result));

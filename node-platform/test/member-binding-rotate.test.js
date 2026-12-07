@@ -73,3 +73,21 @@ test("the Node host command keeps the moved generation pending after restart",t=
     assert.ok(!after.isDispatchPaused(1,1,2));
   } finally {after.close();}
 });
+
+
+test("refuses to retire a binding that is still the only authorized source of a published file",t=>{
+  const store=openStore(":memory:");
+  t.after(()=>store.close());
+  assert.ok(store.createAccount("alpha","Alpha",{salt:randomBytes(16),hash:randomBytes(64)}));
+  assert.ok(store.registerMember("alpha","employee","Writer","original"));
+  const approval={spaceId:1,memberId:1,generation:1,bindingKey:"original",port:31000,expectedBinding:randomUUID()};
+  const {intent}=store.recordDispatchIntent(1,{memberId:1,title:"Fixture",instruction:"Fixture",requestId:randomUUID()},approval);
+  const proof={intentId:intent.id,attemptKey:intent.attemptKey,bindingGeneration:1,bridgeBinding:approval.expectedBinding};
+  assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
+  assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t9",round:1,reportId:1,summary:"Published fixture",
+    draft:"[[dep-output:receipt.txt sha256="+"0".repeat(64)+"]]"}),"recorded");
+  assert.ok(store.setMemberDispatchPaused({spaceId:1,accountId:1},1,1,true,Date.now()));
+  assert.equal(store.rotateEmployeeBinding("alpha",1,1,"replacement").state,"has-live-attachments");
+  assert.equal(store.dispatchBindingsForSpace(1)[0].generation,1);
+  assert.equal(store.dispatchReportDestination(1,intent.id).bridgeBinding,approval.expectedBinding);
+});

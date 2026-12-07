@@ -67,6 +67,7 @@ test("leader summary and UI reflect only the authenticated team's mixed evidence
   assert.equal(other.summary.partial,false);
   assert.equal(other.summary.counts.reports,1);
   assert.doesNotMatch(JSON.stringify(other),/Leader A|Worker success/);
+  assert.match(await (await request("/team",null,a)).text(),/已授权汇总/);
   const page=await (await request("/team/leader",null,a)).text();
   assert.match(page,/Worker success.*Worker ended/s);
   assert.match(page,/部分任务已有报告/);
@@ -75,4 +76,7 @@ test("leader summary and UI reflect only the authenticated team's mixed evidence
   assert.equal((await request("/team/leader",null,c)).status,404);
   validLeader=false;
   assert.equal((await request(api,la.token)).status,403);
+  const unbound=await (await request("/team",null,a)).text();
+  assert.doesNotMatch(unbound,/已授权汇总/);
+  assert.match(unbound,/领导工具未获授权/);
 });

@@ -1,3 +1,4 @@
+import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { positiveSafeInteger,validBindingKey } from "./vika-identifiers.js";
 import { dispatchPauseLookup } from "./member-dispatch-control.js";
 
@@ -16,6 +17,16 @@ export function memberBindingRotateStore(db,transaction,{ownerSpace,audit}) {
       AND (r.intent_id IS NULL
         OR EXISTS (SELECT 1 FROM dispatch_followups f WHERE f.intent_id=i.id AND f.state NOT IN ('result','ended')))
     LIMIT 1`);
+  const publicationCandidates=db.prepare(`
+    SELECT r.summary,r.draft FROM dispatch_intents i JOIN dispatch_results r ON r.intent_id=i.id
+    WHERE i.space_id=? AND i.member_id=? AND i.binding_generation=?
+      AND (instr(r.summary,'[[dep-output:')>0 OR instr(r.draft,'[[dep-output:')>0)`);
+  function hasLivePublications(spaceId,memberId,generation) {
+    for (const report of publicationCandidates.iterate(spaceId,memberId,generation)) {
+      if (declaredArtifacts(report).length) return true;
+    }
+    return false;
+  }
   const archive=db.prepare("UPDATE vika_bindings SET state='archived' WHERE member_id=? AND generation=? AND state='pending_verification'");
   const register=db.prepare("INSERT INTO vika_bindings(member_id,generation,binding_key,state) VALUES(?,?,?,'pending_verification')");
   const paused=dispatchPauseLookup(db);
@@ -29,6 +40,7 @@ export function memberBindingRotateStore(db,transaction,{ownerSpace,audit}) {
         if(!binding||binding.generation!==expectedGeneration||!positiveSafeInteger(binding.generation+1))return {state:"stale"};
         if(!paused(spaceId,memberId,expectedGeneration))return {state:"must-pause"};
         if(unresolved.get(spaceId,memberId,expectedGeneration))return {state:"unresolved"};
+        if(hasLivePublications(spaceId,memberId,expectedGeneration))return {state:"has-live-attachments"};
         if(existing.get(nextBindingKey))return {state:"binding-already-used"};
         const generation=binding.generation+1;
         if(archive.run(memberId,expectedGeneration).changes!==1) throw new Error("绑定变更，请重新核对");
