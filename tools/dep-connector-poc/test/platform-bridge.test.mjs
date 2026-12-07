@@ -89,6 +89,49 @@ try {
   rmSync(claimedQueue);
   await checkLegacyRetry();
 
+  const attachmentKey = "103-" + randomUUID();
+  const bytes = Buffer.from("private text attachment");
+  const withAttachment = {
+    key: attachmentKey, title: "attachment", text: "examine",
+    attachment: { name: "file.txt", content: bytes.toString("base64") }
+  };
+  const postFile = body => fetch(url + "/work-orders/text-attachment", {
+    method: "POST", headers, body: JSON.stringify(body)
+  });
+  const response = await postFile(withAttachment);
+  assert.equal(response.status, 202);
+  const receipt = await response.json();
+  const filePath = join(stateDir, "attachments", attachmentKey + ".txt");
+  assert.deepEqual(readFileSync(filePath), bytes);
+  const envelopeName = "dep-task-" + attachmentKey + "-a1.json";
+  const envelopePath = join(queueDir, envelopeName);
+  const preserved = readFileSync(envelopePath);
+  // Pending queue and consumed ledger are distinct authoritative states.
+  rmSync(filePath);
+  assert.equal((await postFile({ ...withAttachment, text: "different" })).status, 409);
+  assert.throws(() => readFileSync(filePath), { code: "ENOENT" });
+  const pendingRetry = await postFile(withAttachment);
+  assert.equal(pendingRetry.status, 202);
+  assert.deepEqual(await pendingRetry.json(), receipt);
+  assert.deepEqual(readFileSync(filePath), bytes);
+  assert.deepEqual(readFileSync(envelopePath), preserved);
+  const statePath = join(stateDir, "state.json");
+  const committed = JSON.parse(readFileSync(statePath, "utf8"));
+  const accepted = JSON.parse(preserved);
+  committed.events[accepted.id] = { envelope: accepted };
+  writeFileSync(statePath, JSON.stringify(committed));
+  rmSync(envelopePath);
+  rmSync(filePath);
+  const acceptedRetry = await postFile(withAttachment);
+  assert.equal(acceptedRetry.status, 202);
+  assert.deepEqual(await acceptedRetry.json(), receipt);
+  assert.deepEqual(readFileSync(filePath), bytes);
+  assert.deepEqual(readdirSync(queueDir), files);
+  writeFileSync(filePath, Buffer.alloc(bytes.length, 0x21));
+  assert.equal((await postFile(withAttachment)).status, 503);
+  assert.deepEqual(readFileSync(filePath), Buffer.alloc(bytes.length, 0x21));
+  assert.deepEqual(readdirSync(queueDir), files);
+
   const invalidInput = await fetch(url + "/work-orders", { method: "POST", headers, body: "{" });
   assert.equal(invalidInput.status, 400);
   db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)").run("t1","done","test",null,"43","fake","dep","dep-task-"+key+"-a1",Date.now());

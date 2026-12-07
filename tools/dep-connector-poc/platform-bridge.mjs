@@ -5,7 +5,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { attachmentReference, parseTextAttachment, storeTextAttachment, verifiedAttachment } from "./text-attachment.mjs";
+import { attachmentReference, ensureTextAttachment, parseTextAttachment, storeTextAttachment } from "./text-attachment.mjs";
 import { prepareRoundResult } from "./round-result.mjs";
 
 const data = resolve(process.env.DEP_RUNTIME_DATA || "/runtime/data");
@@ -164,7 +164,7 @@ createServer(async (request, response) => {
       }
       if (status === "conflict") return send(response, 409, { error: "Event payload conflict" });
       if (status !== "same") return send(response, 503, { error: "Queue submission unconfirmed" });
-      if (attachment) verifiedAttachment(queue, key, attachmentReference(attachment));
+      if (attachment) ensureTextAttachment(queue, key, attachment);
       return send(response, 202, { queued: true, binding, key,
         ...(attachment ? { attachmentDigest: attachment.digest } : {}) });
     }
