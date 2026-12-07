@@ -198,3 +198,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
   border: 1px solid var(--line); border-radius: 10px;
   font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+
+.team-card .list-note { margin: .8rem 0 0; }
+.team-card .conversation-link { display: inline-block; padding-block: .65rem; }
+.team-card .tag-ready { background: var(--accent-soft); color: var(--accent-text); }
+.team-card .emp-card { flex-wrap: wrap; }
+.team-card .emp-id { flex: 1 1 5rem; }

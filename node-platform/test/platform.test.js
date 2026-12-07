@@ -303,6 +303,60 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   assert.match(await (await getTeam(cookies[0])).text(), /甲方领导/);
 });
 
+test("团队仅为当前空间的已批准员工提供会话入口，撤销授权后旧地址失效", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, outsider] = ["owner", "outside"].map(name => ({
+    username: name + ".team",
+    displayName: name,
+    password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const store = openStore(file);
+  try {
+    for (const [username, role, name, key] of [
+      [owner.username, "employee", "可用员工", "owner-approved"],
+      [owner.username, "employee", "待批准员工", "owner-pending"],
+      [owner.username, "employee", "归档员工", "owner-past"],
+      [owner.username, "leader", "独立领导", "owner-lead"],
+      [outsider.username, "employee", "另一个账号的员工", "other-active"]
+    ]) assert.equal(store.registerMember(username, role, name, key), true);
+  } finally { store.close(); }
+  const db = new DatabaseSync(file);
+  try { db.prepare("UPDATE vika_bindings SET state = 'archived' WHERE member_id = 3").run(); }
+  finally { db.close(); }
+  const approvalFile = join(dirname(file), "team-approvals.json");
+  const token = randomBytes(32).toString("hex"), expectedBinding = randomUUID();
+  writeFileSync(approvalFile, JSON.stringify([{ spaceId: 1, memberId: 1, generation: 1,
+    bindingKey: "owner-approved", port: 49123, expectedBinding, token }]), { mode: 0o600 });
+  let app = await start(t, file, "0", approvalFile);
+  const [ownerCookie, otherCookie] = await Promise.all([owner, outsider].map(async x => readCookie(await app.login(x))));
+  const roster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.match(roster, /可用员工.*可派工.*href="\/conversations\?employee=1"/s);
+  assert.match(roster, /待批准员工.*待验证/s);
+  assert.match(roster, /归档员工.*已归档/s);
+  assert.match(roster, /独立领导.*领导协作待接入/s);
+  assert.equal((roster.match(/\/conversations\?employee=/g) ?? []).length, 1);
+  for (const hidden of [token, expectedBinding, "owner-approved", "另一个账号的员工"]) {
+    assert.equal(roster.includes(hidden), false);
+  }
+  const direct = "/conversations?employee=1";
+  let reply = await app.http(direct, { cookie: ownerCookie });
+  assert.equal(reply.status, 200);
+  assert.match(await reply.text(), /<option value="1" selected>可用员工/);
+  reply = await app.http(direct, { cookie: otherCookie });
+  assert.equal(reply.status, 404);
+  assert.doesNotMatch(await reply.text(), /可用员工/);
+  assert.equal((await app.http("/conversations?employee=2", { cookie: ownerCookie })).status, 404);
+  assert.equal((await app.http("/conversations?employee=1&space=1", { cookie: ownerCookie })).status, 400);
+  assert.equal((await app.http(direct, { cookie: ownerCookie, method: "POST" })).status, 400);
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port);
+  const freshRoster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.doesNotMatch(freshRoster, /\/conversations\?employee=/);
+  assert.equal((await app.http(direct, { cookie: ownerCookie })).status, 404);
+});
+
 test("任务看板从会话派生归属，显示最近草稿但不带执行内容", { timeout: 20_000 }, async t => {
   const file = databaseFixture(t);
   const first = { username: "tasks.a", displayName: "甲方", password: randomBytes(18).toString("hex") };
