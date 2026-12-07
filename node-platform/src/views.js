@@ -186,8 +186,12 @@ export function leaderPlansPage(principal, { goals = [], goal = null, unavailabl
     ready:"待派工", blocked:"等待前置报告", unconfirmed:"接收未确认",
     accepted:"已接收，待报告", reported:"已核验报告", ended:"已结束，未报告"
   };
+  const returned = goal?.steps.filter(step=>step.state==="reported").length ?? 0;
+  const progress = goal?.approved ? `<p>${returned} / ${goal.steps.length} 步有核验报告。${
+    returned===goal.steps.length ? "可在任务看板验收。" : "未交齐，不算全部完成。"
+  }</p>` : "";
   const sections = unavailable ? "" : goal ? `<h2>${escape(goal.title)}</h2>
-    <p>最多 ${goal.budget} 步 · ${goal.approved ? "已批准" : (goal.steps.length ? "待批准 · 版本 " + goal.version : "等待领导提交方案")}</p>
+    <p>最多 ${goal.budget} 步 · ${goal.approved ? "已批准" : (goal.steps.length ? "待批准 · 版本 " + goal.version : "等待领导提交方案")}</p>${progress}
     ${goal.steps.length ? `<ol>${goal.steps.map(step => `<li class="panel task-evidence">
       <strong>${escape(step.id)} · ${escape(employeeNames?.get(step.employee) ?? "员工编号 " + step.employee)}</strong>
       <p>${escape(step.text)}</p><p>依赖：${step.dependsOn.length ? escape(step.dependsOn.join("、")) : "无"}</p>

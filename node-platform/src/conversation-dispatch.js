@@ -54,8 +54,9 @@ export function conversationDispatch(store, approvals) {
   }
 
   const pendingReports = new Map();
-  async function pullReport(spaceId, intent, pinned, approval) {
+  async function pullReport(spaceId, intent, pinned, approval, stillAllowed) {
     const result = await readVikaRoundResult(approval, intent.attemptKey);
+    if (stillAllowed && !stillAllowed()) return "authority-revoked";
     if (reportTarget(spaceId, intent, pinned) !== approval) return "target-unavailable";
     if (result.state !== "result") {
       if (observedTerminalState(result.state)) {
@@ -63,7 +64,7 @@ export function conversationDispatch(store, approvals) {
           const saved = store.recordDispatchTerminalObservation(spaceId, {
             intentId: intent.id, bindingGeneration: intent.bindingGeneration,
             attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-          }, result.state, Date.now());
+          }, result.state, Date.now(), stillAllowed);
           if (!saved) return "observation-not-saved";
         } catch (error) {
           console.error("原实例回执记录失败", error);
@@ -75,7 +76,8 @@ export function conversationDispatch(store, approvals) {
     const outcome = store.recordDispatchResult(spaceId, {
       intentId: intent.id, bindingGeneration: intent.bindingGeneration,
       attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-    }, result);
+    }, result, stillAllowed);
+    if (outcome === "authority-revoked") return outcome;
     return outcome === "recorded" || outcome === "already-recorded" ? outcome : "unavailable";
   }
 
@@ -171,17 +173,18 @@ export function conversationDispatch(store, approvals) {
       if (result.state==="missing" && fileId===null) return {state:"ready",files:[]};
       return result;
     },
-    async refreshReport(spaceId, anchor) {
+    async refreshReport(spaceId, anchor, guard = null) {
       const intent = store.reservedDispatchForAnchor(spaceId, anchor);
       if (!intent?.accepted) return "not-found";
       if (store.dispatchResultForSpace(spaceId, intent.id)) return "already-recorded";
       const pinned = store.dispatchReportDestination(spaceId, intent.id);
       const approval = reportTarget(spaceId, intent, pinned);
       if (!approval) return "target-unavailable";
-      const key = intent.attemptKey;
+      // A page refresh and a credential-bound tool call do not share a write authorization.
+      const key = intent.attemptKey + (guard ? ":"+guard.slot : ":owner");
       if (pendingReports.has(key)) return pendingReports.get(key);
       if (pendingReports.size >= 8) return "busy";
-      const attempt = pullReport(spaceId, intent, pinned, approval).finally(() => pendingReports.delete(key));
+      const attempt = pullReport(spaceId, intent, pinned, approval, guard?.stillAllowed).finally(() => pendingReports.delete(key));
       pendingReports.set(key, attempt);
       return attempt;
     },

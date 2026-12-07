@@ -877,6 +877,20 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return redirect(response, leaderPlanPath + "?id=" + id);
   }
 
+  async function refreshLeaderStepReport(spaceId,id,stepId,authorization) {
+    const selected = store.leaderStepForReports(spaceId,id,stepId);
+    if (!selected) return {state:"missing"};
+    if (selected.state === "reported") return {state:selected.state};
+    if (!["accepted","ended"].includes(selected.state)) return {state:"unconfirmed"};
+    const {memberId,generation}=planGrants.get(spaceId);
+    const next = await dispatch.refreshReport(spaceId,selected.anchor,{
+      slot:"leader:"+memberId+":"+generation,
+      stillAllowed:()=>authorizeLeaderPlan(authorization).status===200
+    });
+    const actual = store.leaderStepForReports(spaceId,id,stepId);
+    return {state:actual && ["reported","ended"].includes(actual.state) ? actual.state : next};
+  }
+
   async function leaderPlanTool({request,response,url}, mode = "read") {
     const access = authorizeLeaderPlan(request.headers.authorization);
     if (access.status !== 200) return json(response, access.status, { error: "派工计划工具未授权" });
@@ -884,7 +898,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       if (!url.search) return json(response, 200, { goals: store.leaderGoalsForSpace(access.spaceId) });
       const id = url.searchParams.get("id");
       if (url.searchParams.size !== 1 || !validDispatchRequestId(id)) return json(response, 400, { error: "无效的计划编号" });
-      const goal = store.leaderGoalForSpace(access.spaceId, id);
+      const goal = store.leaderGoalForSpace(access.spaceId, id, {includeReports:true});
       return goal ? json(response, 200, { goal }) : json(response, 404, { error: "计划不存在" });
     }
     if (url.search || request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
@@ -895,12 +909,18 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     try { payload = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes)); }
     catch { return json(response, 400, { error: "无效的方案 JSON" }); }
     if (!payload || Object.keys(payload).length !== 2 || !validDispatchRequestId(payload.id) ||
-        (mode === "dispatch" ? typeof payload.step !== "string" || payload.step.length > 32 : !Array.isArray(payload.steps))) {
+        (mode !== "propose" ? typeof payload.step !== "string" || payload.step.length > 32 : !Array.isArray(payload.steps))) {
       return json(response, 400, { error: "无效的计划编号或步骤" });
     }
     // The request body may arrive after the original leader binding rotates.
     const latest = authorizeLeaderPlan(request.headers.authorization);
     if (latest.status !== 200) return json(response, latest.status, { error: "派工计划工具未授权" });
+    if (mode === "reports") {
+      const result = await refreshLeaderStepReport(latest.spaceId,payload.id,payload.step,request.headers.authorization);
+      const current = authorizeLeaderPlan(request.headers.authorization);
+      if (current.status !== 200) return json(response,current.status,{ error:"派工计划工具未授权" });
+      return json(response,result.state === "missing" ? 404 : 200,result);
+    }
     if (mode === "dispatch") {
       const result = await deliverLeaderStep(latest.spaceId, payload.id, payload.step);
       const status = {missing:404,accepted:200,reported:200,ended:200}[result.state] ?? 409;
@@ -1028,6 +1048,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     [leaderPlanPath + "/dispatch", { POST:requireSession(runLeaderPlanStep) }],
     ["/api/leader/plans", { query:true, GET: context => leaderPlanTool(context), POST: context => leaderPlanTool(context, "propose") }],
     ["/api/leader/plans/dispatch", { POST: context => leaderPlanTool(context, "dispatch") }],
+    ["/api/leader/plans/report", { POST: context => leaderPlanTool(context, "reports") }],
     ["/team/evidence", { query: true, GET: requireSession(showEmployeeEvidence) }],
     ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
     ["/team/review", {

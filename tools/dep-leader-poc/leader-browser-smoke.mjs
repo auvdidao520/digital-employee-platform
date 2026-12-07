@@ -102,6 +102,7 @@ test("leader UI preserves the shell through decision, denial, dispatch and retur
       assert.match(await page.getByRole("alert").innerText(),/未确认接收/);
       await page.getByRole("button",{name:"重试原工单"}).click();
       assert.match(await page.locator("main").innerText(),/已接收，待报告/);
+      assert.match(await page.locator("main").innerText(),/0 \/ 2 步有核验报告/);
       await page.getByRole("link",{name:"查看原工单"}).click();
       assert.match(page.url(),/\/tasks\/detail\?anchor=/);
       await page.getByRole("link",{name:"返回派工计划"}).click();
