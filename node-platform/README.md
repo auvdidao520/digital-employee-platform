@@ -231,3 +231,6 @@ const store = openStore(file);
 try { assert.equal(store.conversationsForSpace(Number(rawSpace)).length, Number(rawExpected)); }
 finally { store.close(); }' /path/to/disposable-restored-copy.sqlite 1 2
 ```
+### 任务看板的派工异常
+
+「任务看板 → 处理派工异常」只看当前空间、原派工和原实例：接收未确认、原实例现有授权/绑定不可用、或主动查询时已有可信回执证明原实例退回或结束但未报告。超时不记失败，也不自动重发。查看待确认记录后可手动重试同一编号，成功后从原详情回到原筛选；已有可信最终报告的任务自动不再列入。旧的终态观察附核验时间，不代表第二次远端查询。每种筛选显示最近 50 条，更早工单仍可从「会话历史」查找。

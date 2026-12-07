@@ -1,3 +1,4 @@
+import { taskTriageMigration, taskTriageStore } from "./task-triage.js";
 import { conversationHistoryMigration, conversationHistoryStore } from "./conversation-history.js";
 import { employeeEvidenceStore } from "./employee-evidence.js";
 import { recordExportStore } from "./record-export.js";
@@ -60,7 +61,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -211,6 +212,7 @@ export function openStore(filename) {
       ...knowledgeImportStore(db, transaction),
       ...taskReviewStore(db, transaction),
       ...conversationHistoryStore(db, transaction),
+      ...taskTriageStore(db, transaction, intents.dispatchIntentForSpace),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),
       ...results,

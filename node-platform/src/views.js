@@ -1,3 +1,4 @@
+import { triageFilters, triageHref } from "./task-triage.js";
 import { knowledgeHref } from "./private-knowledge.js";
 import { historyHref, historyQuery } from "./conversation-history.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
@@ -317,13 +318,33 @@ export function tasksPage(principal, data) {
   ${contents}
 </section>
 ${data ? `<section class="panel task-evidence">
-  <h2>派工与回传</h2>
+  <div class="panel-header"><h2>派工与回传</h2><a class="conversation-link" href="/tasks/triage">处理派工异常</a></div>
   ${data.records.length ? `<ul class="conversation-entries">${data.records.map(record =>
     `<li><a href="/tasks/detail?anchor=${record.anchor}"><strong>${escape(record.title)}</strong>
     <span>${escape(record.assignee)} · ${statusLabel(record)}</span></a></li>`).join("")}</ul>`
     : '<p class="empty-state">暂无派工记录。</p>'}
   ${data.records.length ? pollStatusMarkup : ""}
 </section>` : ""}`);
+}
+
+export function tasksTriagePage(principal, data, filter) {
+  const list = !data ? `<p class="error" role="alert">暂时无法读取派工异常。</p>
+    <a class="conversation-link" href="${escape(triageHref(filter))}">重新核对</a>`
+    : data.entries.length ? `<ul class="conversation-entries">${data.entries.map(entry => {
+      const path = entry.accepted ? "/tasks/detail" : "/conversations/detail";
+      return `<li><a href="${path}?${escape(new URLSearchParams({ anchor:entry.anchor,triage:filter }).toString())}">
+        <strong>${escape(entry.title)}</strong><span>${escape(entry.assignee)} · ${escape(entry.label)}${entry.observedAt == null ? "" : " · 核验于 " + new Date(entry.observedAt).toISOString().slice(0,16).replace("T"," ") + " UTC"}</span></a></li>`;
+    }).join("")}</ul>` : '<p class="empty-state">没有匹配的派工异常。</p>';
+  return workspacePage(principal, "/tasks", "派工异常", `<section class="panel">
+    <form class="dispatch-compose" method="get" action="/tasks/triage">
+      <div class="field"><label for="triage-filter">异常类型</label><select id="triage-filter" name="filter">
+        ${[...triageFilters].map(([value,label])=>`<option value="${value}"${value===filter?' selected':""}>${label}</option>`).join("")}
+      </select></div><button class="btn" type="submit">应用筛选</button>
+    </form>
+    <p class="list-note">接收未确认不等于执行失败。只允许按原编号和原实例核对或重试。</p>
+    ${list}${data?.hasMore ? '<p class="list-note">仅显示最近 50 条；更早记录可在会话历史查询。</p>' : ""}
+    <a class="conversation-link" href="/tasks">返回任务看板</a>
+  </section>`);
 }
 
 const pollStatusMarkup = '<p id="dispatch-status-notice" class="list-note" role="status"></p>' +
@@ -392,9 +413,9 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
   </section>`);
 }
 
-function retryDispatchForm(anchor) {
+function retryDispatchForm(anchor, back) {
   return `<form method="post" action="/conversations/retry">
-    <input type="hidden" name="anchor" value="${escape(anchor)}">
+    <input type="hidden" name="anchor" value="${escape(anchor)}">${taskBackField(back)}
     <button class="btn" type="submit">重试同次派工</button>
   </form>`;
 }
@@ -445,16 +466,17 @@ function dispatchDetails(record, live = false) {
     </dl>`;
 }
 
-export function pendingDispatchPage(principal, record) {
-  return workspacePage(principal, "/conversations", "会话", `
-<section class="panel">
+export function pendingDispatchPage(principal, record, back, error = "") {
+  const detail = record ? `${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
   ${dispatchDetails(record)}
   <details class="dispatch-original">
     <summary>查看派工原文</summary>
     <pre>\n${escape(record.instruction)}</pre>
   </details>
-  ${retryDispatchForm(record.anchor)}
-  <a class="conversation-link" href="/conversations">返回派工动态</a>
+  ${retryDispatchForm(record.anchor,back)}` : '<p class="empty-state">派工记录不存在或不可访问。</p>';
+  return workspacePage(principal, back ? "/tasks" : "/conversations", back ? "待确认派工" : "会话", `
+<section class="panel">${detail}
+  <a class="conversation-link" href="${escape(back?.href ?? "/conversations")}">${escape(back?.label ?? "返回派工动态")}</a>
 </section>`);
 }
 
