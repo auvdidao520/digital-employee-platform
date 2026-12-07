@@ -1,5 +1,5 @@
 import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachment.mjs";
-import { dispatchAnchor } from "./dispatch-results.js";
+import { dispatchAnchor } from "./dispatch-anchors.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { readVikaRoundResult } from "./vika-work-order.js";

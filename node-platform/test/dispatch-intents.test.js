@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openStore } from "../src/store.js";
+import { dispatchAnchor } from "../src/dispatch-anchors.js";
 
 async function setup(t) {
   const dir = await mkdtemp(join(tmpdir(), "dep-dispatch-"));
@@ -87,7 +88,7 @@ test("v3 database gains the dispatch ledger and retains the roster", async t => 
   const legacy = new DatabaseSync(file);
   try {
     legacy.exec(`
-      DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents;
+      DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents;
       DROP INDEX team_members_space;
       CREATE INDEX team_members_space ON team_members (space_id, id);
       PRAGMA user_version = 3;
@@ -101,7 +102,7 @@ test("v3 database gains the dispatch ledger and retains the roster", async t => 
   } finally { store.close(); }
   const migrated = new DatabaseSync(file, { readOnly: true });
   try {
-    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 10);
+    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 11);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(migrated.prepare("SELECT DISTINCT state FROM vika_bindings").all().map(row => row.state),
       ["pending_verification"]);
@@ -171,7 +172,7 @@ test("v4 migration preserves the draft, creates empty evidence, and enforces rec
   const previous = setupStore.recordDispatchIntent(1, input(1)).intent;
   setupStore.close();
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; PRAGMA user_version = 4"); }
+  try { old.exec("DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; PRAGMA user_version = 4"); }
   finally { old.close(); }
   const upgraded = openStore(file);
   try {
@@ -181,9 +182,43 @@ test("v4 migration preserves the draft, creates empty evidence, and enforces rec
   } finally { upgraded.close(); }
   const db = new DatabaseSync(file);
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 10);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 11);
     assert.throws(() => db.prepare("INSERT INTO dispatch_results VALUES (?, 't1', 1, 1, 's', 'd')").run(previous.id),
       /FOREIGN KEY constraint failed/);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { db.close(); }
+});
+
+test("indexed anchors survive migration, reject other spaces and appear with the same transaction", async t => {
+  const file = await setup(t), s = openStore(file);
+  let mine, other;
+  const destination = randomUUID();
+  const reserve = (store, spaceId, memberId, bindingKey) => {
+    const { intent } = store.recordDispatchIntent(spaceId, input(memberId), {
+      spaceId, memberId, generation: 1, bindingKey, port: 32222, expectedBinding: destination
+    });
+    return { intent, anchor: dispatchAnchor(intent.attemptKey.slice(intent.attemptKey.indexOf("-") + 1)) };
+  };
+  try {
+    mine = reserve(s, 1, 1, "alpha");
+    other = reserve(s, 2, 3, "cross");
+    assert.deepEqual({ ...s.dispatchStatusesForSpace(1, [mine.anchor, other.anchor]) }, { [mine.anchor]: "unconfirmed" });
+  } finally { s.close(); }
+  const old = new DatabaseSync(file);
+  try { old.exec("DROP TABLE dispatch_public_anchors; PRAGMA user_version = 10"); }
+  finally { old.close(); }
+  const current = openStore(file);
+  try {
+    const missing = dispatchAnchor(randomUUID());
+    assert.deepEqual({ ...current.dispatchStatusesForSpace(1, [mine.anchor, other.anchor, mine.anchor, missing]) },
+      { [mine.anchor]: "unconfirmed" });
+    assert.equal(current.taskEvidenceForAnchor(2, mine.anchor), null);
+    assert.equal(current.reservedDispatchForAnchor(1, other.anchor), null);
+    assert.equal(current.reservedDispatchForAnchor(1, mine.anchor).id, mine.intent.id);
+    const proof = { intentId: mine.intent.id, bindingGeneration: 1, attemptKey: mine.intent.attemptKey, bridgeBinding: destination };
+    assert.equal(current.recordDispatchAcceptance(1, proof), "recorded");
+    assert.deepEqual({ ...current.dispatchStatusesForSpace(1, [mine.anchor]) }, { [mine.anchor]: "accepted" });
+    const newAttempt = reserve(current, 1, 2, "bravo");
+    assert.equal(current.reservedDispatchForAnchor(1, newAttempt.anchor).id, newAttempt.intent.id);
+  } finally { current.close(); }
 });
