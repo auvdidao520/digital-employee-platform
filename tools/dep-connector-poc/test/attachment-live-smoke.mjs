@@ -120,8 +120,8 @@ if (process.argv[2] === "exec") {
           const expected = "fixture bytes: " + extractMarker(text)[0];
           const media = await tool("get_message_media", { source: "dep", message_id });
           const details = media.structuredContent?.data ?? media.structuredContent ?? media.data ?? media;
-          const candidate = details.media?.[0]?.path ?? JSON.stringify(media).match(/(?:\/[^"\s]+)*\/attachments\/[1-9][^"\s]+\.txt/)?.[0];
-          if (!candidate || readFileSync(candidate, "utf8") !== expected) throw Error("Vika did not read exact attachment bytes");
+          const candidate = details.media?.[0]?.path;
+          if (!candidate?.startsWith(${JSON.stringify(join(dataDir, "dep-state", "attachments") + "/")}) || readFileSync(candidate, "utf8") !== expected) throw Error("Vika did not read exact attachment bytes");
           trace({ attachmentConfirmed: true });
           await tool("task_create", { trigger_ids: [events[0][1]], title: "CI work order" });
         }
