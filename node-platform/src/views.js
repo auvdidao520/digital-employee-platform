@@ -144,14 +144,19 @@ function dispatchState({ accepted, hasReport }) {
   return hasReport ? "平台已记录报告" : accepted ? "实例已接收" : "接收未确认";
 }
 
-export function taskEvidencePage(principal, record, failed) {
+export function taskEvidencePage(principal, record, failed, notice = "") {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
     : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
     : `${dispatchDetails(record)}
       ${record.report ? `<details class="dispatch-original" open><summary>员工报告</summary>
         ${record.report.summary ? `<p>${escape(record.report.summary)}</p>` : ""}
         ${record.report.draft ? `<pre>\n${escape(record.report.draft)}</pre>` : ""}
-      </details>` : '<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>'}`;
+      </details>` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
+        ${notice ? `<p role="status">${escape(notice)}</p>` : ""}
+        ${record.accepted ? `<form method="post" action="/tasks/refresh-report">
+          <input type="hidden" name="anchor" value="${escape(record.anchor)}">
+          <button class="btn" type="submit">查询员工报告</button>
+        </form>` : ""}`}`;
   return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
     ${contents}
     <a class="conversation-link" href="/tasks">返回任务看板</a>

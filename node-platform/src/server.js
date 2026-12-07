@@ -210,15 +210,50 @@ export function createPlatformServer(store, approvals = []) {
     return { drafts: store.dispatchDraftsForSpace(spaceId), records: store.conversationsForSpace(spaceId) };
   }
 
-  function showTaskEvidence({ response, principal, url }) {
-    const anchor = dispatchRequestAnchor(url.searchParams);
+  // A short-lived notice keeps POST results on the canonical GET detail page.
+  // The URL only contains a random reference; another session cannot reuse it.
+  const reportNotices = new Map();
+  function showTaskEvidence({ response, principal, url, digest }) {
+    const noticeId = url.searchParams.get("notice");
+    const params = new URLSearchParams(url.searchParams);
+    if (params.getAll("notice").length > 1) throw new RequestError(400, "无效的报告回执");
+    params.delete("notice");
+    const anchor = dispatchRequestAnchor(params);
     try {
       const record = store.taskEvidenceForAnchor(principal.spaceId, anchor);
-      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false));
+      const notice = noticeId && reportNotices.get(noticeId);
+      const message = record?.accepted && !record.hasReport && notice &&
+        notice.digest === digest && notice.anchor === anchor && notice.until > Date.now() ? notice.message : "";
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message));
     } catch (error) {
       console.error("任务详情读取失败", error);
       return html(response, 500, taskEvidencePage(principal, null, true));
     }
+  }
+
+  async function refreshTaskReport({ request, response, principal, digest }) {
+    const anchor = dispatchRequestAnchor(await readForm(request, 1024));
+    const { spaceId } = principal;
+    const result = await dispatch.refreshReport(spaceId, anchor);
+    if (result === "recorded" || result === "already-recorded") {
+      return redirect(response, "/tasks/detail?anchor=" + anchor);
+    }
+    if (result === "not-found") return html(response, 404, taskEvidencePage(principal, null, false));
+    const notices = {
+      "target-unavailable": "原员工实例不可用，未查询其他员工。",
+      "in-progress": "原员工仍在处理，没有最终报告。",
+      "awaiting-report": "原员工已结束当前轮次，但最终报告还未生成。",
+      "handed-back": "原员工已退回该轮任务，没有最终报告。",
+      "ended-without-result": "原员工已结束该轮任务，没有可记录的成功报告。",
+      "no-result": "原员工的最终报告没有可展示的正文。",
+      "not-observed": "原实例还未查到与这次派工对应的执行轮次。",
+      "busy": "当前查报告的请求较多，请稍后重试。"
+    };
+    const id = randomUUID();
+    const message = notices[result] ?? "暂时未能核实最终报告，未修改工单状态。";
+    if (reportNotices.size >= 128) reportNotices.delete(reportNotices.keys().next().value);
+    reportNotices.set(id, { digest, anchor, message, until: Date.now() + 60_000 });
+    return redirect(response, "/tasks/detail?anchor=" + anchor + "&notice=" + id);
   }
 
   function currentSpace({ spaceId, displayName }) {
@@ -243,6 +278,7 @@ export function createPlatformServer(store, approvals = []) {
       html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, taskBoardData) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
+    ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/conversations", {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),
       POST: requireSession(sendConversation)

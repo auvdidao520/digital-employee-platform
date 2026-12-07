@@ -91,6 +91,12 @@ export function dispatchIntentStore(db, transaction) {
       }
       return null;
     },
+    dispatchReportDestination(spaceId, intentId) {
+      if (!byId.get(spaceId, intentId)) return null;
+      const pinned = destination.get(intentId);
+      return pinned?.accepted === pinned?.binding && pinned?.accepted
+        ? { port: pinned.port, bridgeBinding: pinned.binding } : null;
+    },
     dispatchDraftsForSpace(spaceId) {
       if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
