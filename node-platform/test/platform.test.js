@@ -335,7 +335,9 @@ test("团队仅为当前空间的已批准员工提供会话入口，撤销授�
   assert.match(roster, /可用员工.*可派工.*href="\/conversations\?employee=1"/s);
   assert.match(roster, /待批准员工.*待验证/s);
   assert.match(roster, /归档员工.*已归档/s);
-  assert.match(roster, /独立领导.*领导协作待接入/s);
+  const leaderCard=roster.match(/独立领导(?:(?!<\/li>)[\s\S])*/)?.[0] ?? "";
+  assert.match(leaderCard,/待验证.*领导工具未获授权/s);
+  assert.doesNotMatch(roster, /已授权协作|已授权汇总/);
   assert.equal((roster.match(/\/conversations\?employee=/g) ?? []).length, 1);
   for (const hidden of [token, expectedBinding, "owner-approved", "另一个账号的员工"]) {
     assert.equal(roster.includes(hidden), false);
