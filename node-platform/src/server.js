@@ -259,8 +259,9 @@ export function createPlatformServer(store, approvals = []) {
       }
     }
     return html(response, 400, expansionPage(principal, expansionData(principal.spaceId), {
-      name: input.name.slice(0, 120), role: input.role, purpose: input.purpose.slice(0, 600)
-    }, "请填写员工名称、岗位和用途，名称不超过 60 字，用途不超过 300 字。"));
+      name: [...input.name].slice(0, expansionTextLimits.name).join(""),
+      role: input.role, purpose: [...input.purpose].slice(0, expansionTextLimits.purpose).join("")
+    }, `请填写员工名称、岗位和用途，名称不超过 ${expansionTextLimits.name} 字，用途不超过 ${expansionTextLimits.purpose} 字。`));
   }
 
   function reviewFailure(response, principal, error) {
