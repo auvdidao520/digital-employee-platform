@@ -15,10 +15,11 @@ export function readKnowledgeAccess(filename) {
     if (!config || Object.keys(config).length !== 2 || !Number.isInteger(config.port) ||
         config.port <= 0 || config.port > 65535 || !Array.isArray(config.spaces)) throw Error();
     for (const row of config.spaces) {
-      if (!row || Object.keys(row).length !== 3 || !positiveSafeInteger(row.spaceId) ||
+      if (!row || Object.keys(row).length !== 4 || !positiveSafeInteger(row.spaceId) ||
+          typeof row.account !== "string" || !userPattern.test(row.account) ||
           typeof row.user !== "string" || !userPattern.test(row.user) || !validApiKey(row.apiKey)) throw Error();
     }
-    for (const key of [row => row.spaceId, row => row.user.toLowerCase(), row => row.apiKey]) {
+    for (const key of [row => row.spaceId, row => (row.account + "/" + row.user).toLowerCase(), row => row.apiKey]) {
       if (new Set(config.spaces.map(key)).size !== config.spaces.length) throw Error();
     }
     return config;
@@ -61,9 +62,12 @@ export function createPrivateKnowledge(access) {
     const row = spaces.get(spaceId);
     if (!row) return { state: "disabled" };
     const prefix = privateRoot(row.user);
-    // Refuse development (anonymous) mode. The namespace comes only from host configuration.
-    const probe = await call(endpoint("/api/v1/fs/ls", prefix));
-    if (probe.status !== 401 && probe.status !== 403) return { state: "unavailable" };
+    // Require proof of the exact ordinary identity before making tenant data requests.
+    const probe = await call("/health", row.apiKey);
+    const identity = probe.value;
+    if (probe.status !== 200 || identity?.status !== "ok" || identity.healthy !== true ||
+        identity.auth_mode !== "api_key" || identity.role !== "user" ||
+        identity.account_id !== row.account || identity.user_id !== row.user) return { state: "unavailable" };
     return operation(prefix, row.apiKey);
   }
 

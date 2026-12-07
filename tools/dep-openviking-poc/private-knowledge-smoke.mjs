@@ -73,7 +73,7 @@ try{
     await wait(250);
   }
   if(!ready)throw Error("OpenViking is not ready: "+logs.replaceAll(rootKey,"[test key]"));
-  success(await request("/api/v1/admin/accounts",rootKey,{account_id:"dep_fixture",admin_user_id:"fixture_admin"}),"account creation");
+  const adminAccount=success(await request("/api/v1/admin/accounts",rootKey,{account_id:"dep_fixture",admin_user_id:"fixture_admin"}),"account creation");
   async function user(user_id){
     const result=success(await request("/api/v1/admin/accounts/dep_fixture/users",rootKey,{user_id,role:"user"}),"user creation");
     assert.equal(typeof result.user_key,"string","normal user's own key returned");
@@ -102,7 +102,7 @@ try{
     console.log(owner+" search has "+hits.length+" same-owner hits");
   }
   const knowledge=createPrivateKnowledge({port,spaces:[
-    {spaceId:1,user:"alice",apiKey:a}, {spaceId:2,user:"bob",apiKey:b}
+    {spaceId:1,account:"dep_fixture",user:"alice",apiKey:a}, {spaceId:2,account:"dep_fixture",user:"bob",apiKey:b}
   ]});
   for (const [space,body] of [[1,aNote],[2,bNote]]) {
     const listing=await knowledge.list(space);
@@ -117,8 +117,11 @@ try{
   }
   assert.equal((await knowledge.list(3)).state,"disabled");
   assert.equal((await knowledge.read(2,explicit)).state,"missing");
-  const wrong=createPrivateKnowledge({port,spaces:[{spaceId:8,user:"alice",apiKey:b}]});
-  assert.equal((await wrong.read(8,"private.md")).state,"missing");
+  const wrong=createPrivateKnowledge({port,spaces:[{spaceId:8,account:"dep_fixture",user:"alice",apiKey:b}]});
+  assert.equal((await wrong.read(8,"private.md")).state,"unavailable");
+  assert.equal(typeof adminAccount.user_key,"string","expected ordinary-vs-admin fixture");
+  const admin=createPrivateKnowledge({port,spaces:[{spaceId:9,account:"dep_fixture",user:"fixture_admin",apiKey:adminAccount.user_key}]});
+  assert.equal((await admin.list(9)).state,"unavailable");
   console.log("Node adapter smoke: authorized lists, indexed searches, escaped path boundary, explicit wrong-key denial and no quota reviewer binding.");
   const anonymous=await read(undefined,explicit);
   assert.ok([401,403].includes(anonymous.status),"server is not in unauthenticated mode");

@@ -163,9 +163,9 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 启用前使用 OpenViking 0.5.7 的 `api_key` 模式，为每个批准空间配置独立普通用户密钥。由宿主管理员准备各用户私有目录 `viking://~/resources/digital-employee`；无认证的开发模式不开放。通过 `DEP_NODE_KNOWLEDGE_ACCESS` 指向宿主账号可读、其他账号不可读的配置文件（Linux 权限 0600），例如：
 
 ```json
-{"port":1933,"spaces":[{"spaceId":1,"user":"workspace-a","apiKey":"<普通用户密钥>"}]}
+{"port":1933,"spaces":[{"spaceId":1,"account":"dep-fixture","user":"workspace-a","apiKey":"<普通用户密钥>"}]}
 ```
 
-不要把配置或密钥放入仓库、SQLite 或浏览器。Node 固定请求本机回环端口，不跟随重定向，也不接收前端的检索范围或任意 URI。不同平台空间不能复用同一 OpenViking 用户或密钥。启动未配置时，知识库显示未开通，不连接后端。
+不要把配置或密钥放入仓库、SQLite 或浏览器。Node 固定请求本机回环端口，不跟随重定向，也不接收前端的检索范围或任意 URI。不同平台空间不能复用同一 OpenViking 账户下的用户或密钥；每次读取前用凭据验证认证模式、账号、用户及普通用户角色。启动未配置时，知识库显示未开通，不连接后端。
 
 隔离联调：`node tools/dep-openviking-poc/private-knowledge-smoke.mjs /path/to/openviking-server`。脚本使用临时 OpenViking 数据目录、合成普通用户和本地合成模型端点。不需要真实模型密钥，也不接入现存实例。

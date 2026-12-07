@@ -17,8 +17,8 @@ test("knowledge config rejects non-private files and accidental shared identity 
   const folder = await mkdtemp(join(tmpdir(), "dep-kb-test-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = join(folder, "knowledge.json");
-  const alice = { spaceId: 1, user: "alice", apiKey: fixtureKey() };
-  const bob = { spaceId: 2, user: "bob", apiKey: fixtureKey() };
+  const alice = { spaceId: 1, account: "dep_fixture", user: "alice", apiKey: fixtureKey() };
+  const bob = { spaceId: 2, account: "dep_fixture", user: "bob", apiKey: fixtureKey() };
   const config = { port: 12345, spaces: [alice, bob] };
   assert.equal(readKnowledgeAccess(undefined), null);
   await writeFile(store, JSON.stringify(config), { mode: 0o644 });
@@ -36,7 +36,7 @@ test("knowledge config rejects non-private files and accidental shared identity 
 test("knowledge routes use only server-assigned user namespaces and hide data from unbound reviewers", async t => {
   const aliceKey = fixtureKey(), bobKey = fixtureKey();
   const keyToUser = new Map([[aliceKey, "alice"], [bobKey, "bob"]]);
-  let anonymousAllowed = false, serviceFailure = false, apiCalls = 0;
+  let role = "user", authMode = "api_key", accountId = "dep_fixture", serviceFailure = false, apiCalls = 0, dataCalls = 0;
   const origin = upstream => "http://127.0.0.1:" + upstream.address().port;
   const listen = async server => {
     await once(server.listen(0, "127.0.0.1"), "listening");
@@ -49,8 +49,13 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
     const reply = (code, result) => res.writeHead(code, { "Content-Type": "application/json" })
       .end(JSON.stringify({ status: code === 200 ? "ok" : "error", result }));
     if (serviceFailure) return reply(503, "");
-    if (!user && !anonymousAllowed) return reply(401, "");
-    if (!user) return reply(200, []);
+    if (!user) return reply(401, "");
+    if (url.pathname === "/health") {
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+        status: "ok", healthy: true, auth_mode: authMode, role, user_id: user, account_id: accountId
+      }));
+    }
+    dataCalls++;
     const files = [
       { uri: path(user) + "/shared-name.md", abstract: "own summary <mark>"}, { uri: path(user === "alice" ? "bob" : "alice") + "/other-only.md" },
       { uri: path(user) + "-not-allowed/injected.md" }, { uri: path(user) + "/child/wrong.md" }
@@ -79,7 +84,7 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
   const app = createPlatformServer({
     principalForSession: value => sessions.get(value), canReviewExpansion: () => true
   }, [], { port: bridge.address().port, spaces: [
-    { spaceId: 1, user: "alice", apiKey: aliceKey }, { spaceId: 2, user: "bob", apiKey: bobKey }
+    { spaceId: 1, account: "dep_fixture", user: "alice", apiKey: aliceKey }, { spaceId: 2, account: "dep_fixture", user: "bob", apiKey: bobKey }
   ]});
   await listen(app);
   function get(url, user) {
@@ -110,11 +115,25 @@ test("knowledge routes use only server-assigned user namespaces and hide data fr
   assert.match(textB, /bob private &lt;script&gt;/);
   assert.doesNotMatch(textB, /alice|X-API-Key|viking:\/\//);
   assert.equal((await get("/knowledge/detail?file=other-only.md", bob)).status, 404);
-  anonymousAllowed = true;
-  const mode = await get("/knowledge", alice);
-  assert.equal(mode.status, 503);
-  assert.doesNotMatch(await mode.text(), /shared-name/);
-  anonymousAllowed = false;
+  const before = dataCalls;
+  async function rejectIdentity() {
+    const mode = await get("/knowledge", alice);
+    assert.equal(mode.status, 503);
+    assert.doesNotMatch(await mode.text(), /shared-name/);
+    assert.equal(dataCalls, before);
+  }
+  authMode = "dev";
+  await rejectIdentity();
+  authMode = "api_key";
+  role = "admin";
+  await rejectIdentity();
+  role = "user";
+  accountId = "wrong_place";
+  await rejectIdentity();
+  accountId = "dep_fixture";
+  keyToUser.set(aliceKey, "bob");
+  await rejectIdentity();
+  keyToUser.set(aliceKey, "alice");
   serviceFailure = true;
   assert.equal((await get("/knowledge/detail?file=shared-name.md", alice)).status, 503);
 });
