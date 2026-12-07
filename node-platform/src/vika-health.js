@@ -1,51 +1,15 @@
-import { Agent, get } from "node:http";
-
 import { validBridgeBinding } from "./vika-identifiers.js";
-const tokenPattern = /^[\x21-\x7e]{32,512}$/;
-const maxReplyBytes = 4096;
+import { readVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
 
 // A response proves only that the configured local bridge answered with
 // the provisioned marker. It does not grant activation or prove OV isolation.
-export async function probeVikaBridge({ port, token, expectedBinding }, { timeoutMs = 2500 } = {}) {
-  if (!Number.isInteger(port) || port < 1 || port > 65535 ||
-      typeof token !== "string" || !tokenPattern.test(token) ||
-      !validBridgeBinding(expectedBinding)) {
-    throw new TypeError("无效的本机 Vika 桥接配置");
-  }
-
-  // Do not inherit the process-wide agent or its environment proxy.
-  const agent = new Agent({ keepAlive: false });
-  try {
-    const response = await new Promise((resolve, reject) => {
-      const request = get({
-        hostname: "127.0.0.1", port, path: "/health", agent,
-        headers: { Authorization: "Bearer " + token },
-        signal: AbortSignal.timeout(timeoutMs)
-      }, resolve);
-      request.once("error", reject);
-    });
-    if (response.statusCode !== 200) {
-      response.destroy();
-      if (response.statusCode === 401 || response.statusCode === 403) return "authorization-failed";
-      if (response.statusCode === 503) return "not-ready";
-      return "unavailable";
-    }
-
-    const chunks = [];
-    let bytes = 0;
-    for await (const chunk of response) {
-      bytes += chunk.length;
-      if (bytes > maxReplyBytes) return "unavailable";
-      chunks.push(chunk);
-    }
-    const health = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-    if (typeof health?.ready !== "boolean") return "unavailable";
-    if (!health.ready) return "not-ready";
-    if (!validBridgeBinding(health.binding)) return "unavailable";
-    return health.binding === expectedBinding ? "bridge-confirmed" : "binding-mismatch";
-  } catch {
-    return "unavailable";
-  } finally {
-    agent.destroy();
-  }
+export async function probeVikaBridge(config, { timeoutMs = 2500 } = {}) {
+  validateVikaBridgeConfig(config);
+  const { status, value: health } = await readVikaBridgeJson(config, "/health", { timeoutMs, maxBytes: 4096 });
+  if (status === 401 || status === 403) return "authorization-failed";
+  if (status === 503) return "not-ready";
+  if (status !== 200 || typeof health?.ready !== "boolean") return "unavailable";
+  if (!health.ready) return "not-ready";
+  if (!validBridgeBinding(health.binding)) return "unavailable";
+  return health.binding === config.expectedBinding ? "bridge-confirmed" : "binding-mismatch";
 }
