@@ -146,3 +146,28 @@ test("HTTP multipart import retries the exact reserved file and rejects other sp
   assert.equal((await post(endpoint+"/retry",alice,new URLSearchParams({ticket}))).status,303);
   assert.equal(calls.length,3);
 });
+
+test("a delayed OpenViking receipt is unknown, not a completed or immediately retryable import", { timeout: 17_000 }, async t => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const { createPrivateKnowledge } = await import("../src/private-knowledge.js");
+  let requests = 0;
+  const fixture = createServer((request, response) => {
+    if (request.url === "/health") return response.end(JSON.stringify({
+      status:"ok", healthy:true, auth_mode:"api_key", role:"user", account_id:"test", user_id:"fixture"
+    }));
+    assert.equal(request.url,"/api/v1/content/write");
+    requests++;
+    request.resume();
+    const timer = setTimeout(() => response.end('{"status":"ok"}'), 13_000);
+    response.once("close", () => clearTimeout(timer));
+  });
+  await once(fixture.listen(0,"127.0.0.1"),"listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const adapter = createPrivateKnowledge({port:fixture.address().port, spaces:[
+    {spaceId:1, account:"test", user:"fixture", apiKey:"synthetic-test-key", allowImport:true}
+  ]});
+  const result = await adapter.write(1,"fixture.md","text",adapter.bindingForSpace(1).target);
+  assert.equal(result.state,"uncertain");
+  assert.equal(requests,1);
+});
