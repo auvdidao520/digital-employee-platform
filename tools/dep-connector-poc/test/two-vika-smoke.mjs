@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -64,11 +64,14 @@ async function instance(id) {
   await mkdir(workspace);
   await writeFile(ovConfig, JSON.stringify({ url: "http://127.0.0.1:1" }));
   // Exercise real daemon tools with deterministic model turns, no model API.
+  const fixtureTrace = join(home, "fixture-trace.ndjson");
   const actionClient = pathToFileURL(join(upstream, "packages/daemon/src/actions/client.mjs")).href;
   await writeFile(modelHandshake, "#!" + process.execPath + "\n" + String.raw`
 import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
 import { actionEndpoint, callTool } from ${JSON.stringify(actionClient)};
 const emit = value => console.log(JSON.stringify(value));
+const trace = details => appendFileSync(${JSON.stringify(fixtureTrace)}, JSON.stringify(details) + "\n");
 const tool = (name, input) => callTool(actionEndpoint("dep-ci-fixture"), name, input, {
   signal: AbortSignal.timeout(5000),
 });
@@ -85,11 +88,13 @@ if (process.argv[2] === "exec") {
   for await (const line of createInterface({ input: process.stdin })) {
     const req = JSON.parse(line);
     if (req.id == null) continue;
-    if (req.method === "turn/start") {
+    if (req.method === "turn/start" || req.method === "turn/steer") {
+      const steering = req.method === "turn/steer";
       const text = req.params.input.map(part => part.text ?? "").join("");
       const id = "fixture-turn-" + ++seq;
       emit({ id: req.id, result: {} });
-      emit({ method: "turn/started", params: { turn: { id } } });
+      if (!steering) emit({ method: "turn/started", params: { turn: { id } } });
+      trace({ method: req.method, report: text.includes("[task report]"), inbox: text.includes("[daemon inbox]"), markers: extractMarker(text).length });
       try {
         if (text.includes("[task report]")) {
           const report = /\[task report\][^\n]*?\btask=(t\d+)\b/.exec(text);
@@ -102,10 +107,10 @@ if (process.argv[2] === "exec") {
           if (events.length !== 1 || extractMarker(text).length !== 1) throw Error("Unexpected work-order input");
           await tool("task_create", { trigger_ids: [events[0][1]], title: "CI work order" });
         }
-        emit({ method: "turn/completed", params: { turn: { id, status: "completed" } } });
+        if (!steering) emit({ method: "turn/completed", params: { turn: { id, status: "completed" } } });
       } catch (error) {
-        console.error("Fixture tool turn failed:", error.message);
-        emit({ method: "turn/completed", params: { turn: { id, status: "failed", error: { message: error.message } } } });
+        trace({ method: req.method, error: error.message });
+        if (!steering) emit({ method: "turn/completed", params: { turn: { id, status: "failed", error: { message: error.message } } } });
       }
       continue;
     }
@@ -136,7 +141,7 @@ if (process.argv[2] === "exec") {
   });
   const { binding } = await awaitHealth(bridgePort, bridge, x => x.ready === true, token);
   console.log("Real daemon and bridge ready:", id);
-  return { id, core, bridgePort, token, binding, dataDir };
+  return { id, core, bridgePort, token, binding, dataDir, fixtureTrace };
 }
 function enqueue(target, binding, order) {
   return fetch("http://127.0.0.1:" + target.bridgePort + "/work-orders", {
@@ -194,6 +199,7 @@ async function waitForOwnResult(target, own) {
     }
     await delay(250);
   }
+  console.error("Synthetic fixture trace:", target.id, await readFile(target.fixtureTrace, "utf8").catch(() => "unavailable"));
   throw Error("No completed native task and delivered reply for " + target.id + " (" + last + ")");
 }
 function platform(args, extra = {}, input) {
