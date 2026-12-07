@@ -1,3 +1,4 @@
+import { dispatchPauseLookup } from "./member-dispatch-control.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
 import { validVikaOrderText } from "./vika-submit-order.js";
@@ -48,6 +49,10 @@ export function workFollowupsStore(db, transaction) {
     JOIN dispatch_destinations p ON p.intent_id=i.id AND p.bridge_binding=a.bridge_binding
     WHERE i.space_id=? AND i.id=?
   `);
+  const currentSender=db.prepare(`SELECT i.member_id AS memberId,i.binding_generation AS generation
+    FROM dispatch_intents i JOIN vika_bindings b ON b.member_id=i.member_id AND b.generation=i.binding_generation
+    WHERE i.space_id=? AND i.id=? AND b.state='pending_verification'`);
+  const paused=dispatchPauseLookup(db);
   const list=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? ORDER BY f.seq DESC LIMIT 10");
   const bySeq=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? AND f.seq=?");
   const byRequest=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? AND f.request_id=?");
@@ -69,6 +74,8 @@ export function workFollowupsStore(db, transaction) {
       return transaction(()=>{
         const original=parent.get(spaceId,intentId);
         if (!original) return {state:"missing"};
+        const sender=currentSender.get(spaceId,intentId);
+        if (!sender||paused(spaceId,sender.memberId,sender.generation)) return {state:"target-unavailable"};
         const prior=byRequest.get(intentId,requestId);
         if (prior) return prior.instruction===instruction ? {state:"existing",item:prior} : {state:"conflict"};
         const [latest]=list.all(intentId);

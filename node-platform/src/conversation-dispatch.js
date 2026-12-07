@@ -11,6 +11,7 @@ export function conversationDispatch(store, approvals) {
   const matches = (approval, binding) => approval.memberId === binding.memberId &&
     approval.bindingKey === binding.bindingKey && approval.generation === binding.generation;
   const targets = spaceId => approvals.filter(approval => approval.spaceId === spaceId);
+  const paused = (spaceId,binding)=>store.isDispatchPaused(spaceId,binding.memberId,binding.generation);
 
   async function deliver(spaceId, approval, intent, anchor, attachment) {
     const reply = await submitVikaWorkOrder(approval, {
@@ -25,10 +26,10 @@ export function conversationDispatch(store, approvals) {
     return { state: "accepted", anchor };
   }
 
-  async function send(spaceId, input) {
+  async function send(spaceId, input, scheduleLease = null) {
     const approval = targets(spaceId).find(record => record.memberId === input.memberId);
     if (!approval) return { state: "target-unavailable" };
-    const result = store.recordDispatchIntent(spaceId, input, approval);
+    const result = store.recordDispatchIntent(spaceId, input, approval, scheduleLease);
     const { intent } = result;
     if (!intent) return { state: result.state };
     const { attemptKey } = intent;
@@ -50,7 +51,7 @@ export function conversationDispatch(store, approvals) {
 
   function scheduleTarget(spaceId, memberId) {
     const binding=store.dispatchBindingsForSpace(spaceId).find(row => row.memberId===memberId);
-    return binding ? targets(spaceId).find(approval => matches(approval,binding)) ?? null : null;
+    return binding && !paused(spaceId,binding) ? targets(spaceId).find(approval => matches(approval,binding)) ?? null : null;
   }
 
   const pendingReports = new Map();
@@ -98,7 +99,7 @@ export function conversationDispatch(store, approvals) {
   }
 
   function enqueueFollowup(spaceId,target,item) {
-    if (!target.approval) return "target-unavailable";
+    if (!target.approval || paused(spaceId,target.approval)) return "target-unavailable";
     if (item.state!=="reserved") return item.state;
     const {intent,pinned,approval}=target;
     return singleFollowup(intent.attemptKey+":"+item.seq,async()=>{
@@ -127,12 +128,13 @@ export function conversationDispatch(store, approvals) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return null;
       const rows=store.workFollowupsForSpace(spaceId,source.intent.id);
-      return rows ? { rows, available:Boolean(source.approval) } : null;
+      return rows ? { rows, available:Boolean(source.approval),
+        newWorkPaused:Boolean(source.approval && paused(spaceId,source.approval)) } : null;
     },
     async startFollowup(spaceId,anchor,requestId,instruction) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return "missing";
-      if (!source.approval) return "target-unavailable";
+      if (!source.approval || paused(spaceId,source.approval)) return "target-unavailable";
       const result=store.reserveWorkFollowup(spaceId,source.intent.id,requestId,instruction);
       return result.item ? enqueueFollowup(spaceId,source,result.item) : result.state;
     },
@@ -193,11 +195,11 @@ export function conversationDispatch(store, approvals) {
       const allowed = targets(spaceId);
       if (!allowed.length) return [];
       return store.dispatchBindingsForSpace(spaceId)
-        .filter(binding => allowed.some(approval => matches(approval, binding)))
+        .filter(binding => !paused(spaceId,binding) && allowed.some(approval => matches(approval, binding)))
         .map(({ memberId, name }) => ({ memberId, name }));
     },
     scheduleTarget,
-    async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null) {
+    async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null, scheduleLease = null) {
       const title=dispatchTitle(instruction);
       if (!positiveSafeInteger(memberId) || !validDispatchRequestId(requestId) || !title) return { state:"invalid-order" };
       if (attachment && !parseTextAttachment(attachment)) return { state:"invalid-attachment" };
@@ -206,7 +208,7 @@ export function conversationDispatch(store, approvals) {
         if (!approval || !matches(approval,original) || approval.port!==original.port ||
             approval.expectedBinding!==original.expectedBinding) return { state:"target-unavailable" };
       }
-      return send(spaceId,{memberId,requestId,title,instruction,attachment});
+      return send(spaceId,{memberId,requestId,title,instruction,attachment},scheduleLease);
     },
     async resume(spaceId, anchor) {
       const original = store.reservedDispatchForAnchor(spaceId, anchor);

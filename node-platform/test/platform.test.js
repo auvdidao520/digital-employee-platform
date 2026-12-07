@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE member_dispatch_pauses; DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -745,7 +745,9 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
     assert.equal(pendingPage.includes(secret), false);
   }
   assert.doesNotMatch(await page(cookies[1]), /摘录|接收未确认/);
-  assert.equal((await retry(cookies[1], anchor)).status, 403);
+  const foreignRetry=await retry(cookies[1],anchor);
+  assert.equal(foreignRetry.status,404);
+  assert.doesNotMatch(await foreignRetry.text(),/摘录|合成文档/);
   assert.equal((await retry(cookies[0], anchor, { instruction: "伪造文本" })).status, 400);
   assert.equal(forwarded.length, 1);
 
@@ -1215,7 +1217,7 @@ test("审计 CLI 只读，既不初始化缺失数据库，也不迁移旧版本
   assert.equal(existsSync(file), false);
   assert.equal(addAccount(file, { username: owner, displayName: owner, password: randomBytes(18).toString("hex") }).status, 0);
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
+  try { old.exec("DROP TABLE member_dispatch_pauses; DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
   assert.equal(run().status, 1);
   const check = new DatabaseSync(file, { readOnly: true });
   try {

@@ -77,6 +77,44 @@ export const dailyScheduleMigration = `
   CREATE INDEX daily_runs_due ON daily_runs(status,lease_until,id);
 `;
 
+// Called under the same write lock that resumes an employee. Clear missed
+// slots without issuing work and retain an honest receipt for prior attempts.
+export function advanceAfterEmployeePause(db) {
+  const overdue=db.prepare(`
+    SELECT id,minute_of_day AS minuteOfDay,zone FROM daily_schedules
+    WHERE space_id=? AND member_id=? AND generation=? AND paused=0 AND next_due<=?`);
+  const advance=db.prepare("UPDATE daily_schedules SET next_due=? WHERE id=?");
+  const retire=db.prepare(`
+    UPDATE daily_runs AS run SET status=CASE WHEN EXISTS (
+      SELECT 1 FROM dispatch_intents AS intent WHERE intent.space_id=? AND intent.request_id=run.request_id
+    ) THEN 'unconfirmed' ELSE 'target-unavailable' END, lease_key=NULL,lease_until=0
+    WHERE run.member_id=? AND run.generation=? AND run.status='triggered' AND run.due_at<=?
+      AND EXISTS (SELECT 1 FROM daily_schedules AS plan WHERE plan.id=run.schedule_id AND plan.space_id=?)`);
+  return (spaceId,memberId,generation,now) => {
+    for (const row of overdue.all(spaceId,memberId,generation,now)) {
+      advance.run(nextDaily(row.minuteOfDay,row.zone,now),row.id);
+    }
+    retire.run(spaceId,memberId,generation,now,spaceId);
+  };
+}
+
+export function canceledUnsentScheduleLookup(db) {
+  const read=db.prepare(`SELECT 1
+    FROM daily_runs run JOIN daily_schedules plan ON plan.id=run.schedule_id
+    WHERE plan.space_id=? AND run.request_id=? AND run.status='target-unavailable'`);
+  return (spaceId,requestId) => Boolean(read.get(spaceId,requestId));
+}
+
+export function currentScheduleLeaseLookup(db) {
+  const read=db.prepare(`SELECT 1
+    FROM daily_runs run JOIN daily_schedules plan ON plan.id=run.schedule_id
+    WHERE plan.space_id=? AND run.request_id=? AND run.id=? AND run.member_id=?
+      AND run.generation=? AND run.status='triggered' AND run.lease_key=? AND run.lease_until>?`);
+  return (spaceId,requestId,approval,{id,key,now})=>Boolean(
+    approval && read.get(spaceId,requestId,id,approval.memberId,approval.generation,key,now)
+  );
+}
+
 export function dailyScheduleStore(db, transaction) {
   const currentBinding = db.prepare(`
     SELECT 1 FROM vika_bindings b JOIN team_members m ON m.id=b.member_id
@@ -97,6 +135,7 @@ export function dailyScheduleStore(db, transaction) {
       CASE WHEN v.decision='accepted' THEN 'owner-accepted'
            WHEN q.intent_id IS NOT NULL THEN 'reported'
            WHEN a.intent_id IS NOT NULL THEN 'accepted'
+           WHEN i.id IS NOT NULL AND r.status='target-unavailable' THEN 'unconfirmed'
            ELSE r.status END AS status,
       k.anchor,m.name AS employee,r.schedule_id AS scheduleId,r.id
     FROM daily_runs r JOIN daily_schedules s ON s.id=r.schedule_id

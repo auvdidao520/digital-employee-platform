@@ -165,3 +165,43 @@ test("scheduled UI isolates accounts and recorded execution uses the authorized 
   assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"target-unavailable");
   assert.equal(sent.length,1);
 });
+
+test("resuming an employee skips missed slots and cannot revive an unsent lease",t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const {approval,principal}=seed(store,1,31900);
+  assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,true,before+1));
+  // The scheduler is offline for this whole missed slot.
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,false,due+1));
+  assert.equal(store.dailySchedulesForSpace(1).plans[0].nextDue,due+86_400_000);
+  assert.deepEqual(store.dailySchedulesForSpace(1).runs,[]);
+  assert.equal(store.claimDailySchedule(due+1),null);
+  const second=due+86_400_000;
+  const one=store.claimDailySchedule(second);
+  assert.ok(one);
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,true,second+1));
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,false,second+2));
+  // Even a runner resuming the old lease cannot create an unsent work order.
+  assert.equal(store.recordDispatchIntent(1,{memberId:1,title:"Fixture",instruction:one.instruction,
+    requestId:one.requestId},approval).state,"target-unavailable");
+  assert.equal(store.recordDispatchIntent(1,{memberId:1,title:"Fixture",instruction:one.instruction,
+    requestId:one.requestId},approval,{id:one.id,key:one.leaseKey,now:second+3}).state,"lease-stale");
+  assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"target-unavailable");
+  assert.equal(store.claimDailySchedule(second+30_001),null);
+  const third=second+86_400_000;
+  const two=store.claimDailySchedule(third);
+  const existing={memberId:1,title:"Fixture",instruction:two.instruction,requestId:two.requestId};
+  assert.equal(store.recordDispatchIntent(1,existing,approval,{id:two.id,key:two.leaseKey,now:third}).state,"recorded");
+  const recovered=store.claimDailySchedule(third+30_001);
+  assert.equal(recovered.requestId,two.requestId);
+  assert.notEqual(recovered.leaseKey,two.leaseKey);
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,true,third+30_002));
+  assert.ok(store.setMemberDispatchPaused(principal,1,1,false,third+30_003));
+  const preserved=store.dailySchedulesForSpace(1).runs[0];
+  assert.equal(preserved.status,"unconfirmed");
+  assert.equal(typeof preserved.anchor,"string","a possibly issued run keeps its original work order");
+  assert.equal(store.claimDailySchedule(third+60_002),null);
+  assert.equal(store.recordDispatchIntent(1,existing,approval,{id:recovered.id,key:recovered.leaseKey,now:third+30_004}).state,"lease-stale");
+  assert.equal(store.recordDispatchIntent(1,existing,approval).state,"already-recorded","manual retry can still use the original work order");
+});

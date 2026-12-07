@@ -201,6 +201,27 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id) }));
   }
 
+  function teamData(spaceId,principal) {
+    return {members:teamRoster(spaceId),capacity:store.employeeQuotaForSpace(spaceId),
+      profile:store.teamRoleProfileForSpace(spaceId),canReview:store.canReviewExpansion(principal.accountId)};
+  }
+
+  async function updateMemberAvailability({request,response,principal}) {
+    const form=await readForm(request,1024);
+    const member=Number(form?.get("member")),generation=Number(form?.get("generation"));
+    const action=form?.get("action");
+    function fail(status,message) {
+      return html(response,status,teamPage(principal,teamData(principal.spaceId,principal),message));
+    }
+    if(form?.size!==3 || !positiveSafeInteger(member) || !positiveSafeInteger(generation) ||
+       String(member)!==form.get("member") || String(generation)!==form.get("generation") ||
+       !["pause","resume"].includes(action))return fail(400,"无效的员工或调整操作。");
+    if(!store.setMemberDispatchPaused(principal,member,generation,action==="pause",Date.now())) {
+      return fail(404,"找不到该员工的当前绑定，请核对后再操作。");
+    }
+    return redirect(response,"/team");
+  }
+
   const showConversations = requireSession(({ response, principal, url }) => {
     const params = url.searchParams;
     const raw = params.get("employee");
@@ -239,7 +260,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     };
     const [status, error] = messages[result.state];
     const retryable = result.state === "unconfirmed" || result.state === "authorization-failed";
-    if (input.back) return showPendingDispatch(response, principal, input.anchor, input.back, status, error);
+    if (input.anchor) return showPendingDispatch(response, principal, input.anchor, input.back, status, error);
     const records = readCollection(store.conversationsForSpace, principal.spaceId);
     return html(response, records === null ? 500 : status, conversationPage(principal, records, {
       memberId: input.memberId,
@@ -247,7 +268,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       instruction: input.instruction?.slice(0, 6000), error,
       attachmentName: input.attachment?.name,
       retryAnchor: retryable ? result.anchor : undefined,
-      locked: !["invalid-order", "invalid-attachment"].includes(result.state) || Boolean(input.anchor)
+      locked: !["invalid-order", "invalid-attachment"].includes(result.state)
     }));
   }
 
@@ -280,9 +301,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
     if (!record) return html(response, 404, pendingDispatchPage(principal, null, back));
     if (record.accepted) return redirect(response, back ? taskDetailHref(anchor, back) : "/conversations#" + anchor);
-    const { title, assignee, instruction, attachment } = record;
+    const { title, assignee, instruction, attachment, dispatchPaused } = record;
     return html(response, code, pendingDispatchPage(principal,
-      { title, assignee, instruction, anchor, attachmentName: attachment?.name }, back, error));
+      { title, assignee, instruction, anchor, attachmentName: attachment?.name, dispatchPaused }, back, error));
   }
 
   function pendingDispatchDetail({ response, principal, url }) {
@@ -1030,11 +1051,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       GET: requireSession(({ response, principal }) => html(response, 200, recordExportPage(principal))),
       POST: requireSession(downloadAccountRecords)
     }],
-    ["/team", { GET: workspaceCollection(teamPage, (spaceId, principal) => ({
-      members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
-      profile: store.teamRoleProfileForSpace(spaceId),
-      canReview: store.canReviewExpansion(principal.accountId)
-    })) }],
+    ["/team", { GET: workspaceCollection(teamPage,teamData) }],
+    ["/team/availability", { POST:requireSession(updateMemberAvailability) }],
     ["/team/leader", { GET: requireSession(showLeaderSummary) }],
     [leaderPlanPath, { query:true, GET:requireSession(({response,principal,url}) => {
       const id = url.searchParams.get("id");
