@@ -80,6 +80,7 @@ test("protects all-or-nothing artifact copies and serves those same bytes after 
         assert.equal((await page.goto(base+detail)).status(),200);
         const sidebar=await page.locator(".sidebar").boundingBox();
         await page.getByRole("link",{name:"查看交付文件"}).click();
+        await page.waitForURL(base+link);
         assert.equal(page.url(),base+link);
         assert.deepEqual(await page.locator(".sidebar").boundingBox(),sidebar);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -93,9 +94,11 @@ test("protects all-or-nothing artifact copies and serves those same bytes after 
           await actual.delete();
         } else {
           await page.getByRole("button",{name:"保存全部交付文件副本"}).click();
+          await page.getByRole("alert").filter({hasText:"本次未能确认"}).waitFor({state:"visible"});
           assert.match((await page.getByRole("alert").allTextContents()).join(" "),/本次未能确认/);
         }
         await page.getByRole("link",{name:"返回原工单"}).click();
+        await page.waitForURL(base+detail);
         assert.equal(page.url(),base+detail);
       } finally {await context.close();}
     }

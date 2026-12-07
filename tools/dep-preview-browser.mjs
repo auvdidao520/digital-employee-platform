@@ -13,6 +13,7 @@ const tests=[
   "tools/dep-openviking-poc/member-knowledge-browser.mjs",
   "tools/dep-team-profile-browser.mjs",
   "tools/dep-member-pause-browser.mjs",
+  "tools/dep-theme-browser.mjs",
   "node-platform/test/delivery-archive.test.js",
   "node-platform/test/runtime-owner.test.js"
 ];

@@ -41,6 +41,7 @@ test("each owner can pause or resume the current worker without a sidebar shift"
       assert.match(await owner.locator("main").innerText(),/可派工/);
       assert.equal(await owner.getByRole("link",{name:"向alpha worker发起派工"}).count(),1);
       await owner.getByRole("button",{name:"暂停接收新工单"}).click();
+      await owner.getByRole("button",{name:"恢复接收新工单"}).waitFor({state:"visible"});
       assert.match(await owner.locator("main").innerText(),/已暂停派工/);
       await owner.reload();
       assert.equal(await owner.getByRole("link",{name:"向alpha worker发起派工"}).count(),0);
@@ -60,7 +61,9 @@ test("each owner can pause or resume the current worker without a sidebar shift"
       await owner.reload();
       assert.match(await owner.locator("main").innerText(),/已暂停派工/);
       await owner.getByRole("button",{name:"恢复接收新工单"}).click();
-      assert.equal(await owner.getByRole("link",{name:"向alpha worker发起派工"}).count(),1);
+      const dispatchLink=owner.getByRole("link",{name:"向alpha worker发起派工"});
+      await dispatchLink.waitFor({state:"visible"});
+      assert.equal(await dispatchLink.count(),1);
       assert.deepEqual(await owner.locator(".sidebar").boundingBox(),before);
       assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     } finally {await a.close();await b.close();}
