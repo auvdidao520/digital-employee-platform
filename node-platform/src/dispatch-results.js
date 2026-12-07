@@ -40,9 +40,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
     WHERE i.space_id = ? AND i.id = ?
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
-  const conversations = db.prepare(`
-    WITH history AS (
-      SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee, f.name AS attachmentName,
+  const history = `SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee, f.name AS attachmentName,
         a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
       FROM dispatch_intents i
       JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
@@ -50,8 +48,10 @@ export function dispatchResultStore(db, transaction, findIntent) {
       LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
       LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
       LEFT JOIN dispatch_attachments f ON f.intent_id = i.id
-      WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)
-    ), recent AS (
+      WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)`;
+  const allHistory = db.prepare(history);
+  const conversations = db.prepare(`
+    WITH history AS (${history}), recent AS (
       SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
     )
     SELECT nonce, title, assignee, attachmentName, accepted, hasReport FROM (
@@ -70,6 +70,14 @@ export function dispatchResultStore(db, transaction, findIntent) {
     conversationsForSpace(spaceId) {
       // Always keep unresolved attempts visible, even when newer receipts fill the archive.
       return conversations.all(spaceId).map(({ nonce, ...record }) => ({ ...record, anchor: dispatchAnchor(nonce) }));
+    },
+    taskEvidenceForAnchor(spaceId, anchor) {
+      for (const { id, nonce, ...evidence } of allHistory.iterate(spaceId)) {
+        if (dispatchAnchor(nonce) !== anchor) continue;
+        const report = evidence.hasReport ? read.get(spaceId, id) : null;
+        return { ...evidence, anchor, report: report ? { summary: report.summary, draft: report.draft } : null };
+      }
+      return null;
     },
     recordDispatchAcceptance(spaceId, attempt) {
       if (!validBridgeBinding(attempt?.bridgeBinding)) return "invalid-evidence";
@@ -101,7 +109,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
         return "recorded";
       });
     },
-    // The full report remains backend-private; the board never calls this.
+    // Internal callers use the attempt ID; browsers only use authorized public anchors.
     dispatchResultForSpace(spaceId, intentId) {
       if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(intentId)) return null;
       return read.get(spaceId, intentId) ?? null;

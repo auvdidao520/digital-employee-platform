@@ -304,6 +304,60 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   assert.match(await (await getTeam(cookies[0])).text(), /甲方领导/);
 });
 
+test("团队仅为当前空间的已批准员工提供会话入口，撤销授权后旧地址失效", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, outsider] = ["owner", "outside"].map(name => ({
+    username: name + ".team",
+    displayName: name,
+    password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const store = openStore(file);
+  try {
+    for (const [username, role, name, key] of [
+      [owner.username, "employee", "可用员工", "owner-approved"],
+      [owner.username, "employee", "待批准员工", "owner-pending"],
+      [owner.username, "employee", "归档员工", "owner-past"],
+      [owner.username, "leader", "独立领导", "owner-lead"],
+      [outsider.username, "employee", "另一个账号的员工", "other-active"]
+    ]) assert.equal(store.registerMember(username, role, name, key), true);
+  } finally { store.close(); }
+  const db = new DatabaseSync(file);
+  try { db.prepare("UPDATE vika_bindings SET state = 'archived' WHERE member_id = 3").run(); }
+  finally { db.close(); }
+  const approvalFile = join(dirname(file), "team-approvals.json");
+  const token = randomBytes(32).toString("hex"), expectedBinding = randomUUID();
+  writeFileSync(approvalFile, JSON.stringify([{ spaceId: 1, memberId: 1, generation: 1,
+    bindingKey: "owner-approved", port: 49123, expectedBinding, token }]), { mode: 0o600 });
+  let app = await start(t, file, "0", approvalFile);
+  const [ownerCookie, otherCookie] = await Promise.all([owner, outsider].map(async x => readCookie(await app.login(x))));
+  const roster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.match(roster, /可用员工.*可派工.*href="\/conversations\?employee=1"/s);
+  assert.match(roster, /待批准员工.*待验证/s);
+  assert.match(roster, /归档员工.*已归档/s);
+  assert.match(roster, /独立领导.*领导协作待接入/s);
+  assert.equal((roster.match(/\/conversations\?employee=/g) ?? []).length, 1);
+  for (const hidden of [token, expectedBinding, "owner-approved", "另一个账号的员工"]) {
+    assert.equal(roster.includes(hidden), false);
+  }
+  const direct = "/conversations?employee=1";
+  let reply = await app.http(direct, { cookie: ownerCookie });
+  assert.equal(reply.status, 200);
+  assert.match(await reply.text(), /<option value="1" selected>可用员工/);
+  reply = await app.http(direct, { cookie: otherCookie });
+  assert.equal(reply.status, 404);
+  assert.doesNotMatch(await reply.text(), /可用员工/);
+  assert.equal((await app.http("/conversations?employee=2", { cookie: ownerCookie })).status, 404);
+  assert.equal((await app.http("/conversations?employee=1&space=1", { cookie: ownerCookie })).status, 400);
+  assert.equal((await app.http(direct, { cookie: ownerCookie, method: "POST" })).status, 400);
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port);
+  const freshRoster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.doesNotMatch(freshRoster, /\/conversations\?employee=/);
+  assert.equal((await app.http(direct, { cookie: ownerCookie })).status, 404);
+});
+
 test("任务看板从会话派生归属，显示最近草稿但不带执行内容", { timeout: 20_000 }, async t => {
   const file = databaseFixture(t);
   const first = { username: "tasks.a", displayName: "甲方", password: randomBytes(18).toString("hex") };
@@ -356,7 +410,10 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
     }), "recorded");
   } finally { receipts.close(); }
   const pendingOnly = await (await getTasks(cookieA)).text();
-  assert.doesNotMatch(pendingOnly, /最新草稿/);
+  const draftTable = pendingOnly.match(/<table id="draft-table"[\s\S]*?<\/table>/)?.[0];
+  assert.ok(draftTable);
+  assert.doesNotMatch(draftTable, /最新草稿/);
+  assert.match(pendingOnly, /派工与回传.*最新草稿.*实例已接收/s);
   assert.match(pendingOnly, /甲方草稿_01/);
 
   const own = await (await getTasks(cookieB)).text();
@@ -397,8 +454,9 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
     for (const intent of accepted) {
       const attempt = { intentId: intent.id, bindingGeneration: intent.bindingGeneration, attemptKey: intent.attemptKey, bridgeBinding };
       assert.equal(store.recordDispatchAcceptance(intent.spaceId, attempt), "recorded");
-      if (intent.spaceId === 1) assert.equal(store.recordDispatchResult(1, attempt, {
-        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要", draft: "私有报告正文"
+      if (intent === accepted[0] || intent.spaceId === 2) assert.equal(store.recordDispatchResult(intent.spaceId, attempt, {
+        state: "result", taskId: "t1", round: 1, reportId: 1, summary: "私有报告摘要",
+        draft: intent.spaceId === 1 ? "甲的私有报告正文 <保留>" : "乙的私有报告正文"
       }), "recorded");
     }
   } finally { store.close(); }
@@ -426,8 +484,28 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
   const other = await (await load(cookies[1])).text();
   assert.equal(anchors(other).length, 1);
   assert.equal(ownAnchors.some(anchor => other.includes(anchor)), false);
-  assert.match(other, /乙方已接收.*暂无已记录报告/s);
-  assert.doesNotMatch(other, /甲方|平台已记录报告|私有/);
+  assert.match(other, /乙方已接收.*平台已记录报告/s);
+  assert.doesNotMatch(other, /甲方|私有/);
+  const board = await (await app.http("/tasks", { cookie: cookies[0] })).text();
+  assert.match(board, /派工草稿.*派工与回传/s);
+  assert.match(board, /甲方 &lt;已接收&gt;.*平台已记录报告/s);
+  assert.doesNotMatch(board, /乙方|私有报告正文|任务已完成/);
+  const paths = ownAnchors.map(anchor => "/tasks/detail?anchor=" + anchor);
+  assert.ok(paths.every(path => html.includes(path) && board.includes(path)));
+  const records = await Promise.all(paths.map(path => app.http(path, { cookie: cookies[0] })));
+  for (const record of records) {
+    assert.equal(record.status, 200);
+    assert.equal(record.headers.get("Cache-Control"), "no-store");
+  }
+  const [awaiting, reported] = await Promise.all(records.map(x => x.text()));
+  assert.match(awaiting, /平台未记录结果/);
+  assert.match(reported, /甲的私有报告正文 &lt;保留&gt;/);
+  assert.doesNotMatch(reported, /乙的私有报告正文|私有执行指令|任务已完成/);
+  assert.equal((await app.http(paths[1], { cookie: cookies[1] })).status, 404);
+  assert.equal((await app.http(paths[1])).headers.get("Location"), "/login");
+  const otherDetail = await (await app.http("/tasks/detail?anchor=" + anchors(other)[0], { cookie: cookies[1] })).text();
+  assert.match(otherDetail, /乙的私有报告正文/);
+  assert.doesNotMatch(otherDetail, /甲的私有报告正文/);
   assert.equal((await app.http("/conversations?spaceId=2", { cookie: cookies[0] })).status, 400);
   assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 415);
   const port = app.url.port;
@@ -437,7 +515,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
 });
 
 for (const [path, method, label, empty] of [
-  ["/tasks", "dispatchDraftsForSpace", "任务看板", "目前没有派工草稿。"],
+  ["/tasks", "taskBoardForSpace", "任务看板", "目前没有派工草稿。"],
   ["/conversations", "conversationsForSpace", "会话", "暂无派工记录。"]
 ]) {
   test(label + "读取失败时返回 500，保留导航并能通过刷新恢复", async t => {
@@ -447,10 +525,11 @@ for (const [path, method, label, empty] of [
     const logged = t.mock.method(console, "error", () => {});
     const server = createPlatformServer({
       principalForSession: () => session,
+      conversationsForSpace: () => [],
       [method](spaceId) {
         assert.equal(spaceId, session.spaceId);
         if (failing) throw new Error(secret);
-        return [];
+        return path === "/tasks" ? { drafts: [], records: [] } : [];
       }
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
@@ -483,7 +562,8 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
     principalForSession: () => session,
     membersForSpace: () => [],
     employeeQuotaForSpace: () => ({ quota: null, used: 0 }),
-    dispatchDraftsForSpace: () => [],
+
+    taskBoardForSpace: () => ({ drafts: [], records: [] }),
     conversationsForSpace: () => []
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -634,7 +714,8 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.doesNotMatch(await page(cookies[0]), /实例已接收/);
   const drafts = await (await app.http("/tasks", { cookie: cookies[0] })).text();
   assert.match(drafts, /本地旧草稿/);
-  assert.doesNotMatch(drafts, /摘录/);
+  assert.doesNotMatch(drafts.match(/<table id="draft-table"[\s\S]*?<\/table>/)?.[0] ?? "", /摘录/);
+  assert.match(drafts, /摘录 .*接收未确认/s);
   assert.equal(forwarded.length, 1);
 
   const pendingPage = await page(cookies[0]);
