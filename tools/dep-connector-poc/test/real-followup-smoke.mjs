@@ -100,6 +100,9 @@ try {
   assert.throws(()=>manager.create({rows:[bound],title:"Wrong new task",runtime:"pi"}),{code:"bound_followup_mismatch"});
   assert.throws(()=>manager.route(sibling.id,[bound],"owner"),{code:"bound_followup_mismatch"});
   assert.throws(()=>manager.route(parent.id,[bound],"context"),{code:"bound_followup_mismatch"});
+  const ordinary={...bound,event_id:"another-accepted-input",content:"Distinct user request"};
+  assert.throws(()=>manager.route(parent.id,[ordinary,bound],"owner"),{code:"bound_followup_mismatch"});
+  assert.throws(()=>manager.route(parent.id,[bound,ordinary],"owner"),{code:"bound_followup_mismatch"});
   const routed=manager.route(parent.id,[bound],"owner",{requester:"fixture"});
   assert.equal(routed.id,parent.id);
   assert.equal(routed.round,2);

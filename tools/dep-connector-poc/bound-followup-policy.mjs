@@ -78,7 +78,9 @@ export function installBoundFollowupPolicy(TaskManager,stateDir) {
     return beforeCreate.call(this,request,...rest);
   };
   TaskManager.prototype.route=function(taskId,rows,role,...rest){
-    for (const row of boundRows(rows)) {
+    const guarded=boundRows(rows);
+    if (guarded.length && (guarded.length!==1 || rows.length!==1)) throw violation();
+    for (const row of guarded) {
       const guard=readRouteGuard(stateDir,row.event_id);
       const task=this.get(taskId);
       if (!guard || role!=="owner" || taskId!==guard.taskId || task?.round!==guard.baseRound) throw violation();
