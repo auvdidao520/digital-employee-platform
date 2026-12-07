@@ -158,7 +158,7 @@ npm run team:audit -- <账号> [上一页的 nextBefore]
 
 ### OpenViking 私有知识库
 
-Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，不在 SQLite 自建检索索引。只有宿主明确分配 OpenViking 用户身份的空间可以访问；审批员不因审批资格获得知识库权限。此版只列出私有目录顶层、短文件名的 Markdown/文本资料。默认只读；可按下节为个别空间开启文本导入。不含删除、共享或员工侧授权。
+Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，不在 SQLite 自建检索索引。只有宿主明确分配 OpenViking 用户身份的空间可以访问；审批员不因审批资格获得知识库权限。此版只列出私有目录顶层、短文件名的 Markdown/文本资料。默认只读；可按下节为个别空间开启文本导入。不含删除或跨账号共享；同空间数字成员的只读授权见下。
 
 启用前使用 OpenViking 0.5.7 的 `api_key` 模式，为每个批准空间配置独立普通用户密钥。由宿主管理员准备各用户私有目录 `viking://~/resources/digital-employee`；无认证的开发模式不开放。通过 `DEP_NODE_KNOWLEDGE_ACCESS` 指向宿主账号可读、其他账号不可读的配置文件（Linux 权限 0600），例如：
 
@@ -173,6 +173,12 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 ### 导入 UTF-8 文本
 
 只为需要上传的已授权用户在宿主知识库配置对应行启用 `"allowImport":true`。未启用的用户仍可只读，审批角色不会因此得到上传权限。支持一个 4 KiB 内的 `.md` 或 `.txt` 文件；每次导入生成独立私有地址，重复提交原请求不覆盖其他文件。OpenViking 确认写入和向量索引完成后才在知识库显示；失败或状态未确认时可以只重试这一份。成功后 SQLite 不再保留文件原文，失败时为重试保留。更换同一账号和用户的密钥不影响已导入资料；旧未确认尝试不会用新密钥重投。请求超时不等于 OpenViking 停止处理，界面在原租约过后才可重试同一地址和原件。应用不离线排队或调度全站导入。
+
+### 授权当前数字成员读取私有知识库（默认关闭）
+
+宿主仅给实际需要的当前实例配置 `DEP_NODE_MEMBER_KNOWLEDGE_ACCESS` 私有 JSON（0600），每行含 `spaceId`、`memberId`、`role`（leader/employee）、`generation`、`bindingKey` 和独立 `token`。不同实例不能共用令牌，不能复用 OpenViking、领导工具或工单桥接密钥。这个设置只登记可被授权的实例，不开放访问。
+
+账号本人须到「知识库 → 管理成员读取权限」明确允许读取整个个人知识库。运行实例只得到 `DEP_MEMBER_KNOWLEDGE_TOOL_TOKEN` 和 `DEP_MEMBER_KNOWLEDGE_TOOL_PORT`，通过 `tools/dep-openviking-poc/member-knowledge-mcp.mjs` 搜索参考资料、按返回文件名读正文；不交付 OpenViking 密钥，不收任意路径、空间地址或写操作。更换实例代际或资料所在空间后需重新授权。撤销会阻止新读取及已在途但尚未交付的响应，不会抹掉已经读进旧会话的内容。
 
 ### 数字领导协作工具：只读员工目录
 

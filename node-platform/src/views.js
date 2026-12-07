@@ -304,7 +304,7 @@ export function expansionReviewPage(principal, requests, error = "") {
 
 const knowledgeUnavailable = '<p class="error" role="alert">暂时无法读取知识库，请稍后刷新。</p>';
 
-export function knowledgePage(principal, data, query = "", mayImport = false) {
+export function knowledgePage(principal, data, query = "", mayImport = false, mayGrant = false) {
   const form = data.state === "disabled" ? "" : `<form class="dispatch-compose" method="get" action="/knowledge">
     <div class="field"><label for="knowledge-query">搜索资料</label>
       <input id="knowledge-query" name="q" value="${escape(query)}" pattern=".{0,160}"></div>
@@ -322,8 +322,21 @@ export function knowledgePage(principal, data, query = "", mayImport = false) {
       : `<p class="empty-state">${query ? "没有匹配的资料。" : "知识库暂时没有资料。"}</p>`;
   return workspacePage(principal, "/knowledge", "知识库", `<section class="panel">
     <div class="panel-header"><h2>私有资料</h2>
-    ${mayImport ? '<a class="conversation-link" href="/knowledge/import">导入资料</a>' : ""}</div>${form}${contents}
+    ${mayImport ? '<a class="conversation-link" href="/knowledge/import">导入资料</a>' : ""}</div>${form}${mayGrant ? '<p><a class="conversation-link" href="/knowledge/member-access">管理成员读取权限</a></p>' : ""}${contents}
   </section>`);
+}
+
+export function memberKnowledgePage(principal, members, error = "") {
+  return workspacePage(principal,"/knowledge","知识库 · 成员权限",`<section class="panel task-evidence">
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    <p>默认为不授权。开启后，该数字成员可以读取此账号知识库的资料，不能新增、改写或访问其他账号。撤销不会删除已进入既有会话的内容。</p>
+    ${members.length ? `<ul class="board-grid">${members.map(member=>`<li class="panel task-evidence">
+      <strong>${escape(member.name)}</strong><p>${member.role==="leader"?"数字领导":"数字员工"} · ${member.granted?"已授权读取":"未授权"}</p>
+      <form method="post" action="/knowledge/member-access">
+        <input type="hidden" name="member" value="${member.id}"><input type="hidden" name="action" value="${member.granted?"revoke":"grant"}">
+        <button type="submit">${member.granted?"撤销读取权限":"允许读取整个个人知识库"}</button>
+      </form></li>`).join("")}</ul>` : '<p class="empty-state">暂无支持知识库读取的成员实例。</p>'}
+    <p><a class="conversation-link" href="/knowledge">返回知识库</a></p></section>`);
 }
 
 export function knowledgeFilePage(principal, name, data, query = "") {
