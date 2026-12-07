@@ -11,9 +11,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { sessionCookieName, tokenDigest } from "../src/auth.js";
 import { openStore } from "../src/store.js";
+import { installBoundFollowupPolicy } from "../../tools/dep-connector-poc/bound-followup-policy.mjs";
 import { createPlatformServer } from "../src/server.js";
 
-test("follow-up queues once for the original instance and only accepts its new native round", async t=>{
+test("follow-up queues once for the original instance and only accepts its new native round", {skip:process.platform!=="linux"}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),"dep-followup-"));
   const queue=join(dir,"dep-state","queue");
   mkdirSync(queue,{recursive:true});
@@ -95,6 +96,12 @@ test("follow-up queues once for the original instance and only accepts its new n
   const first={requestId:randomUUID(),instruction:"请继续解释前一轮的细节"};
   assert.equal((await post(original.anchor,"send",first,owners[1])).status,404);
   assert.deepEqual(readdirSync(queue),[]);
+  const unsupported=await post(original.anchor,"send",first);
+  assert.equal(unsupported.status,409);
+  assert.match(await unsupported.text(),/没有启用受约束的续接能力/);
+  assert.deepEqual(readdirSync(queue),[]);
+  const FakeNative=class {create() {} route() {}};
+  installBoundFollowupPolicy(FakeNative,join(dir,"dep-state"));
   const created=await post(original.anchor,"send",first);
   assert.equal(created.status,303);
   assert.equal(created.headers.get("Location"),href(original.anchor));
@@ -127,6 +134,12 @@ test("follow-up queues once for the original instance and only accepts its new n
   const mismatched=await (await get(href(original.anchor))).text();
   assert.match(mismatched,/无法证明属于原工单/);
   assert.doesNotMatch(mismatched,/这个错误工单的正文/);
+  assert.equal((await post(otherConversation.anchor,"send",{requestId:randomUUID(),instruction:"要求严格下一轮"})).status,303);
+  recordRound("t2",3,"dep-task-"+otherConversation.key+"-q1",5,"不能把第三轮当第二轮");
+  assert.equal((await post(otherConversation.anchor,"refresh",{seq:"1"})).status,303);
+  const skippedRound=await (await get(href(otherConversation.anchor))).text();
+  assert.match(skippedRound,/无法证明属于原工单/);
+  assert.doesNotMatch(skippedRound,/不能把第三轮当第二轮/);
   grants.splice(0);
   const count=readdirSync(queue).length;
   assert.equal((await post(otherConversation.anchor,"send",first)).status,409);

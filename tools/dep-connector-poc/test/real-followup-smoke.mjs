@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { installBoundFollowupPolicy } from "../bound-followup-policy.mjs";
 import { FakeDaemon } from "./fake-daemon.mjs";
 import { readVikaFollowup, readVikaRoundResult, submitVikaFollowup } from "../../../node-platform/src/vika-work-order.js";
 import { submitVikaWorkOrder } from "../../../node-platform/src/vika-submit-order.js";
@@ -33,6 +34,7 @@ const manager=new TaskManager({
   db,config:{workspace},executor,inbox,
   lineFor:row=>row.content
 });
+installBoundFollowupPolicy(TaskManager,stateDir);
 const connector=new FakeDaemon({stateDir,env:{DEP_REEMIT_MS:"0"}}).start();
 const health=createServer((req,res)=>res.writeHead(200,{"Content-Type":"application/json"})
   .end(JSON.stringify({connectors:{dep:{running:true}}})));
@@ -94,7 +96,11 @@ try {
   assert.equal(followup.subject.id,key);
   assert.equal(followup.content.title,"续接原工单 "+parent.id);
   assert.equal((await readVikaFollowup(target,key,request)).state,"not-observed");
-  const routed=manager.route(parent.id,[row(followup)],"owner",{requester:"fixture"});
+  const bound=row(followup);
+  assert.throws(()=>manager.create({rows:[bound],title:"Wrong new task",runtime:"pi"}),{code:"bound_followup_mismatch"});
+  assert.throws(()=>manager.route(sibling.id,[bound],"owner"),{code:"bound_followup_mismatch"});
+  assert.throws(()=>manager.route(parent.id,[bound],"context"),{code:"bound_followup_mismatch"});
+  const routed=manager.route(parent.id,[bound],"owner",{requester:"fixture"});
   assert.equal(routed.id,parent.id);
   assert.equal(routed.round,2);
   assert.equal(routed.workdir,folder);
@@ -104,6 +110,7 @@ try {
   assert.match(resumed.prompt,/Continue using the original context-A file/);
   assert.equal(resumed.task.native_session,"dep-native-session-a");
   assert.equal(manager.get(sibling.id).round,1);
+  assert.throws(()=>manager.route(parent.id,[bound],"owner"),{code:"bound_followup_mismatch"});
   manager.report(parent.id,{state:"done",summary:"same task follow-up",draft:"Reused original context A"});
   resumed.finish({nativeSession:"dep-native-session-a",text:""});
   for(let i=0;manager.get(parent.id).status!=="done";i++){

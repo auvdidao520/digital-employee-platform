@@ -90,7 +90,7 @@ export function workFollowupsStore(db, transaction) {
         const {state,taskId,round,reportId,summary,draft}=update;
         if (!["queued","running","ended","mismatch","conflict","result"].includes(state)) return false;
         if (["running","ended","result"].includes(state) && (!validNativeTaskId(taskId) ||
-            taskId!==local.taskId || !positiveSafeInteger(round) || round<=local.baseRound)) return false;
+            taskId!==local.taskId || !positiveSafeInteger(round) || round!==local.baseRound+1)) return false;
         if (state==="result" && (!positiveSafeInteger(reportId) || typeof summary!=="string" ||
             typeof draft!=="string" || (!summary.trim() && !draft.trim()) ||
             Buffer.byteLength(summary)+Buffer.byteLength(draft)>512*1024)) return false;

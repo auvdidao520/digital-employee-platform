@@ -1,3 +1,4 @@
+import { nativePolicyReady, recordRouteGuard } from "./bound-followup-policy.mjs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -98,7 +99,7 @@ function orderStatus({ key, title, text }, attachment = null, followup = 0) {
     if (envelope?.id !== id || typeof envelope.content?.title !== "string" ||
         typeof envelope.content?.text !== "string") throw new Error("Invalid queued envelope");
     if (followup && (envelope.kind!=="platform_task.followup" || envelope.subject?.id!==key ||
-        envelope.reply_route?.input?.message_id!==key+":q"+followup)) return "conflict";
+        envelope.reply_route?.input?.message_id!==key+":q"+followup || envelope.bound_followup!==true)) return "conflict";
     const refs = envelope.content.attachments ?? [];
     const ref = attachment && attachmentReference(attachment);
     const sameFile = ref ? refs.length === 1 && Object.entries(ref).every(([field, value]) => refs[0]?.[field] === value)
@@ -136,7 +137,7 @@ function queueFollowup(key, sequence, title, text) {
   const temp=mkdtempSync(resolve(queue,".followup-"));
   try {
     const name=resolve(temp,"event.json");
-    writeFileSync(name,JSON.stringify({taskId:key,followup:sequence,title,text}),{mode:0o600});
+    writeFileSync(name,JSON.stringify({taskId:key,followup:sequence,title,text,boundFollowup:true}),{mode:0o600});
     return spawnSync(process.execPath,[submit,"--state",queue,"--file",name],{timeout:3000,stdio:"ignore"});
   } finally { rmSync(temp,{recursive:true,force:true}); }
 }
@@ -204,6 +205,7 @@ const bridge=createServer(async (request, response) => {
     if (followup && eventKey.test(followup[1])) {
       const [,key,rawSeq]=followup;
       if (!rawSeq && request.method==="POST") {
+        if (!nativePolicyReady(queue)) return send(response,412,{error:"Bound follow-up capability unavailable"});
         let input;
         try { input=await readInput(request); }
         catch (error) {
@@ -213,6 +215,7 @@ const bridge=createServer(async (request, response) => {
         const source=followupBase(key,input);
         if (source===null) return send(response,400,{error:"Invalid follow-up input"});
         if (source===false) return send(response,409,{error:"Original report changed"});
+        if (!recordRouteGuard(queue,eventIdFor(key,input.seq),input)) return send(response,409,{error:"Native route guard conflicts"});
         let status=orderStatus(source,null,input.seq);
         if (status==="same") return send(response,202,{binding,key,seq:input.seq,queued:true});
         if (status==="conflict") return send(response,409,{error:"Follow-up already recorded with different content"});

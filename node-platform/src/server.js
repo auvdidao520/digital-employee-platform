@@ -550,6 +550,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       missing:[404,"追问不存在或不可访问。"], blocked:[409,"上一条追问尚未确认结果，不能并发再开一轮。"],
       conflict:[409,"原工单已变更或收到不同的同编号内容，未改投。"],
       "target-unavailable":[409,"原员工实例不可用，未改投其他实例。"],
+      "capability-unavailable":[409,"原实例没有启用受约束的续接能力，追问未入队。"],
       "not-observed":[200,"尚未核实原工单中是否出现新一轮，未视为已续接。"],
       ambiguous:[409,"原实例返回不唯一，不能确认续接。"],
       busy:[503,"核对追问较多，请稍后再试。"]

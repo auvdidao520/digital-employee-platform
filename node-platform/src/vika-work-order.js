@@ -74,7 +74,7 @@ export async function readVikaFollowup(config,key,item,{timeoutMs=2500}={}) {
   });
   if (response.state!=="verified") return noResult(response.state);
   const status=validatedRoundResult(response.value.result,true);
-  if (status.taskId && (status.taskId!==item.taskId || status.round<=item.baseRound)) return noResult("mismatch");
+  if (status.taskId && (status.taskId!==item.taskId || status.round!==item.baseRound+1)) return noResult("mismatch");
   return status;
 }
 
@@ -86,6 +86,7 @@ export async function submitVikaFollowup(config,key,item,{timeoutMs=6000}={}) {
     body:JSON.stringify({seq:item.seq,baseSeq:item.baseSeq,taskId:item.taskId,
       round:item.baseRound,reportId:item.baseReport,text:item.instruction})
   });
+  if(status===412) return noResult("capability-unavailable");
   if(status===409) return noResult("conflict");
   if(status===400 || status===413) return noResult("rejected");
   if(status!==202 || value?.queued!==true || value.binding!==config.expectedBinding || value.key!==key ||
