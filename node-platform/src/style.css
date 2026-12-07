@@ -199,6 +199,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
   font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
+.task-evidence { margin-top: 1rem; }
+
 .dispatch-attachment:not([hidden]) {
   display: flex;
   flex-wrap: wrap;

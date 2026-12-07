@@ -7,7 +7,7 @@ import {
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -232,6 +232,17 @@ export function createPlatformServer(store, approvals = []) {
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
+  function showTaskEvidence({ response, principal, url }) {
+    const anchor = dispatchRequestAnchor(url.searchParams);
+    try {
+      const record = store.taskEvidenceForAnchor(principal.spaceId, anchor);
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false));
+    } catch (error) {
+      console.error("任务详情读取失败", error);
+      return html(response, 500, taskEvidencePage(principal, null, true));
+    }
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -252,7 +263,8 @@ export function createPlatformServer(store, approvals = []) {
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
     ["/team", { GET: workspaceCollection(teamPage, teamRoster) }],
-    ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
+    ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
+    ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/conversations", {
       query: true,
       GET: showConversations,
