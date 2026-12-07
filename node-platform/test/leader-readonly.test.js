@@ -81,7 +81,7 @@ test("leader read-only MCP calls the bound space, rejects worker identities and 
     return reply;
   }
   assert.equal((await call("initialize",{})).result.serverInfo.name,"dep-leader-readonly");
-  assert.deepEqual((await call("tools/list",{})).result.tools.map(tool=>tool.name),["list_employees"]);
+  assert.deepEqual((await call("tools/list",{})).result.tools.map(tool=>tool.name),["list_employees", "get_dispatch_summary"]);
   assert.equal((await call("tools/call",{name:"list_employees",arguments:{spaceId:2}})).result.isError,true);
   const permitted=(await call("tools/call",{name:"list_employees",arguments:{}})).result;
   assert.deepEqual(JSON.parse(permitted.content[0].text),bag);

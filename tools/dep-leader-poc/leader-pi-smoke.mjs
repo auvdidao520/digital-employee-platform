@@ -28,12 +28,23 @@ for (const name of ["space.alpha","space.bravo"]) {
 }
 for (const [owner,role,name,binding] of [
   ["space.alpha","leader","Leader one","leader-one"],["space.alpha","employee","Only leader one's worker","worker-one"],
-  ["space.bravo","leader","Leader two","leader-two"],["space.bravo","employee","Foreign hidden worker","worker-two"]
+  ["space.bravo","leader","Leader two","leader-two"],["space.bravo","employee","Foreign hidden worker","worker-two"],
+  ["space.alpha","employee","Own worker with an ended task","worker-three"]
 ]) assert.equal(store.registerMember(owner,role,name,binding),true);
 const token = randomBytes(32).toString("base64url");
 const approved = {spaceId:1,memberId:2,generation:1,bindingKey:"worker-one",port:32001,
   token:randomBytes(32).toString("hex"),expectedBinding:randomUUID()};
-const platform = createPlatformServer(store,[approved],null,[{spaceId:1,memberId:1,generation:1,bindingKey:"leader-one",token}]);
+const otherApproved={...approved,memberId:5,bindingKey:"worker-three",token:randomUUID()+randomUUID(),expectedBinding:randomUUID()};
+for (const [grant,returned] of [[approved,false],[otherApproved,true]]) {
+  const {intent}=store.recordDispatchIntent(1,{memberId:grant.memberId,requestId:randomUUID(),
+    title:"Omit task title",instruction:"Omit employee instructions"},grant);
+  const proof={intentId:intent.id,bindingGeneration:1,attemptKey:intent.attemptKey,bridgeBinding:grant.expectedBinding};
+  assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
+  if(returned) assert.ok(store.recordDispatchTerminalObservation(1,proof,"handed-back",Date.now()));
+  else assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t1",round:1,reportId:1,
+    summary:"Omit report details",draft:"Do not relay the body"}),"recorded");
+}
+const platform = createPlatformServer(store,[approved,otherApproved],null,[{spaceId:1,memberId:1,generation:1,bindingKey:"leader-one",token}]);
 await once(platform.listen(0,"127.0.0.1"),"listening");
 const port = platform.address().port;
 const tool = fileURLToPath(new URL("./leader-mcp.mjs",import.meta.url));
@@ -46,7 +57,8 @@ const model=createServer(async(request,response)=>{
   history.push(JSON.parse(body));
   const turn=history.length;
   const delta=turn===1?{role:"assistant",tool_calls:[{index:0,id:"fixture-call",type:"function",
-    function:{name:"mcp__dep_leader__list_employees",arguments:"{}"}}]}:{role:"assistant",content:"done"};
+    function:{name:"mcp__dep_leader__list_employees",arguments:"{}"}},{index:1,id:"fixture-summary",type:"function",
+    function:{name:"mcp__dep_leader__get_dispatch_summary",arguments:"{}"}}]}:{role:"assistant",content:"done"};
   response.writeHead(200,{"Content-Type":"text/event-stream"});
   for(const choice of [{index:0,delta,finish_reason:null},
     {index:0,delta:{},finish_reason:turn===1?"tool_calls":"stop"}]){
@@ -83,16 +95,22 @@ try{
   });
   await agent.start();
   const input=vikaStore.ingest(chatEvent({messageId:"om_fixture12345",chatId:"oc_fixture12345"})).inbound;
-  agent.deliver("Run the read-only employee directory tool once.",input.seq);
+  agent.deliver("Use the read-only employee directory and dispatch summary tools.",input.seq);
   await agent.whenIdle();
   assert.deepEqual(errors,[]);
   assert.equal(history.length,2);
   assert.ok(history[0].tools.some(({function:tool})=>tool.name==="mcp__dep_leader__list_employees"));
   const reply=JSON.stringify(history[1].messages.filter(message=>message.role==="tool"));
   assert.match(reply,/Only leader one's worker/);
-  assert.doesNotMatch(reply,/Foreign hidden worker|worker-one|32001/);
+  assert.doesNotMatch(reply,/Foreign hidden worker|worker-one|32001|Omit |Do not relay/);
   assert.ok(reply.includes("dispatchEligible") && reply.includes("true"));
-  console.log("Pinned Vika PiAgent invoked the read-only MCP tool, reached the approved leader-space roster and received no other space or configuration.");
+  assert.ok(history[0].tools.some(({function:tool})=>tool.name==="mcp__dep_leader__get_dispatch_summary"));
+  const responses=history[1].messages.filter(message=>message.role==="tool");
+  const text=responses.find(message=>JSON.stringify(message).includes("endedWithoutReport"));
+  assert.ok(text,"tool reply contains verified report and terminal count");
+  assert.match(JSON.stringify(text),/endedWithoutReport/);
+  assert.match(JSON.stringify(text),/partial/);
+  console.log("Pinned Vika PiAgent invoked the read-only MCP tool, reached the approved leader-space roster and separate partial report summary with no raw data.");
 } finally{
   if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
   await agent?.stop();

@@ -1,3 +1,4 @@
+import { leaderSummaryStore } from "./leader-summary.js";
 import { taskTriageMigration, taskTriageStore } from "./task-triage.js";
 import { conversationHistoryMigration, conversationHistoryStore } from "./conversation-history.js";
 import { employeeEvidenceStore } from "./employee-evidence.js";
@@ -214,6 +215,7 @@ export function openStore(filename) {
       ...conversationHistoryStore(db, transaction),
       ...taskTriageStore(db, transaction, intents.dispatchIntentForSpace),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
+      leaderSummaryForSpace: leaderSummaryStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),
       ...results,
       taskBoardForSpace(spaceId) {
