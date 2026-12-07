@@ -30,7 +30,7 @@ export function loginPage(error = "") {
 </main>`);
 }
 
-const navigation = [["/space", "个人空间"], ["/team", "我的团队"]];
+const navigation = [["/space", "个人空间"], ["/team", "我的团队"], ["/tasks", "任务看板"]];
 
 function workspacePage(active, heading, content) {
   return document(heading, `
@@ -57,10 +57,30 @@ export function spacePage({ username, displayName }, space) {
 </dl>`);
 }
 
+function workspaceList(rows, { label, detail, status }) {
+  return `<ul class="workspace-list">${rows.map(row => `
+  <li><div><strong>${escape(label(row))}</strong><small>${escape(detail(row))}</small></div>
+    <span class="status-chip">${escape(status)}</span></li>`).join("")}</ul>`;
+}
+
 export function teamPage(members) {
-  const contents = members.length ? `<ul class="team-roster">${members.map(member => `
-  <li><div><strong>${escape(member.name)}</strong><small>${member.role === "leader" ? "数字领导" : "数字员工"}</small></div>
-    <span class="team-status">待验证</span></li>`).join("")}</ul>` :
-    '<p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p>';
+  const contents = members.length ? workspaceList(members, {
+    label: member => member.name,
+    detail: member => member.role === "leader" ? "数字领导" : "数字员工",
+    status: "待验证"
+  }) : '<p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p>';
   return workspacePage("/team", "我的团队", contents);
+}
+
+export function tasksPage(drafts) {
+  if (drafts === null) {
+    return workspacePage("/tasks", "任务看板", '<p class="error" role="alert">暂时无法加载任务看板，请稍后刷新。</p>');
+  }
+  const contents = drafts.length ? `<p class="list-note">最多显示最近 50 条派工草稿，均未发送。</p>
+${workspaceList(drafts, {
+  label: draft => draft.title,
+  detail: draft => "指派给 " + draft.assignee,
+  status: "未发送"
+})}` : '<p class="empty-state">目前没有派工草稿。</p>';
+  return workspacePage("/tasks", "任务看板", contents);
 }
