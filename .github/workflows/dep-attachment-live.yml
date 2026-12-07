@@ -1,7 +1,7 @@
 name: Disposable Vika attachment smoke
 on:
-  push:
-    branches: [ci/dep-attachment-vika-145]
+  pull_request:
+    paths: ['.github/workflows/dep-attachment-live.yml', 'tools/dep-connector-poc/test/attachment-live-smoke.mjs']
 permissions:
   contents: read
 jobs:
