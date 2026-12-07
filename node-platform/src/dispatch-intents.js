@@ -1,3 +1,4 @@
+import { runtimeOwnedByOtherBinding } from "./runtime-owner.js";
 import { randomUUID } from "node:crypto";
 import { canceledUnsentScheduleLookup, currentScheduleLeaseLookup } from "./daily-schedules.js";
 import { dispatchPauseLookup } from "./member-dispatch-control.js";
@@ -71,6 +72,7 @@ export function dispatchIntentStore(db, transaction) {
     ORDER BY m.id
   `);
   const paused=dispatchPauseLookup(db);
+  const runtimeConflict=runtimeOwnedByOtherBinding(db);
   const canceledSchedule=canceledUnsentScheduleLookup(db);
   const currentScheduleLease=currentScheduleLeaseLookup(db);
   const destination = db.prepare(`
@@ -106,6 +108,7 @@ export function dispatchIntentStore(db, transaction) {
   return {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId, "employee"),
     isDispatchPaused:paused,
+    dispatchRuntimeConflict:runtimeConflict,
     leaderBindingForSpace: spaceId => bindings.get(spaceId, "leader") ?? null,
     reservedDispatchForAnchor(spaceId, anchor) {
       const record = reservedByAnchor.get(spaceId, anchor);
@@ -131,7 +134,8 @@ export function dispatchIntentStore(db, transaction) {
         if (approval && (approval.spaceId !== spaceId || approval.memberId !== memberId ||
             !bindings.all(spaceId, "employee").some(row => row.memberId === memberId &&
               row.generation === approval.generation && row.bindingKey === approval.bindingKey) ||
-            paused(spaceId,memberId,approval.generation))) {
+            paused(spaceId,memberId,approval.generation) ||
+            runtimeConflict(spaceId,memberId,approval.generation,approval.expectedBinding))) {
           return { state: "target-unavailable" };
         }
         const previous = byRequest.get(spaceId, requestId);

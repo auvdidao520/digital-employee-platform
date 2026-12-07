@@ -13,6 +13,8 @@ export function conversationDispatch(store, approvals) {
     approval.bindingKey === binding.bindingKey && approval.generation === binding.generation;
   const targets = spaceId => approvals.filter(approval => approval.spaceId === spaceId);
   const paused = (spaceId,binding)=>store.isDispatchPaused(spaceId,binding.memberId,binding.generation);
+  const eligible = (spaceId,binding,approval)=>!paused(spaceId,binding) && matches(approval,binding) &&
+    !store.dispatchRuntimeConflict(spaceId,binding.memberId,binding.generation,approval.expectedBinding);
 
   async function deliver(spaceId, approval, intent, anchor, attachment) {
     const reply = await submitVikaWorkOrder(approval, {
@@ -52,7 +54,7 @@ export function conversationDispatch(store, approvals) {
 
   function scheduleTarget(spaceId, memberId) {
     const binding=store.dispatchBindingsForSpace(spaceId).find(row => row.memberId===memberId);
-    return binding && !paused(spaceId,binding) ? targets(spaceId).find(approval => matches(approval,binding)) ?? null : null;
+    return binding ? targets(spaceId).find(approval => eligible(spaceId,binding,approval)) ?? null : null;
   }
 
   const pendingReports = new Map();
@@ -228,7 +230,7 @@ export function conversationDispatch(store, approvals) {
       const allowed = targets(spaceId);
       if (!allowed.length) return [];
       return store.dispatchBindingsForSpace(spaceId)
-        .filter(binding => !paused(spaceId,binding) && allowed.some(approval => matches(approval, binding)))
+        .filter(binding => allowed.some(approval => eligible(spaceId,binding,approval)))
         .map(({ memberId, name }) => ({ memberId, name }));
     },
     scheduleTarget,

@@ -35,13 +35,15 @@ async function readPassword() {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)).replace(/\r?\n$/, "");
 }
 
-function requirePendingBinding(owner, binding) {
-  if (!readMemberBinding(filename, owner, binding)) throw new Error("该账号没有登记此实例标识");
+function requirePendingBinding(owner, binding, marker=null) {
+  if (!readMemberBinding(filename, owner, binding, marker)) throw new Error(marker===null?
+    "该账号没有登记此实例标识":"该账号没有登记此实例标识，或桥接标记已用于其他绑定");
 }
 
 async function checkMemberBridge(owner, binding, config) {
+  requirePendingBinding(owner,binding,config.expectedBinding);
   const result = await probeVikaBridge({ ...config, token: process.env.DEP_BRIDGE_TOKEN });
-  if (result === "bridge-confirmed") requirePendingBinding(owner, binding);
+  if (result === "bridge-confirmed") requirePendingBinding(owner, binding,config.expectedBinding);
   console.log(result);
   if (result !== "bridge-confirmed") process.exitCode = 1;
 }
@@ -156,7 +158,6 @@ async function run() {
         !/^\d{1,5}$/.test(port ?? "") || !expectedBinding || extra.length) {
       throw new Error("用法：npm run --silent member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
     }
-    requirePendingBinding(owner, binding);
     return checkMemberBridge(owner, binding, { port: Number(port), expectedBinding });
   }
   if (command === "check-member-inventory") {
