@@ -99,7 +99,7 @@ if (process.argv[2] === "exec") {
         if (text.includes("[task report]")) {
           const report = /\[task report\][^\n]*?\btask=(t\d+)\b/.exec(text);
           const [, reportedMessage, decision_id] = /^origin: [^\n]*?\bmsg=(\S*) event=(dep-task-\S+-a1)(?=\s|$)/m.exec(text) ?? [];
-          // The PoC non-chat envelope has reply_route, but no message object.
+          // Older text-only orders lack a message object; an attachment event includes its message id.
           // Derive the intended synthetic target from our test protocol to
           // exercise Vika's public action, not a direct connector send.
           const key = /^dep-task-(1-[a-f0-9-]{36})-a1$/.exec(decision_id ?? "")?.[1];
@@ -214,7 +214,8 @@ async function waitForOwnResult(target, own) {
         await delay(250);
         continue;
       }
-      assert.ok(attempts.some(line => line.includes('"missingMessageId":true')));
+      // Attachment events supply a message id for get_message_media; they are still non-chat orders.
+      assert.ok(attempts.some(line => line.includes('"missingMessageId":false')));
       assert.ok(!attempts.some(line => line.includes('"delivery":"accepted"')));
       assert.equal(payload.orders[0].id, "t1");
       assert.equal(payload.orders[0].draft, expected);
