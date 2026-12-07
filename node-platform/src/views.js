@@ -93,14 +93,28 @@ export function spacePage(principal, space) {
 </section>`);
 }
 
+const teamMemberStatus = ({ dispatchEligible, role, bindingState }) => {
+  if (dispatchEligible) return ["可派工", "tag-ready", "当前绑定已获派工授权。"];
+  if (bindingState === "archived") return ["已归档", "tag-pending", "保留历史记录，不接受新的派工。"];
+  if (role === "leader") return ["领导协作待接入", "tag-pending", "当前派工入口只支持数字员工。"];
+  if (!bindingState) return ["未绑定", "tag-wait", "登记 Vika 实例后才能验证。"];
+  return ["待验证", "tag-wait", "需要宿主验证并批准当前实例。"];
+};
+
 export function teamPage(principal, members) {
-  const contents = members.length ? `<ul class="board-grid">${members.map(member => `
-  <li class="panel emp-card">
-    <span class="avatar">${icon("bot")}</span>
-    <div class="emp-id"><strong>${escape(member.name)}</strong><small>${member.role === "leader" ? "数字领导" : "数字员工"}</small></div>
-    <span class="tag tag-wait">待验证</span>
-  </li>`).join("")}</ul>` :
-  '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
+  const contents = members === null ? '<p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p>'
+    : members.length ? `<ul class="board-grid">${members.map(member => {
+      const [status, tag, explanation] = teamMemberStatus(member);
+      return `<li class="panel team-card">
+        <div class="emp-card">
+          <span class="avatar">${icon("bot")}</span>
+          <div class="emp-id"><strong>${escape(member.name)}</strong><small>${member.role === "leader" ? "数字领导" : "数字员工"}</small></div>
+          <span class="tag ${tag}">${status}</span>
+        </div>
+        <p class="list-note">${explanation}</p>
+        ${member.dispatchEligible ? `<a class="conversation-link" href="/conversations?employee=${member.id}" aria-label="向${escape(member.name)}发起派工">发起派工</a>` : ""}
+      </li>`;
+    }).join("")}</ul>` : '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
   return workspacePage(principal, "/team", "我的团队", contents);
 }
 

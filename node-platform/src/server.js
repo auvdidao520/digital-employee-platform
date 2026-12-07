@@ -5,6 +5,7 @@ import {
   createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
+import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { loginPage, spacePage, teamPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
@@ -135,10 +136,29 @@ export function createPlatformServer(store, approvals = []) {
     });
   }
 
-  function conversationPage(principal, records, input = {}) {
-    const employees = dispatch.employees(principal.spaceId);
+  function conversationPage(principal, records, input = {}, employees = dispatch.employees(principal.spaceId)) {
     return conversationsPage(principal, records, { requestId: randomUUID(), ...input, employees });
   }
+
+  function teamRoster(spaceId) {
+    const eligible = new Set(dispatch.employees(spaceId).map(employee => employee.memberId));
+    return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id) }));
+  }
+
+  const showConversations = requireSession(({ response, principal, url }) => {
+    const params = url.searchParams;
+    const raw = params.get("employee");
+    const memberId = Number(raw);
+    if (url.search && (params.size !== 1 || !/^[1-9][0-9]*$/.test(raw) || !positiveSafeInteger(memberId))) {
+      throw new RequestError(400, "无效的会话入口");
+    }
+    const employees = dispatch.employees(principal.spaceId);
+    const unavailable = raw !== null && !employees.some(employee => employee.memberId === memberId);
+    const records = readCollection(store.conversationsForSpace, principal.spaceId);
+    const data = unavailable ? { error: "该员工当前不可派工，请回团队页查看状态。" } : { memberId };
+    return html(response, records === null ? 500 : unavailable ? 404 : 200,
+      conversationPage(principal, records, data, employees));
+  });
 
   async function dispatchOutcome(response, principal, operation, input = {}) {
     let result;
@@ -216,6 +236,7 @@ export function createPlatformServer(store, approvals = []) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
 
+  const postConversation = requireSession(sendConversation);
   const routes = new Map([
     ["/", { GET: ({ response, principal }) => redirect(response, principal ? "/space" : "/login") }],
     ["/login", {
@@ -230,12 +251,15 @@ export function createPlatformServer(store, approvals = []) {
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
-    ["/team", { GET: requireSession(({ response, principal }) =>
-      html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
+    ["/team", { GET: workspaceCollection(teamPage, teamRoster) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
     ["/conversations", {
-      GET: workspaceCollection(conversationPage, store.conversationsForSpace),
-      POST: requireSession(sendConversation)
+      query: true,
+      GET: showConversations,
+      POST: context => {
+        if (context.url.search) throw new RequestError(400, "无效的派工地址");
+        return postConversation(context);
+      }
     }],
     ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
     ["/conversations/retry", { POST: requireSession(retryConversation) }],
