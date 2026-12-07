@@ -1,3 +1,5 @@
+import { employeeRoles, expansionTextLimits } from "./team-expansion.js";
+
 const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escape = text => String(text).replace(/[&<>"']/g, char => entities[char]);
 
@@ -93,17 +95,23 @@ export function spacePage(principal, space) {
 </section>`);
 }
 
+function quotaText(capacity) {
+  return capacity?.quota == null ? "未设置员工上限" : `员工额度 ${capacity.used} / ${capacity.quota}`;
+}
+
 const teamMemberStatus = ({ dispatchEligible, role, bindingState }) => {
   if (dispatchEligible) return ["可派工", "tag-ready", "当前绑定已获派工授权。"];
   if (bindingState === "archived") return ["已归档", "tag-pending", "保留历史记录，不接受新的派工。"];
   if (role === "leader") return ["领导协作待接入", "tag-pending", "当前派工入口只支持数字员工。"];
-  if (!bindingState) return ["未绑定", "tag-wait", "登记 Vika 实例后才能验证。"];
+  if (!bindingState) return ["待绑定", "tag-wait", "登记 Vika 实例后才能验证。"];
   return ["待验证", "tag-wait", "需要宿主验证并批准当前实例。"];
 };
 
-export function teamPage(principal, members) {
-  const contents = members === null ? '<p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p>'
-    : members.length ? `<ul class="board-grid">${members.map(member => {
+export function teamPage(principal, data) {
+  if (!data) return workspacePage(principal, "/team", "我的团队",
+    '<section class="panel"><p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p></section>');
+  const { members, capacity } = data;
+  const contents = members.length ? `<ul class="board-grid">${members.map(member => {
       const [status, tag, explanation] = teamMemberStatus(member);
       return `<li class="panel team-card">
         <div class="emp-card">
@@ -115,7 +123,38 @@ export function teamPage(principal, members) {
         ${member.dispatchEligible ? `<a class="conversation-link" href="/conversations?employee=${member.id}" aria-label="向${escape(member.name)}发起派工">发起派工</a>` : ""}
       </li>`;
     }).join("")}</ul>` : '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
-  return workspacePage(principal, "/team", "我的团队", contents);
+  return workspacePage(principal, "/team", "我的团队", `<section class="panel">
+    <div class="panel-header"><h2>员工名额</h2><a class="conversation-link" href="/team/expansion">增员申请</a></div>
+    <p class="list-note">${quotaText(capacity)}，数字领导不计入。</p>
+  </section>${contents}`);
+}
+
+const requestStates = { pending: "待审批", approved: "已批准", rejected: "已驳回" };
+export function expansionPage(principal, data, input = {}, error = "") {
+  const contents = data ? `<p class="list-note">${quotaText(data.capacity)}，数字领导不计入。</p>
+    <form class="dispatch-compose" method="post" action="/team/expansion">
+      <div class="field"><label for="employee-name">员工名称</label>
+        <input id="employee-name" name="name" pattern=".{1,${expansionTextLimits.name}}" title="最多 ${expansionTextLimits.name} 字" value="${escape(input.name ?? "")}" required></div>
+      <div class="field"><label for="employee-role">岗位</label>
+        <select id="employee-role" name="role" required>
+          <option value="">请选择</option>
+          ${Object.entries(employeeRoles).map(([key, label]) =>
+            `<option value="${key}"${input.role === key ? " selected" : ""}>${label}</option>`).join("")}
+        </select></div>
+      <div class="field"><label for="employee-purpose">具体用途</label>
+        <input id="employee-purpose" name="purpose" pattern=".{1,${expansionTextLimits.purpose}}" title="最多 ${expansionTextLimits.purpose} 字" value="${escape(input.purpose ?? "")}" required></div>
+      <button class="btn" type="submit">提交增员申请</button>
+    </form>
+    <h2>申请记录</h2>
+    ${data.requests.length ? `<ul class="conversation-entries">${data.requests.map(item =>
+      `<li><div class="expansion-record"><strong>${escape(item.name)}</strong>
+      <span>${employeeRoles[item.role]} · ${requestStates[item.state]}</span><p>${escape(item.purpose)}</p></div></li>`).join("")}</ul>`
+      : '<p class="empty-state">暂无增员申请。</p>'}` : '<p class="error" role="alert">暂时无法读取增员申请。</p>';
+  return workspacePage(principal, "/team", "增员申请", `<section class="panel">
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    ${contents}
+    <a class="conversation-link" href="/team">返回我的团队</a>
+  </section>`);
 }
 
 export function tasksPage(principal, data) {

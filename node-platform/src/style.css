@@ -213,6 +213,11 @@ dd { margin: 0; overflow-wrap: anywhere; }
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.expansion-record { padding: 10px 0; overflow-wrap: anywhere; }
+.expansion-record p { margin: 4px 0; }
+.expansion-record strong { margin-right: 8px; }
+
 .team-card .list-note { margin: .8rem 0 0; }
 .team-card .conversation-link { display: inline-block; padding-block: .65rem; }
 .team-card .tag-ready { background: var(--accent-soft); color: var(--accent-text); }

@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -561,6 +561,8 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const server = createPlatformServer({
     principalForSession: () => session,
     membersForSpace: () => [],
+    employeeQuotaForSpace: () => ({ quota: null, used: 0 }),
+
     taskBoardForSpace: () => ({ drafts: [], records: [] }),
     conversationsForSpace: () => []
   });
@@ -880,4 +882,86 @@ test("未确认详情只向所属空间显示对应原文，同标题和长正�
   }
   const css = await (await app.http("/style.css")).text();
   assert.match(css, /\.dispatch-original pre\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
+});
+
+test("增员申请、满额审批和绑定只在各自空间，拒绝重复审批", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, other] = ["one", "two"].map(name => ({
+    username: name + ".expansion", displayName: name, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, other]) assert.equal(addAccount(file, account).status, 0);
+  const cli = (...args) => spawnSync(process.execPath, [entry, ...args], {
+    env: envFor(file), encoding: "utf8", timeout: 10_000
+  });
+  const ok = (...args) => {
+    const result = cli(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  ok("set-employee-quota", owner.username, "1");
+  ok("set-employee-quota", other.username, "0");
+  ok("register-member", owner.username, "leader", "测试领导", "leader-expansion");
+  ok("register-member", owner.username, "employee", "现有员工", "employee-expansion");
+  assert.equal(cli("register-member", owner.username, "employee", "绕过审批", "extra-expansion").status, 1);
+  assert.equal(cli("set-employee-quota", owner.username, "0").status, 1);
+
+  const app = await start(t, file);
+  const [cookie, otherCookie] = await Promise.all([owner, other].map(async account => readCookie(await app.login(account))));
+  const route = "/team/expansion";
+  const input = { name: "专用 <测试> 员工", role: "engineering", purpose: "验证 &隔离" };
+  const send = (cookie, fields, headers) => app.http(route, {
+    method: "POST", cookie, body: new URLSearchParams(fields), headers
+  });
+  const load = async cookie => (await app.http(route, { cookie })).text();
+  assert.equal((await app.http(route)).headers.get("Location"), "/login");
+  assert.match(await (await app.http("/team", { cookie })).text(), /员工额度 1 \/ 1/);
+  assert.equal((await send(cookie, { ...input, spaceId: 2 })).status, 400);
+  assert.equal((await send(cookie, input, { Origin: "https://invalid.example" })).status, 403);
+  assert.equal((await send(cookie, { ...input, role: "leader" })).status, 400);
+  for (const response of await Promise.all([send(cookie, input), send(cookie, input)])) {
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("Location"), route);
+  }
+  const first = await load(cookie);
+  assert.match(first, /专用 &lt;测试&gt; 员工.*技术 · 待审批.*验证 &amp;隔离/s);
+  assert.doesNotMatch(await load(otherCookie), /专用|隔离/);
+  const pending = JSON.parse(ok("list-expansion", owner.username));
+  assert.equal(pending.length, 1);
+  assert.deepEqual(JSON.parse(ok("list-expansion", other.username)), []);
+  const id = String(pending[0].id);
+  assert.equal(cli("decide-expansion", other.username, id, "approved").status, 1);
+  const attempt = args => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [entry, ...args], { env: envFor(file), stdio: "ignore" });
+    p.once("error", reject);
+    p.once("exit", resolve);
+  });
+  const outcomes = await Promise.all(Array.from({ length: 2 }, () => attempt(["decide-expansion", owner.username, id, "approved"])));
+  assert.deepEqual(outcomes.sort(), [0, 1]);
+  assert.match(await load(cookie), /技术 · 已批准/);
+  const approvedTeam = await (await app.http("/team", { cookie })).text();
+  assert.match(approvedTeam, /员工额度 2 \/ 2/);
+  assert.match(approvedTeam, /专用 &lt;测试&gt; 员工.*待绑定/s);
+  assert.doesNotMatch(await (await app.http("/team", { cookie: otherCookie })).text(), /专用|待绑定/);
+  const store = openStore(file);
+  let member;
+  try { member = store.expansionRequestsForSpace(1)[0].memberId; } finally { store.close(); }
+  assert.equal(cli("bind-approved-employee", other.username, String(member), "foreign-bind").status, 1);
+  ok("bind-approved-employee", owner.username, String(member), "new-owner-only");
+  assert.equal(cli("bind-approved-employee", owner.username, String(member), "repeat-bind").status, 1);
+  assert.doesNotMatch(await (await app.http("/team", { cookie })).text(), /待绑定/);
+  assert.equal((await send(cookie, { ...input, name: "驳回测试" })).status, 303);
+  const rejected = JSON.parse(ok("list-expansion", owner.username))[0];
+  ok("decide-expansion", owner.username, String(rejected.id), "rejected");
+  assert.match(await load(cookie), /驳回测试.*已驳回/s);
+  const team = await (await app.http("/team", { cookie })).text();
+  assert.match(team, /员工额度 2 \/ 2/);
+  assert.doesNotMatch(team, /驳回测试/);
+
+  const unicode = { name: "🧪".repeat(60), role: "engineering", purpose: "𠮷".repeat(300) };
+  assert.ok(String(new URLSearchParams(unicode)).length > 4096);
+  assert.equal((await send(cookie, unicode)).status, 303);
+  assert.match(await load(cookie), new RegExp(unicode.purpose));
+  assert.equal((await send(cookie, { ...input, name: "🧪".repeat(61) })).status, 400);
+  assert.equal((await send(cookie, { ...input, purpose: "𠮷".repeat(301) })).status, 400);
+  assert.equal((await send(cookie, { ...unicode, purpose: "𠮷".repeat(315) })).status, 413);
 });
