@@ -223,3 +223,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .team-card .tag-ready { background: var(--accent-soft); color: var(--accent-text); }
 .team-card .emp-card { flex-wrap: wrap; }
 .team-card .emp-id { flex: 1 1 5rem; }
+
+.review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

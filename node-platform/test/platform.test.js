@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -562,7 +562,7 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
     principalForSession: () => session,
     membersForSpace: () => [],
     employeeQuotaForSpace: () => ({ quota: null, used: 0 }),
-
+    canReviewExpansion: () => false,
     taskBoardForSpace: () => ({ drafts: [], records: [] }),
     conversationsForSpace: () => []
   });
@@ -964,4 +964,108 @@ test("增员申请、满额审批和绑定只在各自空间，拒绝重复审�
   assert.equal((await send(cookie, { ...input, name: "🧪".repeat(61) })).status, 400);
   assert.equal((await send(cookie, { ...input, purpose: "𠮷".repeat(301) })).status, 400);
   assert.equal((await send(cookie, { ...unicode, purpose: "𠮷".repeat(315) })).status, 413);
+});
+
+test("网页增员审批需要独立授权，不能自审，撤权及并发提交不会越权", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, admin, outsider] = ["owner", "admin", "other"].map(name => ({
+    username: name + ".review", displayName: name, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, admin, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const store = openStore(file);
+  t.after(() => store.close());
+  const reviewer = action => spawnSync(process.execPath, [entry, "set-expansion-reviewer", admin.username, action],
+    { env: envFor(file), encoding: "utf8" });
+  assert.equal(store.setEmployeeQuota(owner.username, 0), true);
+  function create(spaceId, name) {
+    assert.equal(store.createExpansionRequest(spaceId, { name, role: "product", purpose: "用途 <私有>" }), "created");
+  }
+  create(1, "申请甲");
+  create(1, "申请乙");
+  create(2, "管理员自己的申请");
+  const ownRequest = store.pendingExpansionRequests(admin.username)[0].id;
+  const [first, second] = store.pendingExpansionRequests(owner.username);
+  const app = await start(t, file);
+  const [userCookie, adminCookie, otherCookie] = await Promise.all([owner, admin, outsider]
+    .map(async account => readCookie(await app.login(account))));
+  const review = "/team/review";
+  const load = cookie => app.http(review, { cookie });
+  const team = async cookie => (await app.http("/team", { cookie })).text();
+  const submit = (cookie, id, decision, headers) => app.http(review, {
+    method: "POST", cookie, body: new URLSearchParams({ id, decision }), headers
+  });
+  assert.equal((await load()).headers.get("Location"), "/login");
+  assert.equal((await load(adminCookie)).status, 403);
+  assert.doesNotMatch(await team(adminCookie), /href="\/team\/review"/);
+  assert.equal(reviewer("grant").status, 0);
+  assert.match(await team(adminCookie), /href="\/team\/review"/);
+  assert.doesNotMatch(await team(userCookie), /href="\/team\/review"/);
+  assert.equal((await load(userCookie)).status, 403);
+  assert.equal((await submit(otherCookie, first.id, "approved")).status, 403);
+  const dashboard = await load(adminCookie);
+  assert.equal(dashboard.headers.get("Cache-Control"), "no-store");
+  const html = await dashboard.text();
+  assert.match(html, /申请甲.*owner\.review.*员工额度 0 \/ 0.*用途 &lt;私有&gt;/s);
+  assert.doesNotMatch(html, /管理员自己的申请/);
+  assert.equal((await submit(adminCookie, ownRequest, "approved")).status, 409);
+  assert.equal((await submit(adminCookie, first.id, "approved", { Origin: "https://invalid.example" })).status, 403);
+  assert.equal((await submit(adminCookie, first.id, "grant")).status, 400);
+  const approved = await Promise.all([
+    submit(adminCookie, first.id, "approved"), submit(adminCookie, first.id, "approved")
+  ]);
+  assert.deepEqual(approved.map(r => r.status).sort(), [303, 409]);
+  assert.equal(approved.find(r => r.status === 303).headers.get("Location"), review);
+  assert.deepEqual({ ...store.employeeQuotaForSpace(1) }, { quota: 1, used: 1 });
+  const rejected = await submit(adminCookie, second.id, "rejected");
+  assert.equal(rejected.status, 303);
+  assert.deepEqual({ ...store.employeeQuotaForSpace(1) }, { quota: 1, used: 1 });
+  assert.match(await (await load(adminCookie)).text(), /没有待审批/);
+  const applicant = await (await app.http("/team/expansion", { cookie: userCookie })).text();
+  assert.match(applicant, /申请甲.*已批准/s);
+  assert.match(applicant, /申请乙.*已驳回/s);
+  assert.doesNotMatch(await team(adminCookie), /申请甲/);
+
+  create(1, "撤权后不可处理");
+  const newId = store.pendingExpansionRequests(owner.username)[0].id;
+  assert.equal(reviewer("revoke").status, 0);
+  assert.equal((await load(adminCookie)).status, 403);
+  assert.equal((await submit(adminCookie, newId, "approved")).status, 403);
+  assert.equal(store.pendingExpansionRequests(owner.username)[0].id, newId);
+});
+
+
+test("审批队列与写入暂不可用时保留工作台和明确恢复入口", async t => {
+  const principal = { accountId: 1, spaceId: 1, username: "operator.test", displayName: "独立审批员" };
+  let queueUnavailable = true;
+  const error = new Error("internal approval fixture");
+  t.mock.method(console, "error", () => {});
+  const server = createPlatformServer({
+    principalForSession: () => principal,
+    expansionReviewQueue: () => { if (queueUnavailable) throw error; return []; },
+    canReviewExpansion: () => true,
+    reviewExpansion: () => { throw error; }
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const port = server.address().port;
+  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+  const url = "http://127.0.0.1:" + port + "/team/review";
+  const get = () => fetch(url, { headers: { Cookie: cookie } });
+  async function checkFailure(response) {
+    const result = await response;
+    assert.equal(result.status, 500);
+    const body = await result.text();
+    assert.match(body, /我的团队/);
+    assert.match(body, /暂时无法完成审批操作/);
+    assert.match(body, /href="\/team\/review">重新打开审批队列/);
+    assert.doesNotMatch(body, /internal approval fixture|没有待审批/);
+  }
+  await checkFailure(get());
+  queueUnavailable = false;
+  await checkFailure(fetch(url, {
+    method: "POST", headers: { Cookie: cookie, Origin: new URL(url).origin }, body: new URLSearchParams({ id: "1", decision: "approved" })
+  }));
+  const recovered = await get();
+  assert.equal(recovered.status, 200);
+  assert.match(await recovered.text(), /没有待审批/);
 });
