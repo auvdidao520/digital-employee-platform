@@ -1,3 +1,4 @@
+import { nativePolicyReady, recordRouteGuard } from "./bound-followup-policy.mjs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -30,7 +31,11 @@ const eventKey = /^[1-9][0-9]*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 if (!uuid.test(binding)) throw new Error("Invalid binding marker");
 let readRoundResult;
 const outputReader=localOutputReader(process.env.DEP_ARTIFACT_WORKSPACE,native);
-const eventIdFor = key => "dep-task-" + key + "-a1";
+const eventIdFor = (key,n=0) => "dep-task-" + key + (n ? "-q"+n : "-a1");
+const followupNumber = value => Number.isInteger(value) && value>0 && value<=50;
+const nativeTaskId = value => typeof value==="string" && /^t[1-9][0-9]{0,6}(?![\s\S])/.test(value);
+const nativeSequence = value => Number.isSafeInteger(value) && value>0;
+let latestRound;
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
 function authorized(request) {
   const a = Buffer.from(request.headers.authorization || "");
@@ -88,11 +93,13 @@ function legacyEnvelopes(name, id) {
   }
   return entries.filter(entry => entry.id === id);
 }
-function orderStatus({ key, title, text }, attachment = null) {
-  const id = eventIdFor(key);
+function orderStatus({ key, title, text }, attachment = null, followup = 0) {
+  const id = eventIdFor(key,followup);
   const compare = envelope => {
     if (envelope?.id !== id || typeof envelope.content?.title !== "string" ||
         typeof envelope.content?.text !== "string") throw new Error("Invalid queued envelope");
+    if (followup && (envelope.kind!=="platform_task.followup" || envelope.subject?.id!==key ||
+        envelope.reply_route?.input?.message_id!==key+":q"+followup || envelope.bound_followup!==true)) return "conflict";
     const refs = envelope.content.attachments ?? [];
     const ref = attachment && attachmentReference(attachment);
     const sameFile = ref ? refs.length === 1 && Object.entries(ref).every(([field, value]) => refs[0]?.[field] === value)
@@ -124,6 +131,30 @@ function queueTextAttachment({ key, title, text }, attachment) {
       { mode: 0o600 });
     return spawnSync(process.execPath, [submit, "--state", queue, "--file", spec], { timeout: 3_000, stdio: "ignore" });
   } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
+function queueFollowup(key, sequence, title, text) {
+  const temp=mkdtempSync(resolve(queue,".followup-"));
+  try {
+    const name=resolve(temp,"event.json");
+    writeFileSync(name,JSON.stringify({taskId:key,followup:sequence,title,text,boundFollowup:true}),{mode:0o600});
+    return spawnSync(process.execPath,[submit,"--state",queue,"--file",name],{timeout:3000,stdio:"ignore"});
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+
+function followupBase(key,input) {
+  const fields=["seq","baseSeq","taskId","round","reportId","text"];
+  if (!isObject(input) || Object.keys(input).length!==fields.length || !fields.every(field=>Object.hasOwn(input,field)) ||
+      !followupNumber(input.seq) || !Number.isInteger(input.baseSeq) || input.baseSeq<0 ||
+      input.baseSeq>=input.seq || !nativeTaskId(input.taskId) || !nativeSequence(input.round) ||
+      !nativeSequence(input.reportId) || typeof input.text!=="string" || !input.text.trim() ||
+      input.text.length>6000 || !input.text.isWellFormed() || input.text.includes("\0")) return null;
+  readRoundResult ??= prepareRoundResult(native);
+  const original=readRoundResult(eventIdFor(key));
+  const base=input.baseSeq ? readRoundResult(eventIdFor(key,input.baseSeq)) : original;
+  if (original.state!=="result" || original.taskId!==input.taskId || base.state!=="result" ||
+      base.taskId!==input.taskId || base.round!==input.round || base.reportId!==input.reportId) return false;
+  return {key,title:"续接原工单 "+input.taskId,text:input.text};
 }
 
 const bridge=createServer(async (request, response) => {
@@ -169,6 +200,40 @@ const bridge=createServer(async (request, response) => {
       if (attachment) ensureTextAttachment(queue, key, attachment);
       return send(response, 202, { queued: true, binding, key,
         ...(attachment ? { attachmentDigest: attachment.digest } : {}) });
+    }
+    const followup = /^\/work-order-followups\/([^/]+)(?:\/([1-9][0-9]?))?$/.exec(route);
+    if (followup && eventKey.test(followup[1])) {
+      const [,key,rawSeq]=followup;
+      if (!rawSeq && request.method==="POST") {
+        if (!nativePolicyReady(queue)) return send(response,412,{error:"Bound follow-up capability unavailable"});
+        let input;
+        try { input=await readInput(request); }
+        catch (error) {
+          if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+          return send(response,400,{error:"Invalid follow-up payload"});
+        }
+        const source=followupBase(key,input);
+        if (source===null) return send(response,400,{error:"Invalid follow-up input"});
+        if (source===false) return send(response,409,{error:"Original report changed"});
+        if (!recordRouteGuard(queue,eventIdFor(key,input.seq),input)) return send(response,409,{error:"Native route guard conflicts"});
+        let status=orderStatus(source,null,input.seq);
+        if (status==="same") return send(response,202,{binding,key,seq:input.seq,queued:true});
+        if (status==="conflict") return send(response,409,{error:"Follow-up already recorded with different content"});
+        if (!await connectorReady()) return send(response,503,{ready:false});
+        latestRound ??= native.prepare("SELECT MAX(round) AS n FROM task_rounds WHERE task_id=?");
+        if (latestRound.get(input.taskId).n!==input.round) return send(response,409,{error:"Native round changed"});
+        const result=queueFollowup(key,input.seq,source.title,source.text);
+        if (result.error || result.status!==0) return send(response,502,{error:"Follow-up queue submission failed"});
+        status=orderStatus(source,null,input.seq);
+        if (status==="conflict") return send(response,409,{error:"Follow-up delivery conflict"});
+        if (status!=="same") return send(response,503,{error:"Follow-up unconfirmed"});
+        return send(response,202,{binding,key,seq:input.seq,queued:true});
+      }
+      const seq=Number(rawSeq);
+      if (followupNumber(seq) && request.method==="GET") {
+        readRoundResult ??= prepareRoundResult(native);
+        return send(response,200,{binding,key,seq,result:readRoundResult(eventIdFor(key,seq),{includeIdentity:true})});
+      }
     }
     const output = /^\/work-order-artifacts\/([^/]+)(?:\/([a-f0-9]{64}))?$/.exec(route);
     if (output && request.method === "GET" && eventKey.test(output[1])) {

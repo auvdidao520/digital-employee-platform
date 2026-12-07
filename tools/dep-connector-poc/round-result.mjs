@@ -20,15 +20,16 @@ export function prepareRoundResult(db) {
     LIMIT 2
   `);
 
-  return function readRoundResult(eventId) {
+  return function readRoundResult(eventId, { includeIdentity=false } = {}) {
     const rows = select.all(eventId);
     if (rows.length === 0) return { state: "not-observed" };
     if (rows.length > 1) return { state: "ambiguous" };
     const { taskId, round, endedAt, outcome, reportId, summary, draft } = rows[0];
-    if (outcome === "handed_back") return { state: "handed-back" };
-    if (endedAt === null) return { state: "in-progress" };
-    if (outcome !== "done") return { state: "ended-without-result" };
-    if (reportId === null) return { state: "awaiting-report" };
+    const observed = state => ({state,...(includeIdentity ? {taskId,round} : {})});
+    if (outcome === "handed_back") return observed("handed-back");
+    if (endedAt === null) return observed("in-progress");
+    if (outcome !== "done") return observed("ended-without-result");
+    if (reportId === null) return observed("awaiting-report");
     if (!summary.trim() && !draft.trim()) return { state: "no-result", taskId, round, reportId };
     return { state: "result", taskId, round, reportId, summary, draft };
   };

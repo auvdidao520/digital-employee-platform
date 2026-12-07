@@ -1,3 +1,4 @@
+import { validFollowupSequence, validFollowupText, workFollowupHref } from "./work-followups.js";
 import { artifactIdPattern } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleFields } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
@@ -19,7 +20,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -507,6 +508,57 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }
   }
 
+  function renderFollowups(response,principal,anchor,back,options={}) {
+    const data=readCollection(id=>dispatch.followups(id,anchor) ?? false,principal.spaceId);
+    return html(response, data===null ? 503 : data===false ? 404 : options.status ?? 200,
+      workFollowupsPage(principal,data,{anchor,back,detailHref:taskDetailHref(anchor,back),requestId:randomUUID(),...options}));
+  }
+
+  function showWorkFollowups({response,principal,url}) {
+    const params=new URLSearchParams(url.searchParams),back=taskBackLink(params);
+    return renderFollowups(response,principal,dispatchRequestAnchor(params),back);
+  }
+
+  async function applyWorkFollowup({request,response,principal}) {
+    const form=await readForm(request,65_536);
+    const back=taskBackLink(form);
+    const action=form?.get("operation");
+    const names=action==="send" ? ["anchor","operation","requestId","instruction"] : ["anchor","operation","seq"];
+    if (!["send","retry","refresh"].includes(action) || form?.size!==names.length ||
+        names.some(name=>form.getAll(name).length!==1)) throw new RequestError(400,"无效的追问请求");
+    const anchor=dispatchRequestAnchor(new URLSearchParams({anchor:form.get("anchor") ?? ""}));
+    const requestId=form.get("requestId");
+    const instruction=form.get("instruction") ?? "";
+    const input=validDispatchRequestId(requestId) ? { requestId,instruction:instruction.slice(0,6000) } : {instruction:instruction.slice(0,6000)};
+    const seq=Number(form.get("seq"));
+    if (action==="send" ? !validDispatchRequestId(requestId) || !validFollowupText(instruction) :
+        (!/^[1-9][0-9]?$/.test(form.get("seq") ?? "") || !validFollowupSequence(seq))) {
+      return renderFollowups(response,principal,anchor,back,{...input,status:400,message:"请输入有效的追问文本。"});
+    }
+    let outcome;
+    try {
+      const id=principal.spaceId;
+      if (action==="send") outcome=await dispatch.startFollowup(id,anchor,requestId,instruction);
+      if (action==="retry") outcome=await dispatch.retryFollowup(id,anchor,seq);
+      if (action==="refresh") outcome=await dispatch.refreshFollowup(id,anchor,seq);
+    } catch (error) {
+      console.error("核对原工单追问失败",error);
+      return renderFollowups(response,principal,anchor,back,{...input,status:503,message:"暂无法核实，原工单未改投。"});
+    }
+    if (["queued","running","result","ended","mismatch"].includes(outcome)) return redirect(response,workFollowupHref(anchor,back));
+    const messages={
+      missing:[404,"追问不存在或不可访问。"], blocked:[409,"上一条追问尚未确认结果，不能并发再开一轮。"],
+      conflict:[409,"原工单已变更或收到不同的同编号内容，未改投。"],
+      "target-unavailable":[409,"原员工实例不可用，未改投其他实例。"],
+      "capability-unavailable":[409,"原实例没有启用受约束的续接能力，追问未入队。"],
+      "not-observed":[200,"尚未核实原工单中是否出现新一轮，未视为已续接。"],
+      ambiguous:[409,"原实例返回不唯一，不能确认续接。"],
+      busy:[503,"核对追问较多，请稍后再试。"]
+    };
+    const [status,message]=messages[outcome] ?? [503,"接收或续接未确认；可以从原追问按原编号再核对。"];
+    return renderFollowups(response,principal,anchor,back,{...input,status,message});
+  }
+
   async function showTaskArtifacts({ response,principal,url }) {
     const params = new URLSearchParams(url.searchParams);
     const fileId=params.get("file");
@@ -821,6 +873,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/artifacts", { query: true, GET: requireSession(showTaskArtifacts) }],
+    ["/tasks/followups", { query: true, GET: requireSession(showWorkFollowups) }],
+    ["/tasks/followups/action", { POST: requireSession(applyWorkFollowup) }],
     ["/tasks/review", { POST: requireSession(submitTaskReview) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/leader/employees", { GET: ({ request, response }) =>

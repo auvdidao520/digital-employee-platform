@@ -49,6 +49,7 @@ const CONNECTOR_VERSION = 'dep-poc/0.1.0';
 
 const rawConfig = JSON.parse(process.env.PERSONAL_AGENT_CONNECTOR_CONFIG ?? '{}');
 const NAME = process.env.DEP_CONNECTOR_NAME || rawConfig.instance || rawConfig.channel || 'dep';
+import { nativePolicyReady, isFollowupEnvelope, routeGuardMatchesEnvelope } from "./bound-followup-policy.mjs";
 const STATE_DIR = process.env.DEP_STATE_DIR
   || (rawConfig.dataDir ? path.join(rawConfig.dataDir, 'dep-state') : path.resolve('.dep-state'));
 const POLL_MS = Number(process.env.DEP_POLL_MS || 200);
@@ -205,7 +206,13 @@ function mergeQueue() {
 let started = false;
 let paused = false;
 function emitRecord(rec) {
-  write(rec.envelope);
+  if (isFollowupEnvelope(rec.envelope.id)) {
+    const ready=nativePolicyReady(STATE_DIR);
+    if ((rec.envelope.bound_followup===true || ready) &&
+        (!ready || !routeGuardMatchesEnvelope(STATE_DIR,rec.envelope))) return;
+  }
+  const {bound_followup,...wire}=rec.envelope;
+  write(wire);
   const now = Date.now();
   rec.emittedAt = rec.emittedAt ?? now;
   rec.lastEmittedAt = now;
