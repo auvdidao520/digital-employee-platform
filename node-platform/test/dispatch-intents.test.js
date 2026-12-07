@@ -61,12 +61,20 @@ test("retry survives restart and cannot silently move an old attempt to a new bi
     db.exec("INSERT INTO vika_bindings VALUES (1, 2, 'replacement', 'pending_verification')");
     assert.throws(() => db.exec(`INSERT INTO dispatch_intents(space_id,member_id,binding_generation,request_id,attempt_nonce,title,instruction)
       VALUES (2,1,1,'scope','bad','title','instruction')`), /FOREIGN KEY constraint failed/);
+    assert.throws(() => db.exec(`INSERT INTO dispatch_intents(space_id,member_id,binding_generation,request_id,attempt_nonce,title,instruction)
+      VALUES (1,1,99,'generation','bad-generation','title','instruction')`), /FOREIGN KEY constraint failed/);
   } finally { db.close(); }
   const reopened = openStore(file);
   try {
     assert.deepEqual(reopened.recordDispatchIntent(1, a), { state: "already-recorded", intent: first });
     assert.deepEqual(reopened.recordDispatchIntent(1, { ...a, memberId: 2 }), { state: "request-conflict" });
     assert.deepEqual(reopened.recordDispatchIntent(1, { ...a, instruction: "改成别的。" }), { state: "request-conflict" });
+    const inspect = new DatabaseSync(file, { readOnly: true });
+    try {
+      assert.deepEqual(inspect.prepare("SELECT member_id, binding_generation, title, instruction FROM dispatch_intents")
+        .all().map(Object.values), [[1, 1, a.title, a.instruction]]);
+      assert.deepEqual(reopened.dispatchIntentForSpace(1, first.id), first);
+    } finally { inspect.close(); }
     const next = reopened.recordDispatchIntent(1, input(1)).intent;
     assert.equal(next.bindingGeneration, 2);
     assert.notEqual(next.attemptKey, first.attemptKey);
