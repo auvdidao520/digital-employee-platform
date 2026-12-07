@@ -59,7 +59,7 @@ test("offline SQLite rehearsal from v13 to the current schema: success, future v
   } finally { store.close(); }
   // Reconstruct the previous schema without relying on the time of migration.
   usingDatabase(original, {}, db => db.exec(`
-    DROP TABLE member_dispatch_pauses; DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups;
+    DROP TABLE delivery_archive_files; DROP TABLE member_dispatch_pauses; DROP TABLE team_role_profiles; DROP TABLE member_knowledge_grants; DROP TABLE leader_goals; DROP TABLE dispatch_followups;
     DROP TABLE daily_runs;
     DROP TABLE daily_schedules;
     DROP TABLE dispatch_terminal_observations;
@@ -76,7 +76,7 @@ test("offline SQLite rehearsal from v13 to the current schema: success, future v
   copyFileSync(original, working);
   openStore(working).close();
   const after = snapshot(working);
-  assert.equal(after.version, 22);
+  assert.equal(after.version, 23);
   assert.ok(after.tables.includes("conversation_archives"));
   assert.ok(after.tables.includes("dispatch_terminal_observations"));
   assert.ok(after.intentColumns.includes("created_at"));

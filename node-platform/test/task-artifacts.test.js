@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -86,7 +86,7 @@ test("only exact final-report publications download through the original owner a
   assert.equal(unauthorized?.status,401,errorOutput);
   assert.equal((await fetch(bridge,{headers:{Authorization:"Bearer "+token,"x-dep-binding":randomUUID()}})).status,409);
   const sessions=new Map(owners.map(owner=>[tokenDigest(owner.session),owner.principal]));
-  const app=createPlatformServer({...store,principalForSession:digest=>sessions.get(digest)},[approval]);
+  const app=createPlatformServer({...store,principalForSession:digest=>sessions.get(digest)},[approval],null,[],{artifactArchiveEnabled:true});
   await once(app.listen(0,"127.0.0.1"),"listening");
   t.after(()=>new Promise(resolve=>app.close(resolve)));
   const port=app.address().port,base="http://127.0.0.1:"+port;
@@ -142,4 +142,26 @@ test("only exact final-report publications download through the original owner a
   const originalOnly=await get(listing+"&file="+id);
   assert.equal(originalOnly.status,200);
   assert.deepEqual(Buffer.from(await originalOnly.arrayBuffer()),contents);
+  const copy=()=>fetch(base+"/tasks/artifacts/archive",{method:"POST",redirect:"manual",
+    headers:{Cookie:sessionCookieName(port)+"="+owners[0].session,Origin:base},
+    body:new URLSearchParams({anchor,triage:"ended"})});
+  assert.equal((await copy()).status,503,"one missing or invalid file makes the entire copy fail");
+  assert.equal(store.deliveryArchiveForSpace(1,intent.id,null),null);
+  for(const name of ["outside.txt","linked.txt"]){
+    const path=join(dirname(pinnedPath),name);
+    rmSync(path);
+    writeFileSync(path,contents);
+  }
+  const saved=await copy();
+  assert.equal(saved.status,303);
+  assert.equal(saved.headers.get("location"),listing);
+  assert.match(await (await get(listing)).text(),/已保存平台副本/);
+  assert.deepEqual(store.rotateEmployeeBinding(owners[0].principal.username,1,1,"saved-rotation-proof"),
+    {state:"pending_verification",generation:2});
+  child.kill();
+  await exited;
+  const archivedOnly=await get(listing+"&file="+id);
+  assert.equal(archivedOnly.status,200);
+  assert.deepEqual(Buffer.from(await archivedOnly.arrayBuffer()),contents);
+
 });

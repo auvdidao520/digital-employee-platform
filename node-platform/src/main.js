@@ -198,6 +198,7 @@ async function run() {
   const dispatch=conversationDispatch(store,approvals);
   const runner=schedulesEnabled ? createScheduleRunner(store,dispatch) : null;
   const server=createPlatformServer(store,approvals,knowledge,leaderAccess,{dispatch,schedulesEnabled,
+    artifactArchiveEnabled:process.env.DEP_NODE_ENABLE_ARTIFACT_ARCHIVE==="1",
     nativeStopEnabled:process.env.DEP_NODE_ENABLE_NATIVE_STOP==="1",
     leaderPlanAccess:readLeaderAccess(process.env.DEP_NODE_LEADER_PLAN_ACCESS),
 
