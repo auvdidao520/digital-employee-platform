@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canceledUnsentScheduleLookup } from "./daily-schedules.js";
+import { canceledUnsentScheduleLookup, currentScheduleLeaseLookup } from "./daily-schedules.js";
 import { dispatchPauseLookup } from "./member-dispatch-control.js";
 import { dispatchAnchor, insertDispatchAnchorStatement } from "./dispatch-anchors.js";
 import { serializeVikaOrder } from "./vika-submit-order.js";
@@ -72,6 +72,7 @@ export function dispatchIntentStore(db, transaction) {
   `);
   const paused=dispatchPauseLookup(db);
   const canceledSchedule=canceledUnsentScheduleLookup(db);
+  const currentScheduleLease=currentScheduleLeaseLookup(db);
   const destination = db.prepare(`
     SELECT d.bridge_port AS port, d.bridge_binding AS binding, a.bridge_binding AS accepted
     FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
@@ -121,11 +122,12 @@ export function dispatchIntentStore(db, transaction) {
       if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
     },
-    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction, attachment = null }, approval = null) {
+    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction, attachment = null }, approval = null, scheduleLease = null) {
       if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(memberId) ||
           !validDispatchRequestId(requestId) ||
           !isText(title, 200) || !isText(instruction, 6000)) throw new TypeError("无效的派工草稿");
       return transaction(() => {
+        if (scheduleLease && !currentScheduleLease(spaceId,requestId,approval,scheduleLease)) return {state:"lease-stale"};
         if (approval && (approval.spaceId !== spaceId || approval.memberId !== memberId ||
             !bindings.all(spaceId, "employee").some(row => row.memberId === memberId &&
               row.generation === approval.generation && row.bindingKey === approval.bindingKey) ||

@@ -105,6 +105,16 @@ export function canceledUnsentScheduleLookup(db) {
   return (spaceId,requestId) => Boolean(read.get(spaceId,requestId));
 }
 
+export function currentScheduleLeaseLookup(db) {
+  const read=db.prepare(`SELECT 1
+    FROM daily_runs run JOIN daily_schedules plan ON plan.id=run.schedule_id
+    WHERE plan.space_id=? AND run.request_id=? AND run.id=? AND run.member_id=?
+      AND run.generation=? AND run.status='triggered' AND run.lease_key=? AND run.lease_until>?`);
+  return (spaceId,requestId,approval,{id,key,now})=>Boolean(
+    approval && read.get(spaceId,requestId,id,approval.memberId,approval.generation,key,now)
+  );
+}
+
 export function dailyScheduleStore(db, transaction) {
   const currentBinding = db.prepare(`
     SELECT 1 FROM vika_bindings b JOIN team_members m ON m.id=b.member_id

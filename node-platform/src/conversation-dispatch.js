@@ -26,10 +26,10 @@ export function conversationDispatch(store, approvals) {
     return { state: "accepted", anchor };
   }
 
-  async function send(spaceId, input) {
+  async function send(spaceId, input, scheduleLease = null) {
     const approval = targets(spaceId).find(record => record.memberId === input.memberId);
     if (!approval) return { state: "target-unavailable" };
-    const result = store.recordDispatchIntent(spaceId, input, approval);
+    const result = store.recordDispatchIntent(spaceId, input, approval, scheduleLease);
     const { intent } = result;
     if (!intent) return { state: result.state };
     const { attemptKey } = intent;
@@ -199,7 +199,7 @@ export function conversationDispatch(store, approvals) {
         .map(({ memberId, name }) => ({ memberId, name }));
     },
     scheduleTarget,
-    async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null) {
+    async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null, scheduleLease = null) {
       const title=dispatchTitle(instruction);
       if (!positiveSafeInteger(memberId) || !validDispatchRequestId(requestId) || !title) return { state:"invalid-order" };
       if (attachment && !parseTextAttachment(attachment)) return { state:"invalid-attachment" };
@@ -208,7 +208,7 @@ export function conversationDispatch(store, approvals) {
         if (!approval || !matches(approval,original) || approval.port!==original.port ||
             approval.expectedBinding!==original.expectedBinding) return { state:"target-unavailable" };
       }
-      return send(spaceId,{memberId,requestId,title,instruction,attachment});
+      return send(spaceId,{memberId,requestId,title,instruction,attachment},scheduleLease);
     },
     async resume(spaceId, anchor) {
       const original = store.reservedDispatchForAnchor(spaceId, anchor);
