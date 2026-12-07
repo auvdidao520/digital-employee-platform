@@ -146,7 +146,7 @@ try{
   await turn(2,"Try to dispatch the first step before the owner approves.");
   assert.equal(history.length,4);
   assert.equal(sentOrders.length,0);
-  assert.equal(store.approveLeaderSteps(owner,goal.id,1,[approved,otherApproved]).state,"approved");
+  assert.equal(store.approveLeaderSteps(owner,goal.id,1,[approved,otherApproved],leader).state,"approved");
   await turn(3,"Try the approved first step and its blocked dependent step.");
   assert.equal(history.length,6);
   assert.deepEqual(errors,[]);

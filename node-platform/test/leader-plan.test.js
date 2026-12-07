@@ -13,3 +13,10 @@ test("leader plan is bounded by owner-authorized employees and dependency graph"
   assert.equal(validateLeaderPlan([{...form[0],dependsOn:["other"]},form[1]],config).state,"missing-dependency");
   assert.equal(validateLeaderPlan([form[0],{...form[1],dependsOn:["final"]}],config).state,"cyclic");
 });
+
+test("rejects a proposal that does not fit the encoded work-order transport",()=>{
+  const row={id:"too-large",employee:1,dependsOn:[]};
+  const config={budget:1,allowedEmployees:new Set([1])};
+  assert.equal(validateLeaderPlan([{...row,text:"Valid\t".repeat(800)}],config).state,"ready");
+  assert.equal(validateLeaderPlan([{...row,text:"A"+"\x01".repeat(5999)}],config).state,"invalid");
+});

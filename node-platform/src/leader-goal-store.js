@@ -29,6 +29,12 @@ function sameTarget(expected, approval) {
 
 export function leaderGoalStore(db,transaction) {
   const save=db.prepare("INSERT INTO leader_goals (id,space_id,title,budget,created_at) VALUES (?,?,?,?,?)");
+  const leader = db.prepare(`SELECT 1 FROM team_members m JOIN vika_bindings b ON b.member_id=m.id
+    WHERE m.space_id=? AND m.id=? AND m.role='leader' AND b.generation=?
+      AND b.binding_key=? AND b.state='pending_verification'`);
+  function currentLeader(spaceId,binding) {
+    return Boolean(binding && leader.get(spaceId,binding.memberId,binding.generation,binding.bindingKey));
+  }
   const owns=db.prepare("SELECT 1 FROM spaces WHERE id=? AND owner_id=?");
   const scope=db.prepare("SELECT id,title,budget,version,draft,approved FROM leader_goals WHERE space_id=? AND id=?");
   const draft=db.prepare("UPDATE leader_goals SET draft=?,version=? WHERE space_id=? AND id=? AND approved IS NULL");
@@ -61,7 +67,7 @@ export function leaderGoalStore(db,transaction) {
     });
   }
   function view(spaceId, row) {
-    const records = JSON.parse(row.approved ?? row.draft ?? "[]");
+    const records = row.approved ? JSON.parse(row.approved) : row.draft ? JSON.parse(row.draft).steps : [];
     const statuses = row.approved === null ? [] : planStatus(spaceId, records);
     return {
       id: row.id, title: row.title, budget: row.budget, version: row.version,
@@ -101,29 +107,39 @@ export function leaderGoalStore(db,transaction) {
         return {state:"recorded",id};
       });
     },
-    proposeLeaderSteps(spaceId,id,steps,eligible) {
+    proposeLeaderSteps(spaceId,id,steps,eligible,leaderBinding) {
       return transaction(()=>{
         const goal = get(spaceId, id);
         if(!goal)return {state:"missing"};
         if(goal.approved)return {state:"locked"};
+        if (!currentLeader(spaceId,leaderBinding)) return {state:"leader-unavailable"};
         const approvedById=new Map(eligible.map(row=>[row.memberId,row]));
         const decision=validateLeaderPlan(steps,{budget:goal.budget,allowedEmployees:new Set(approvedById.keys())});
         if(decision.state!=="ready")return decision;
-        const payload=JSON.stringify(decision.steps.map(step => ({...step,target:targetOf(approvedById.get(step.employee))})));
+        const {memberId,generation,bindingKey} = leaderBinding;
+        const payload=JSON.stringify({leader:{memberId,generation,bindingKey},
+          steps:decision.steps.map(step => ({...step,target:targetOf(approvedById.get(step.employee))}))});
         if(goal.draft===payload)return {state:"recorded",version:goal.version};
         const version=goal.version+1;
         draft.run(payload,version,spaceId,id);
         return {state:"recorded",version};
       });
     },
-    approveLeaderSteps(principal,id,version,eligible) {
+    approveLeaderSteps(principal,id,version,eligible,leaderBinding) {
       return transaction(()=>{
         if (!owns.get(principal.spaceId,principal.accountId)) return {state:"missing"};
         const goal = get(principal.spaceId, id);
         if(!goal)return {state:"missing"};
         if(goal.version!==version || !goal.draft || goal.approved)return {state:"stale"};
         const approvedById=new Map(eligible.map(row=>[row.memberId,row]));
-        const steps = JSON.parse(goal.draft);
+        if (!currentLeader(principal.spaceId,leaderBinding)) return {state:"leader-unavailable"};
+        const { leader: proposer, steps } = JSON.parse(goal.draft);
+        if (!proposer || proposer.memberId !== leaderBinding.memberId || proposer.generation !== leaderBinding.generation ||
+            proposer.bindingKey !== leaderBinding.bindingKey) return {state:"leader-unavailable"};
+        const checked = validateLeaderPlan(steps.map(({ target, ...step }) => step),{
+          budget:goal.budget,allowedEmployees:new Set(steps.map(step=>step.employee))
+        });
+        if (checked.state !== "ready") return {state:"invalid"};
         if (steps.some(step => !approvedById.has(step.employee) || !sameTarget(step.target,approvedById.get(step.employee)))) {
           return {state:"employee-unavailable"};
         }

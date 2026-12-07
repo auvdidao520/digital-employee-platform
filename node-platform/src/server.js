@@ -814,10 +814,12 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const version = Number(form?.get("version"));
     if (form?.size !== 2 || !validDispatchRequestId(id) || !positiveSafeInteger(version) ||
         String(version) !== form.get("version")) return renderLeaderPlans(response, principal, null, 400, "无效的方案版本。");
-    const result = store.approveLeaderSteps(principal, id, version, approvedEmployees(principal.spaceId));
+    if (!plansEnabled(principal.spaceId)) return renderLeaderPlans(response, principal);
+    const result = store.approveLeaderSteps(principal, id, version, approvedEmployees(principal.spaceId), planGrants.get(principal.spaceId));
     if (result.state === "approved") return redirect(response, leaderPlanPath + "?id=" + id);
     return renderLeaderPlans(response, principal, id, 409,
-      result.state === "stale" ? "方案已更新或已批准，请核对当前版本。" : "原员工不可用，请重新拟定方案。");
+      result.state === "stale" ? "方案已更新或已批准，请核对当前版本。" :
+      result.state === "leader-unavailable" ? "领导绑定已变更，请由当前领导重新拟定。" : "方案或原员工不可用，请重新拟定。");
   }
 
   async function deliverLeaderStep(spaceId, id, stepId) {
@@ -877,8 +879,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       const status = {missing:404,accepted:200,reported:200,ended:200}[result.state] ?? 409;
       return json(response, status, result);
     }
-    const result = store.proposeLeaderSteps(latest.spaceId, payload.id, payload.steps, approvedEmployees(latest.spaceId));
-    const status = {recorded:200,missing:404,locked:409,"employee-unavailable":409}[result.state] ?? 400;
+    const result = store.proposeLeaderSteps(latest.spaceId, payload.id, payload.steps, approvedEmployees(latest.spaceId), planGrants.get(latest.spaceId));
+    const status = {recorded:200,missing:404,locked:409,"employee-unavailable":409,"leader-unavailable":403}[result.state] ?? 400;
     return json(response, status, result);
   }
 

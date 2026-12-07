@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { test } from "node:test";
 import { openStore } from "../src/store.js";
 import { createPlatformServer } from "../src/server.js";
@@ -45,8 +45,14 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
     ({spaceId,memberId,bindingKey,generation:1,token:token()}));
   const readOnly = {...planA,token:token()};
   let allowA = true;
+  let observedCheck = null;
   const app = { ...store, principalForSession:digest=>sessions.get(digest),
-    leaderBindingForSpace:id=>id===1 && !allowA ? null : store.leaderBindingForSpace(id) };
+    leaderBindingForSpace(id) {
+      const value = id===1 && !allowA ? null : store.leaderBindingForSpace(id);
+      if (observedCheck && id===1) { const done = observedCheck; observedCheck = null; done(); }
+      return value;
+    }
+  };
   assert.throws(() => createPlatformServer(app,approvals,null,[readOnly],{leaderPlanAccess:[readOnly]}), /单独令牌/);
   const server = createPlatformServer(app,approvals,null,[readOnly],{leaderPlanAccess:[planA,planB]});
   await once(server.listen(0,"127.0.0.1"),"listening");
@@ -83,6 +89,23 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
   assert.equal((await browser(plans+"/approve",right,{id,version:"2"})).status,404);
   assert.equal((await browser(plans+"/dispatch",left,{id,step:"proof"})).status,404);
   assert.equal((await tools(api+"/dispatch",planA,{id,step:"proof"})).status,404);
+  const firstCheck = new Promise(resolve=>{ observedCheck=resolve; });
+  const approvalBody = new URLSearchParams({id,version:"2"}).toString();
+  let request;
+  const interruptedApproval = new Promise((resolve,reject)=>{
+    request=httpRequest(base+plans+"/approve",{method:"POST",headers:{
+      Cookie:sessionCookieName(port)+"="+left.session,Origin:base,
+      "Content-Type":"application/x-www-form-urlencoded","Content-Length":Buffer.byteLength(approvalBody)
+    }},res=>{res.resume();resolve(res.statusCode);});
+    request.on("error",reject);
+    request.write(approvalBody.slice(0,5));
+  });
+  await firstCheck;
+  allowA=false;
+  request.end(approvalBody.slice(5));
+  assert.equal(await interruptedApproval,404);
+  assert.equal(store.leaderGoalForSpace(1,id).approved,false);
+  allowA=true;
   assert.equal((await browser(plans+"/approve",left,{id,version:"2"})).status,303);
   assert.equal((await tools(api,planA,{id,steps})).status,409);
   assert.equal((await browser(plans+"/dispatch",right,{id,step:"proof"})).status,404);
