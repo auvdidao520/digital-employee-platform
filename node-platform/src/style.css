@@ -178,3 +178,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .conversation-list, .conversation-detail { scroll-margin-top: 144px; }
 .conversation-detail:not(:target), .conversation-panel:has(.conversation-detail:target) .conversation-list { display: none; }
 .conversation-note { margin-top: 12px; }
+
+.dispatch-compose {
+  display: grid; gap: 12px; margin-bottom: 18px; padding-bottom: 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.dispatch-compose h2 { margin-bottom: 0; }
+.dispatch-compose :is(select, textarea) {
+  width: 100%; min-width: 0; padding: 10px 12px; font: inherit;
+  color: var(--ink); background: var(--surface-alt); border: 1px solid var(--line); border-radius: 10px;
+}
+.dispatch-compose textarea { resize: vertical; }
+.dispatch-compose .btn, .dispatch-compose .conversation-link { justify-self: start; }

@@ -9,7 +9,7 @@ const rejectedStatuses = new Map([
 
 // The current bridge forwards these fields as process arguments. Until that
 // transport is structured, refuse inputs it could interpret as switches.
-function validOrderText(value, limit) {
+export function validVikaOrderText(value, limit) {
   return typeof value === "string" && value.length <= limit && value.trim().length > 0 &&
     !value.includes("\0") && value.isWellFormed() && !/^--[a-z][a-z-]*(?![\s\S])/i.test(value);
 }
@@ -19,7 +19,7 @@ function validOrderText(value, limit) {
 export async function submitVikaWorkOrder(config, { key, title, text }, { timeoutMs = 6000 } = {}) {
   const { port, token, expectedBinding } = config;
   validateVikaBridgeConfig({ port, token, expectedBinding });
-  if (!validDispatchAttemptKey(key) || !validOrderText(title, 200) || !validOrderText(text, 6000)) {
+  if (!validDispatchAttemptKey(key) || !validVikaOrderText(title, 200) || !validVikaOrderText(text, 6000)) {
     return { state: "invalid-order" };
   }
   const body = JSON.stringify({ key, title, text });

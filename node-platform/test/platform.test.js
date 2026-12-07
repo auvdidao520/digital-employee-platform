@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { request } from "node:http";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,7 @@ function databaseFixture(t) {
 }
 
 function envFor(file) {
-  return { ...process.env, DEP_NODE_DB: file, DEP_NODE_PORT: "0" };
+  return { ...process.env, DEP_NODE_DB: file, DEP_NODE_PORT: "0", DEP_NODE_DISPATCH_APPROVALS: "" };
 }
 
 function addAccount(file, { username, displayName, password }) {
@@ -33,9 +34,9 @@ function addAccount(file, { username, displayName, password }) {
   return result;
 }
 
-async function start(t, file, port = "0") {
+async function start(t, file, port = "0", approvals = "") {
   const child = spawn(process.execPath, [entry], {
-    env: { ...envFor(file), DEP_NODE_PORT: port }, stdio: ["ignore", "pipe", "pipe"]
+    env: { ...envFor(file), DEP_NODE_PORT: port, DEP_NODE_DISPATCH_APPROVALS: approvals }, stdio: ["ignore", "pipe", "pipe"]
   });
   const finished = once(child, "exit");
   async function stop() {
@@ -271,7 +272,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -427,7 +428,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
   assert.match(other, /乙方已接收.*暂无已记录报告/s);
   assert.doesNotMatch(other, /甲方|平台已记录报告|私有/);
   assert.equal((await app.http("/conversations?spaceId=2", { cookie: cookies[0] })).status, 400);
-  assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 405);
+  assert.equal((await app.http("/conversations", { method: "POST", cookie: cookies[0] })).status, 415);
   const port = app.url.port;
   await app.stop();
   app = await start(t, file, port);
@@ -511,4 +512,142 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
     assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
     await response.text();
   }
+});
+
+test("会话经批准映射向隔离桥真实入队，只以匹配回执确认并原键重试", { timeout: 30_000 }, async t => {
+  const file = databaseFixture(t);
+  const dir = dirname(file);
+  const [owner, outsider] = ["owner", "other"].map(name => ({
+    username: name + ".send", displayName: name, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const legacy = { memberId: 1, requestId: randomUUID(), instruction: "本地旧草稿" };
+  const store = openStore(file);
+  try {
+    assert.equal(store.registerMember(owner.username, "employee", "批准员工", "approved-member"), true);
+    assert.equal(store.registerMember(outsider.username, "employee", "其他员工", "unapproved-member"), true);
+    assert.equal(store.recordDispatchIntent(1, { ...legacy, title: legacy.instruction }).state, "recorded");
+  } finally { store.close(); }
+
+  async function listen(server) {
+    t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    return server.address().port;
+  }
+  const enginePort = await listen(createServer((_req, res) =>
+    res.end(JSON.stringify({ connectors: { dep: { running: true } } }))));
+  const reserve = createServer();
+  await once(reserve.listen(0, "127.0.0.1"), "listening");
+  const bridgePort = reserve.address().port;
+  await new Promise(resolve => reserve.close(resolve));
+
+  const native = new DatabaseSync(join(dir, "superagent.sqlite3"));
+  native.exec("CREATE TABLE tasks (id, status, summary, question, draft, runtime, origin_source, origin_event, created_at_ms)");
+  native.close();
+  const marker = randomUUID();
+  const token = randomBytes(24).toString("hex");
+  writeFileSync(join(dir, ".dep-binding-id"), marker, { mode: 0o600 });
+  const bridgeEntry = new URL("../../tools/dep-connector-poc/platform-bridge.mjs", import.meta.url);
+  const bridge = spawn(process.execPath, [fileURLToPath(bridgeEntry)], {
+    env: { DEP_RUNTIME_DATA: dir, DEP_BRIDGE_PORT: String(bridgePort),
+      DEP_ENGINE_URL: "http://127.0.0.1:" + enginePort, DEP_BRIDGE_TOKEN: token, DEP_CONNECTOR_NAME: "dep" },
+    stdio: "ignore"
+  });
+  const bridgeExited = once(bridge, "exit");
+  t.after(async () => { if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill(); await bridgeExited; });
+  const bridgeUrl = "http://127.0.0.1:" + bridgePort;
+  for (let retries = 0; ; retries++) {
+    const ready = await fetch(bridgeUrl + "/health", { headers: { Authorization: "Bearer " + token } }).catch(() => null);
+    if (ready?.ok) { assert.equal((await ready.json()).binding, marker); break; }
+    assert.ok(retries < 40 && bridge.exitCode === null, "测试桥未就绪");
+    await delay(50);
+  }
+
+  const forwarded = [];
+  let mode = "timeout";
+  const relay = await listen(createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    forwarded.push(JSON.parse(body));
+    const result = await fetch(bridgeUrl + req.url, {
+      method: req.method, body,
+      headers: Object.fromEntries(["authorization", "x-dep-binding", "content-type"].map(name => [name, req.headers[name]]))
+    });
+    const receipt = await result.json();
+    if (mode === "timeout") { mode = "forward"; return; }
+    if (mode === "wrong-receipt") { mode = "forward"; receipt.binding = randomUUID(); }
+    res.writeHead(result.status, { "Content-Type": "application/json" }).end(JSON.stringify(receipt));
+  }));
+
+  const approvalFile = join(dir, "approvals.json");
+  const approval = { spaceId: 1, memberId: 1, generation: 1, bindingKey: "approved-member",
+    port: relay, expectedBinding: marker, token };
+  const setApproval = value => writeFileSync(approvalFile, JSON.stringify([value]), { mode: 0o600 });
+  setApproval(approval);
+  let app = await start(t, file, "0", approvalFile);
+  const cookies = await Promise.all([owner, outsider].map(async account => readCookie(await app.login(account))));
+  const page = async cookie => (await app.http("/conversations", { cookie })).text();
+  const send = (cookie, params, headers) => app.http("/conversations", {
+    method: "POST", cookie, body: new URLSearchParams(params), headers
+  });
+  const form = await page(cookies[0]);
+  assert.match(form, /<option value="1">批准员工/);
+  assert.doesNotMatch(form, /其他员工|type="file"/);
+  const values = { memberId: 1, requestId: /name="requestId" value="([^"]+)"/.exec(form)[1],
+    instruction: "摘录 <合成文档>\n保留正文" };
+  assert.doesNotMatch(await page(cookies[1]), /<textarea|批准员工/);
+  assert.equal((await send(cookies[1], values)).status, 403);
+  assert.equal((await send(cookies[0], { ...values, memberId: 2 })).status, 403);
+  assert.equal((await send(cookies[0], values, { Origin: "https://example.invalid" })).status, 403);
+  assert.equal((await send(cookies[0], { ...values, spaceId: 2 })).status, 400);
+  assert.equal((await send(cookies[0], legacy)).status, 409);
+  assert.equal(forwarded.length, 0);
+
+  const uncertain = await send(cookies[0], values);
+  assert.equal(uncertain.status, 502);
+  const retryHtml = await uncertain.text();
+  assert.match(retryHtml, /接收未确认.*重试同次派工/s);
+  assert.match(retryHtml, /摘录 &lt;合成文档&gt;\n保留正文/);
+  assert.ok(retryHtml.includes(values.requestId));
+  assert.doesNotMatch(await page(cookies[0]), /实例已接收/);
+  const drafts = await (await app.http("/tasks", { cookie: cookies[0] })).text();
+  assert.match(drafts, /本地旧草稿/);
+  assert.doesNotMatch(drafts, /摘录/);
+  assert.equal(forwarded.length, 1);
+
+  const [first, duplicate] = await Promise.all([send(cookies[0], values), send(cookies[0], values)]);
+  assert.equal(first.status, 303);
+  assert.match(first.headers.get("Location"), /^\/conversations#dispatch-[\w-]{43}$/);
+  assert.equal(duplicate.headers.get("Location"), first.headers.get("Location"));
+  assert.equal(forwarded.length, 2);
+  assert.deepEqual(forwarded[1], forwarded[0]);
+  const queue = join(dir, "dep-state", "queue");
+  const files = readdirSync(queue);
+  assert.equal(files.length, 1);
+  assert.equal(JSON.parse(readFileSync(join(queue, files[0]), "utf8")).content.text, values.instruction);
+  const acceptedPage = await page(cookies[0]);
+  assert.match(acceptedPage, /摘录 &lt;合成文档&gt;.*实例已接收.*暂无已记录报告/s);
+  assert.doesNotMatch(await page(cookies[1]), /摘录/);
+  for (const secret of [token, marker, forwarded[0].key]) assert.equal(acceptedPage.includes(secret), false);
+  assert.equal((await send(cookies[0], { ...values, instruction: "修改后的正文" })).status, 409);
+  assert.equal(forwarded.length, 2);
+
+  mode = "wrong-receipt";
+  const pending = { ...values, requestId: randomUUID(), instruction: "桥返回不匹配标记" };
+  assert.equal((await send(cookies[0], pending)).status, 502);
+  assert.doesNotMatch(await page(cookies[0]), /桥返回不匹配标记/);
+
+  const port = app.url.port;
+  await app.stop();
+  setApproval({ ...approval, expectedBinding: randomUUID() });
+  app = await start(t, file, port, approvalFile);
+  assert.equal((await send(cookies[0], pending)).status, 409);
+  assert.equal(forwarded.length, 3);
+  await app.stop();
+  setApproval({ ...approval, generation: 2 });
+  app = await start(t, file, port, approvalFile);
+  assert.doesNotMatch(await page(cookies[0]), /<textarea/);
+  assert.equal((await send(cookies[0], pending)).status, 403);
+  assert.equal(forwarded.length, 3);
 });

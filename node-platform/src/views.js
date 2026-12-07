@@ -132,8 +132,31 @@ export function tasksPage(principal, drafts) {
 </section>`);
 }
 
-function conversationHistory(records) {
-  if (records === null) return '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
+function dispatchComposer({ employees, requestId, memberId, instruction = "", error, retry, locked }) {
+  if (!employees.length && !error) return '<p class="empty-state">当前没有经宿主批准的派工员工。</p>';
+  const selected = employees.find(employee => employee.memberId === memberId);
+  const canSubmit = locked ? retry && selected : employees.length > 0;
+  return `
+  <form class="dispatch-compose" method="post" action="/conversations">
+    <h2>文本派工</h2>
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    <input type="hidden" name="requestId" value="${escape(requestId)}">
+    ${locked ? `<input type="hidden" name="memberId" value="${escape(memberId)}">
+      ${selected ? `<p class="list-note">负责员工 · ${escape(selected.name)}</p>` : ""}` : `
+    <div class="field"><label for="dispatch-member">负责员工</label>
+      <select id="dispatch-member" name="memberId" required>
+        <option value="">请选择员工</option>
+        ${employees.map(employee => `<option value="${employee.memberId}"${employee.memberId === memberId ? " selected" : ""}>${escape(employee.name)}</option>`).join("")}
+      </select></div>`}
+    <div class="field"><label for="dispatch-text">派工文本</label>
+      <textarea id="dispatch-text" name="instruction" rows="4" maxlength="6000" required${locked ? " readonly" : ""}>\n${escape(instruction)}</textarea></div>
+    ${canSubmit ? `<button class="btn" type="submit">${retry ? "重试同次派工" : "提交派工"}</button>` : ""}
+    ${locked && !retry ? '<a class="conversation-link" href="/conversations">返回会话</a>' : ""}
+  </form>`;
+}
+
+function conversationHistory(records, composer) {
+  if (records === null) return composer + '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
   const entries = records.map(({ anchor, title, assignee }) => `
     <li><a href="#${anchor}"><strong>${escape(title)}</strong><span>${escape(assignee)}</span></a></li>`
   ).join("");
@@ -149,14 +172,15 @@ function conversationHistory(records) {
   </section>`).join("");
   return `
   <div class="conversation-list" id="conversation-list" tabindex="-1">
+    ${composer}
     <div class="panel-header"><h2>派工动态</h2><a class="conversation-link" href="/tasks">查看派工草稿</a></div>
     ${entries ? `<ul class="conversation-entries">${entries}</ul>` : '<p class="empty-state">暂无已接收的派工记录。</p>'}
   </div>
   ${details}
-  <p class="list-note conversation-note">此处可查看派工进展。消息和附件发送暂未开放。</p>`;
+  <p class="list-note conversation-note">实例接收回执仅表示派工已入队。</p>`;
 }
 
-export function conversationsPage(principal, records) {
+export function conversationsPage(principal, records, form) {
   return workspacePage(principal, "/conversations", "会话",
-    `<section class="panel conversation-panel">${conversationHistory(records)}</section>`);
+    `<section class="panel conversation-panel">${conversationHistory(records, dispatchComposer(form))}</section>`);
 }

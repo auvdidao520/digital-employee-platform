@@ -20,7 +20,16 @@ export const dispatchMigration = `
   CREATE INDEX dispatch_intents_binding ON dispatch_intents (member_id, binding_generation);
 `;
 
+export const dispatchDestinationMigration = `
+  CREATE TABLE dispatch_destinations (
+    intent_id INTEGER PRIMARY KEY REFERENCES dispatch_intents(id),
+    bridge_port INTEGER NOT NULL CHECK (bridge_port BETWEEN 1 AND 65535),
+    bridge_binding TEXT NOT NULL
+  ) STRICT;
+`;
+
 const requestIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\s\S])/;
+export const validDispatchRequestId = value => typeof value === "string" && requestIdPattern.test(value);
 const isText = (value, max) => typeof value === "string" && value.length <= max && value.trim().length > 0;
 
 function toIntent(row) {
@@ -29,7 +38,7 @@ function toIntent(row) {
   return { ...fields, attemptKey: row.id + "-" + nonce };
 }
 
-// Records local intent only. No active binding or network action is created here.
+// Reserve in SQLite before making any bridge request.
 export function dispatchIntentStore(db, transaction) {
   const columns = `id, space_id AS spaceId, member_id AS memberId, binding_generation AS bindingGeneration,
     request_id AS requestId, attempt_nonce AS nonce, title, instruction`;
@@ -42,34 +51,63 @@ export function dispatchIntentStore(db, transaction) {
     WHERE m.space_id = ? AND m.id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
     RETURNING ${columns}
   `);
+  const bindings = db.prepare(`
+    SELECT m.id AS memberId, m.name, b.generation, b.binding_key AS bindingKey
+    FROM team_members m JOIN vika_bindings b ON b.member_id = m.id
+    WHERE m.space_id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
+    ORDER BY m.id
+  `);
+  const destination = db.prepare(`
+    SELECT d.bridge_port AS port, d.bridge_binding AS binding, a.bridge_binding AS accepted
+    FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
+    WHERE d.intent_id = ?
+  `);
+  const pinDestination = db.prepare("INSERT INTO dispatch_destinations VALUES (?, ?, ?)");
   // The board gets only display fields, never the instruction or delivery identifiers.
   const draftsForSpace = db.prepare(`
     SELECT d.title, m.name AS assignee
     FROM dispatch_intents d JOIN team_members m ON m.space_id = d.space_id AND m.id = d.member_id
     WHERE d.space_id = ?
       AND NOT EXISTS (SELECT 1 FROM dispatch_acceptances a WHERE a.intent_id = d.id)
+      AND NOT EXISTS (SELECT 1 FROM dispatch_destinations p WHERE p.intent_id = d.id)
     ORDER BY d.id DESC
     LIMIT 50
   `);
   return {
+    dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
     dispatchDraftsForSpace(spaceId) {
       if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
     },
-    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }) {
+    recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }, approval = null) {
       if (!positiveSafeInteger(spaceId) || !positiveSafeInteger(memberId) ||
-          typeof requestId !== "string" || !requestIdPattern.test(requestId) ||
+          !validDispatchRequestId(requestId) ||
           !isText(title, 200) || !isText(instruction, 6000)) throw new TypeError("无效的派工草稿");
       return transaction(() => {
+        if (approval && (approval.spaceId !== spaceId || approval.memberId !== memberId ||
+            !bindings.all(spaceId).some(row => row.memberId === memberId &&
+              row.generation === approval.generation && row.bindingKey === approval.bindingKey))) {
+          return { state: "target-unavailable" };
+        }
         const previous = byRequest.get(spaceId, requestId);
         if (previous) {
           if (previous.memberId !== memberId || previous.title !== title || previous.instruction !== instruction) {
             return { state: "request-conflict" };
           }
+          if (approval) {
+            const pinned = destination.get(previous.id);
+            if (previous.bindingGeneration !== approval.generation || pinned?.port !== approval.port ||
+                pinned.binding !== approval.expectedBinding || (pinned.accepted && pinned.accepted !== pinned.binding)) {
+              return { state: "request-conflict" };
+            }
+            return { state: "already-recorded", intent: toIntent(previous), accepted: Boolean(pinned.accepted) };
+          }
           return { state: "already-recorded", intent: toIntent(previous) };
         }
         const row = insert.get(requestId, randomUUID(), title, instruction, spaceId, memberId);
-        return row ? { state: "recorded", intent: toIntent(row) } : { state: "target-unavailable" };
+        if (!row) return { state: "target-unavailable" };
+        if (approval) pinDestination.run(row.id, approval.port, approval.expectedBinding);
+        return { state: "recorded", intent: toIntent(row) };
       });
     },
     dispatchIntentForSpace(spaceId, id) {
