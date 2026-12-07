@@ -98,10 +98,21 @@ if (process.argv[2] === "exec") {
       try {
         if (text.includes("[task report]")) {
           const report = /\[task report\][^\n]*?\btask=(t\d+)\b/.exec(text);
-          const [, message_id, decision_id] = /origin: .*msg=(\S+) event=(\S+)/.exec(text) ?? [];
+          const [, reportedMessage, decision_id] = /^origin: [^\n]*?\bmsg=(\S*) event=(dep-task-\S+-a1)(?=\s|$)/m.exec(text) ?? [];
+          // The PoC non-chat envelope has reply_route, but no message object.
+          // Derive the intended synthetic target from our test protocol to
+          // exercise Vika's public action, not a direct connector send.
+          const key = /^dep-task-(1-[a-f0-9-]{36})-a1$/.exec(decision_id ?? "")?.[1];
+          const message_id = reportedMessage || (key && key + ":a1");
           const markdown = text.split("\n").find(part => part.startsWith("| worker result: "))?.slice(2);
           if (!report || !message_id || !decision_id || !markdown) throw Error("Missing report ID, origin, or draft");
-          await tool("reply_message", { message_id, decision_id, markdown, task_ids: [report[1]] });
+          try {
+            await tool("reply_message", { source: "dep", message_id, decision_id, markdown, task_ids: [report[1]] });
+            trace({ delivery: "accepted" });
+          } catch (error) {
+            if (!error.message.includes("non-chat event can only notify the owner")) throw error;
+            trace({ delivery: "owner_only", missingMessageId: !reportedMessage });
+          }
         } else if (extractMarker(text).length) {
           const events = [...text.matchAll(/ event=(dep-task-\S+-a1)(?=\s|$)/g)];
           if (events.length !== 1 || extractMarker(text).length !== 1) throw Error("Unexpected work-order input");
@@ -190,17 +201,23 @@ async function waitForOwnResult(target, own) {
     assert.equal(payload.key, own.key);
     assert.ok(payload.orders.length <= 1, "One native task per work order");
     last = "native status=" + (payload.orders[0]?.status ?? "none") + ", deliveries=" + payload.delivered.length;
-    if (payload.orders[0]?.status === "done" && payload.delivered.length) {
+    if (payload.orders[0]?.status === "done") {
+      const attempts = (await readFile(target.fixtureTrace, "utf8").catch(() => "")).split("\n");
+      if (!attempts.some(line => line.includes('"delivery":"owner_only"'))) {
+        await delay(250);
+        continue;
+      }
+      assert.ok(attempts.some(line => line.includes('"missingMessageId":true')));
+      assert.ok(!attempts.some(line => line.includes('"delivery":"accepted"')));
       assert.equal(payload.orders[0].id, "t1");
       assert.equal(payload.orders[0].draft, expected);
-      assert.deepEqual(payload.delivered.map(item => [item.action, item.messageId, item.body]),
-        [["message.reply", own.key + ":a1", expected]]);
+      assert.deepEqual(payload.delivered, []);
       return;
     }
     await delay(250);
   }
   console.error("Synthetic fixture trace:", target.id, await readFile(target.fixtureTrace, "utf8").catch(() => "unavailable"));
-  throw Error("No completed native task and delivered reply for " + target.id + " (" + last + ")");
+  throw Error("No completed native task and confirmed non-chat reply refusal for " + target.id + " (" + last + ")");
 }
 function platform(args, extra = {}, input) {
   return execFileSync(process.execPath, [cli, ...args], {
@@ -251,7 +268,7 @@ try {
     const result = await response.json();
     assert.deepEqual([result.orders, result.delivered], [[], []]);
   }
-  console.log("Both real daemons independently ran native t1 through mock Router/Worker turns and relayed only their own full draft.");
+  console.log("Both real daemons independently ran native t1 and exposed only their own full draft via the bridge. Native non-chat replies were refused on both.");
   await stop(b.core);
   assert.equal((await get(b.bridgePort, b.token)).status, 503);
   assert.equal(check(a.id, a.id, a), "bridge-confirmed");
