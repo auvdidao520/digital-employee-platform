@@ -57,13 +57,28 @@ async function instance(id) {
   const workspace = join(home, "work");
   const ovConfig = join(home, "ovcli.conf");
   const manifest = join(home, "config.json");
+  const modelHandshake = join(home, "codex-handshake.mjs");
   await mkdir(dataDir, { recursive: true });
   await mkdir(workspace);
   await writeFile(ovConfig, JSON.stringify({ url: "http://127.0.0.1:1" }));
+  // No model credentials or requests: this fixture only answers the startup handshake.
+  await writeFile(modelHandshake, [
+    "#!" + process.execPath,
+    'import { createInterface } from "node:readline";',
+    'const lines = createInterface({ input: process.stdin });',
+    'for await (const line of lines) {',
+    '  const req = JSON.parse(line);',
+    '  if (req.id == null) continue;',
+    '  const result = req.method === "initialize" ? {} :',
+    '    req.method === "thread/start" ? { thread: { id: "fixture-thread" } } : null;',
+    '  const error = { code: -32601, message: "Only startup handshake is supported" };',
+    '  console.log(JSON.stringify({ id: req.id, ...(result ? { result } : { error }) }));',
+    '}',
+  ].join("\n") + "\n", { mode: 0o700 });
   const port = await reservePort();
   const env = { PATH: process.env.PATH, HOME: home, OV_SUPERAGENT_CONFIG: manifest };
   await writeFile(manifest, JSON.stringify({ version: 1, defaultInstance: id,
-    env: { OV_SUPERAGENT_DRY_RUN: "true" }, agents: [{
+    env: { OV_SUPERAGENT_DRY_RUN: "true", CODEX_BIN: modelHandshake }, agents: [{
       id, displayName: id, channel: "dep", connectors: ["dep"], port, dataDir, workspace,
       ovConfig, ovAutoRecall: false, scheduler: "workers", model: "codex",
       externalConnectors: [{ id: "dep", command: process.execPath,
