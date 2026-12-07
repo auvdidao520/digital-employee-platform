@@ -9,13 +9,14 @@ import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { installBoundStopPolicy } from "../bound-stop-policy.mjs";
 import { installBoundFollowupPolicy } from "../bound-followup-policy.mjs";
 import { FakeDaemon } from "./fake-daemon.mjs";
-import { readVikaFollowup, readVikaRoundResult, submitVikaFollowup } from "../../../node-platform/src/vika-work-order.js";
+import { readVikaFollowup, readVikaRoundResult, readVikaStop, submitVikaFollowup } from "../../../node-platform/src/vika-work-order.js";
 import { submitVikaWorkOrder } from "../../../node-platform/src/vika-submit-order.js";
 
 const upstream=resolve(process.argv[2] || "");
-const [{TaskManager},{MessageInbox}]=await Promise.all(["tasks.mjs","inbox.mjs"].map(file=>
+const [{TaskManager},{MessageInbox},{executeTasksCommand}]=await Promise.all(["tasks.mjs","inbox.mjs","task-commands.mjs"].map(file=>
   import(pathToFileURL(join(upstream,"packages/daemon/src",file)))));
 const dir=mkdtempSync(join(tmpdir(),"dep-real-followup-")),workspace=join(dir,"work"),stateDir=join(dir,"dep-state");
 mkdirSync(workspace,{recursive:true});
@@ -35,6 +36,8 @@ const manager=new TaskManager({
   lineFor:row=>row.content
 });
 installBoundFollowupPolicy(TaskManager,stateDir);
+installBoundStopPolicy(TaskManager,stateDir);
+manager.restore();
 const connector=new FakeDaemon({stateDir,env:{DEP_REEMIT_MS:"0"}}).start();
 const health=createServer((req,res)=>res.writeHead(200,{"Content-Type":"application/json"})
   .end(JSON.stringify({connectors:{dep:{running:true}}})));
@@ -125,6 +128,24 @@ try {
   assert.equal(result.round,2);
   assert.equal(result.draft,"Reused original context A");
   assert.equal(connector.events.filter(event=>event.id===followup.id).length,1);
+  const command={name:"tasks",arg:"stop "+sibling.id};
+  const scope={event:{chatType:"p2p",senderType:"user"},tasks:manager};
+  assert.equal(executeTasksCommand(command,{...scope,connectors:{isOwner:()=>false}}).ok,false);
+  assert.equal(manager.get(sibling.id).status,"running");
+  assert.equal((await readVikaStop(target,key,true)).state,"wrong-round");
+  assert.equal((await readVikaStop(target,different)).state,"idle");
+  assert.equal((await readVikaStop(target,different,true)).state,"requested");
+  let stopped;
+  for(let i=0;;i++){
+    stopped=(await readVikaStop(target,different)).state;
+    if(stopped==="stopped")break;
+    assert.ok(i<30,stopped);await delay(40);
+  }
+  assert.equal((await readVikaStop(target,different,true)).state,"stopped");
+  assert.equal((await readVikaRoundResult(target,different)).state,"stopped");
+  assert.equal((await readVikaRoundResult(target,key)).state,"result");
+  assert.equal(turns.find(turn=>turn.task.id===sibling.id).task.id,sibling.id);
+  console.log("Pinned native task stop: requested becomes stopped only after the actual guarded worker stop, repeat is idempotent, wrong round did not stop.");
   console.log("Actual Connector and pinned Vika TaskManager: same original task, session and work directory reopened exactly once, distinct native conversation unaffected.");
 } finally {
   if(child && child.exitCode===null){const exit=once(child,"exit");child.kill();await exit;}

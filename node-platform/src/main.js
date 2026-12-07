@@ -173,7 +173,8 @@ async function run() {
   const schedulesEnabled=process.env.DEP_NODE_ENABLE_SCHEDULES==="1";
   const dispatch=conversationDispatch(store,approvals);
   const runner=schedulesEnabled ? createScheduleRunner(store,dispatch) : null;
-  const server=createPlatformServer(store,approvals,knowledge,leaderAccess,{dispatch,schedulesEnabled});
+  const server=createPlatformServer(store,approvals,knowledge,leaderAccess,{dispatch,schedulesEnabled,
+    nativeStopEnabled:process.env.DEP_NODE_ENABLE_NATIVE_STOP==="1"});
   try {
     server.listen(port, "127.0.0.1");
     await once(server, "listening");

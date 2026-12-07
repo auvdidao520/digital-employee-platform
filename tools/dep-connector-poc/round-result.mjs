@@ -26,6 +26,7 @@ export function prepareRoundResult(db) {
     if (rows.length > 1) return { state: "ambiguous" };
     const { taskId, round, endedAt, outcome, reportId, summary, draft } = rows[0];
     const observed = state => ({state,...(includeIdentity ? {taskId,round} : {})});
+    if (outcome === "stopped" && endedAt !== null) return observed("stopped");
     if (outcome === "handed_back") return observed("handed-back");
     if (endedAt === null) return observed("in-progress");
     if (outcome !== "done") return observed("ended-without-result");

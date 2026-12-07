@@ -6,7 +6,7 @@ import { validBridgeBinding, validNativeTaskId, positiveSafeInteger, validDispat
 const nativeStates = new Set(["queued", "running", "waiting", "done", "blocked", "dropped", "failed", "stopped"]);
 const noResult = state => ({ state });
 const roundStatesWithoutEvidence = new Set([
-  "not-observed", "ambiguous", "handed-back", "in-progress", "ended-without-result", "awaiting-report"
+  "not-observed", "ambiguous", "handed-back", "in-progress", "ended-without-result", "awaiting-report", "stopped"
 ]);
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -117,4 +117,20 @@ export async function readVikaArtifacts(config, key, report, fileId, { timeoutMs
   if (!file || file.id!==fileId) return {state:"missing"};
   const bytes=checkedArtifactBytes(file);
   return bytes===null ? {state:"unavailable"} : {state:"ready",name:file.name,bytes};
+}
+
+
+const stopStates = new Set(["idle","requested","stopped","observed-stopped","already-ended","wrong-round","additional-inputs","binding-changed"]);
+
+export async function readVikaStop(config,key,request=false,{timeoutMs=2500}={}){
+  validateVikaBridgeConfig(config);
+  if(!validDispatchAttemptKey(key)) return noResult("unavailable");
+  const {status,value}=await requestVikaBridgeJson(config,"/work-order-stop/"+encodeURIComponent(key),{
+    timeoutMs,maxBytes:4096,expectedBinding:config.expectedBinding,
+    ...(request ? {body:JSON.stringify({})} : {})
+  });
+  if(status===412) return noResult("unsupported");
+  if(status===404) return noResult("not-observed");
+  if(status!==200 || value?.key!==key || value.binding!==config.expectedBinding || !stopStates.has(value.state)) return noResult("unavailable");
+  return noResult(value.state);
 }

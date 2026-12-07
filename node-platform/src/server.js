@@ -20,7 +20,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -111,7 +111,7 @@ async function credentials(request) {
 }
 
 export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = [],
-  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now } = {}) {
+  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false } = {}) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
   const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, [
     ...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)
@@ -501,11 +501,29 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       const notice = noticeId && reportNotices.get(noticeId);
       const message = record?.accepted && !record.hasReport && notice &&
         notice.digest === digest && notice.anchor === anchor && notice.until > Date.now() ? notice.message : "";
-      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message, null, back));
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message, null, back, nativeStopEnabled));
     } catch (error) {
       console.error("任务详情读取失败", error);
       return html(response, 500, taskEvidencePage(principal, null, true, "", null, back));
     }
+  }
+
+  async function renderTaskStop(response,principal,params,submit=false) {
+    const back=taskBackLink(params);
+    const anchor=dispatchRequestAnchor(params);
+    let state;
+    if (!nativeStopEnabled) state="unsupported";
+    else {
+      try{state=await dispatch.nativeStop(principal.spaceId,anchor,submit);}
+      catch(error){ console.error("核对原工单撤回失败",error);state="unavailable"; }
+    }
+    const code=state==="missing"?404:state==="unavailable"?503:submit && state==="requested"?202:200;
+    return html(response,code,taskStopPage(principal,{anchor,back,state,detailHref:taskDetailHref(anchor,back)}));
+  }
+
+  async function requestTaskStop({request,response,principal}) {
+    const form=await readForm(request,8192);
+    return renderTaskStop(response,principal,form,true);
   }
 
   function renderFollowups(response,principal,anchor,back,options={}) {
@@ -637,6 +655,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       "in-progress": "原员工仍在处理，没有最终报告。",
       "awaiting-report": "原员工已结束当前轮次，但最终报告还未生成。",
       "handed-back": "原员工已退回该轮任务，没有最终报告。",
+      "stopped": "原实例确认该轮工单已停止；平台没有发送撤回请求。",
       "ended-without-result": "原员工已结束该轮任务，没有可记录的成功报告。",
       "no-result": "原员工的最终报告没有可展示的正文。",
       "not-observed": "原实例还未查到与这次派工对应的执行轮次。",
@@ -875,6 +894,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/tasks/artifacts", { query: true, GET: requireSession(showTaskArtifacts) }],
     ["/tasks/followups", { query: true, GET: requireSession(showWorkFollowups) }],
     ["/tasks/followups/action", { POST: requireSession(applyWorkFollowup) }],
+    ["/tasks/stop", { query:true, GET:requireSession(({response,principal,url})=>
+      renderTaskStop(response,principal,new URLSearchParams(url.searchParams))) }],
+    ["/tasks/stop/request", { POST:requireSession(requestTaskStop) }],
     ["/tasks/review", { POST: requireSession(submitTaskReview) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/leader/employees", { GET: ({ request, response }) =>

@@ -3,7 +3,7 @@ import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachme
 import { dispatchAnchor } from "./dispatch-anchors.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
-import { readVikaArtifacts, readVikaFollowup, readVikaRoundResult, submitVikaFollowup } from "./vika-work-order.js";
+import { readVikaArtifacts, readVikaFollowup, readVikaRoundResult, readVikaStop, submitVikaFollowup } from "./vika-work-order.js";
 import { dispatchTitle, submitVikaWorkOrder } from "./vika-submit-order.js";
 
 export function conversationDispatch(store, approvals) {
@@ -110,6 +110,17 @@ export function conversationDispatch(store, approvals) {
   }
 
   return {
+    async nativeStop(spaceId,anchor,submit=false) {
+      const intent=store.reservedDispatchForAnchor(spaceId,anchor);
+      if(!intent?.accepted)return "missing";
+      const pinned=store.dispatchReportDestination(spaceId,intent.id);
+      const approval=reportTarget(spaceId,intent,pinned);
+      if(!approval)return "unavailable";
+      if (submit && store.dispatchResultForSpace(spaceId,intent.id)) return "already-ended";
+      const status=await readVikaStop(approval,intent.attemptKey,submit);
+      if(reportTarget(spaceId,intent,pinned)!==approval)return "unavailable";
+      return status.state;
+    },
     followups(spaceId,anchor) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return null;
@@ -142,7 +153,7 @@ export function conversationDispatch(store, approvals) {
       const {state,taskId}=status;
       const mark={
         "in-progress":"running","awaiting-report":"running","handed-back":"ended",
-        "ended-without-result":"ended","no-result":"ended","result":"result","mismatch":"mismatch"
+        "ended-without-result":"ended",stopped:"ended","no-result":"ended","result":"result","mismatch":"mismatch"
       }[state];
       if (!mark || (mark!=="mismatch" && !taskId)) return state;
       return store.markWorkFollowup(spaceId,intent.id,seq,{...status,state:mark}) ? mark : "unconfirmed";
