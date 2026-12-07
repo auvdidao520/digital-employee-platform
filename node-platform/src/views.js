@@ -1,3 +1,4 @@
+import { taskReviewNoteLimit } from "./task-reviews.js";
 import { dispatchState, dispatchStatusText } from "./dispatch-state.js";
 import { employeeRoles, expansionTextLimits } from "./team-expansion.js";
 
@@ -293,7 +294,38 @@ function statusLabel(record, kind = "summary", live = true) {
   return `<span data-dispatch-status="${escape(record.anchor)}" data-dispatch-status-kind="${kind}">${label}</span>`;
 }
 
-export function taskEvidencePage(principal, record, failed, notice = "") {
+function ownerReviewPanel(record, edit) {
+  if (!record?.report) return "";
+  const { anchor, ownerReview: prior } = record;
+  const error = edit?.message ? `<p class="error" role="alert">${escape(edit.message)}</p>` : "";
+  if (prior) {
+    const timestamp = new Date(prior.reviewedAt).toISOString();
+    return `<section class="task-evidence"><h3>人工验收</h3>${error}
+      <p>${prior.decision === "accepted" ? "已验收" : "已退回，未重新派工"}</p>
+      <p><time datetime="${timestamp}">${timestamp.slice(0, 16).replace("T"," ")} UTC</time></p>
+      ${prior.reason ? `<div class="dispatch-original"><pre>${escape(prior.reason)}</pre></div>` : ""}
+      ${edit?.note ? `<p>本次未记录的理由：</p><div class="dispatch-original"><pre>${escape(edit.note)}</pre></div>` : ""}
+    </section>`;
+  }
+  return `<section class="task-evidence"><h3>人工验收</h3>${error}
+    <form class="dispatch-compose" method="post" action="/tasks/review">
+      <input type="hidden" name="anchor" value="${escape(anchor)}">
+      <div class="field"><label for="task-review-decision">处理结果</label>
+      <select id="task-review-decision" name="decision" required>
+        <option value="">请选择</option>
+        <option value="accepted"${edit?.decision === "accepted" ? " selected" : ""}>验收通过</option>
+        <option value="returned"${edit?.decision === "returned" ? " selected" : ""}>退回</option>
+      </select></div>
+      <div class="field"><label for="task-review-note">理由（退回必填）</label>
+      <textarea id="task-review-note" name="note" rows="4" maxlength="${taskReviewNoteLimit}">
+${escape(edit?.note ?? "")}</textarea></div>
+      <p class="list-note">提交后保留本次判定；退回不会自动重新派工。</p>
+      <button class="btn" type="submit">保存验收结果</button>
+    </form>
+  </section>`;
+}
+
+export function taskEvidencePage(principal, record, failed, notice = "", reviewEdit = null) {
   const contents = failed ? '<p class="error" role="alert">暂时无法读取派工详情，请稍后刷新。</p>'
     : record === null ? '<p class="empty-state">派工记录不存在或不可访问。</p>'
     : `${dispatchDetails(record)}
@@ -307,7 +339,7 @@ export function taskEvidencePage(principal, record, failed, notice = "") {
           <button class="btn" type="submit">查询员工报告</button>
         </form>` : ""}`}`;
   return workspacePage(principal, "/tasks", "任务详情", `<section class="panel">
-    ${contents}
+    ${contents}${ownerReviewPanel(record, reviewEdit)}
     <a class="conversation-link" href="/tasks">返回任务看板</a>
   </section>`);
 }

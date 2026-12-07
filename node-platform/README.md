@@ -181,3 +181,6 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 可选的 `DEP_NODE_LEADER_ACCESS` 指向宿主私有的 0600 JSON 文件，逐条包含 `spaceId`、`memberId`、`generation`、`bindingKey`、专属于该领导工具的随机 `token`。该令牌不是 Vika bridge token，也不使用用户登录 Cookie。平台每次查询都重新核对当前领导绑定；撤销或更换代际后旧令牌不能继续读取。模型不传空间、路径或任意工具名称。不要把授权文件、令牌或实例配置放进仓库。
 
 在独立领导的 Pi 工作区通过 MCP 项目配置加载 `tools/dep-leader-poc/leader-mcp.mjs`，仅向其进程提供 `DEP_LEADER_TOOL_PORT` 与 `DEP_LEADER_TOOL_TOKEN`。使用真实 Vika 版本的隔离验收脚本 `node tools/dep-leader-poc/leader-pi-smoke.mjs /path/to/pinned/superagent`，该脚本只使用一次性账号、局部数据库、合成模型和只读工具；不会启动用户的 Vika 实例。
+### 人工验收或退回报告
+
+只有本人空间中已落入可信报告的任务详情才提供「人工验收」。每份报告只保存一次处理结论、理由和时间；退回必填理由，不自动重新派工，也不改变原始报告。重复提交相同结论与理由返回原结果，冲突提交不覆盖记录。保存失败时原页面保留理由。刷新成功后的详情只读记录，不会重放提交。

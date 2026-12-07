@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -1208,7 +1208,7 @@ test("审计 CLI 只读，既不初始化缺失数据库，也不迁移旧版本
   assert.equal(existsSync(file), false);
   assert.equal(addAccount(file, { username: owner, displayName: owner, password: randomBytes(18).toString("hex") }).status, 0);
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
+  try { old.exec("DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; PRAGMA user_version = 9"); } finally { old.close(); }
   assert.equal(run().status, 1);
   const check = new DatabaseSync(file, { readOnly: true });
   try {
@@ -1252,4 +1252,105 @@ test("审批队列与写入暂不可用时保留工作台和明确恢复入口",
   const recovered = await get();
   assert.equal(recovered.status, 200);
   assert.match(await recovered.text(), /没有待审批/);
+});
+
+test("只对本人已有可信报告的任务保存一次验收，退回不触发新派工", { timeout: 20_000 }, async t => {
+  const { dispatchAnchor } = await import("../src/dispatch-anchors.js");
+  const file = databaseFixture(t);
+  const [owner, other] = ["owner","other"].map(value => ({
+    username: value + ".task-review", displayName: value, password: randomBytes(18).toString("hex")
+  }));
+  for (const user of [owner,other]) assert.equal(addAccount(file,user).status,0);
+  const s = openStore(file);
+  t.after(() => s.close());
+  assert.equal(s.registerMember(owner.username,"employee","甲员工","review-alpha"),true);
+  assert.equal(s.registerMember(other.username,"employee","乙员工","review-bravo"),true);
+  function create(space, member, title, hasReport) {
+    const { intent } = s.recordDispatchIntent(space,{memberId:member,requestId:randomUUID(),title,instruction:"fixture"});
+    const proof = {...intent,intentId:intent.id,bridgeBinding:randomUUID()};
+    assert.equal(s.recordDispatchAcceptance(space,proof),"recorded");
+    if (hasReport) assert.equal(s.recordDispatchResult(space,proof,{
+      state:"result",taskId:"t1",round:1,reportId:1,summary:"验收报告："+title,draft:"保留原始结果"
+    }),"recorded");
+    return dispatchAnchor(intent.attemptKey.slice(intent.attemptKey.indexOf("-")+1));
+  }
+  const mine = create(1,1,"甲方任务",true);
+  const otherTask = create(2,2,"乙方任务",true);
+  const pending = create(1,1,"暂无报告",false);
+  const app = await start(t,file);
+  const [a,b] = await Promise.all([owner,other].map(async account=>readCookie(await app.login(account))));
+  const url = "/tasks/review";
+  const detail = anchor => "/tasks/detail?anchor="+anchor;
+  const load = (cookie,anchor) => app.http(detail(anchor),{cookie});
+  const review = (cookie, anchor, decision, note) => app.http(url,{
+    method:"POST",cookie,body:new URLSearchParams({anchor,decision,note})
+  });
+  assert.match(await (await load(a,mine)).text(),/保存验收结果/);
+  assert.doesNotMatch(await (await load(a,pending)).text(),/人工验收/);
+  assert.equal((await review(a,pending,"accepted","")).status,404);
+  assert.equal((await review(b,mine,"accepted","")).status,404);
+  assert.equal((await review(a,otherTask,"accepted","")).status,404);
+  assert.equal((await review(a,mine,"returned","   ")).status,400);
+  const connection = new DatabaseSync(file);
+  try {
+    connection.exec(`CREATE TRIGGER fixture_owner_review_failure BEFORE INSERT ON task_owner_reviews
+      BEGIN SELECT RAISE(ABORT,'simulated owner review storage failure'); END`);
+    const failed = await review(a,mine,"returned","缺少 <引用>");
+    assert.equal(failed.status,503);
+    const body = await failed.text();
+    assert.match(body,/缺少 &lt;引用&gt;/);
+    assert.doesNotMatch(body,/simulated owner review/);
+    connection.exec("DROP TRIGGER fixture_owner_review_failure");
+    for (const result of await Promise.all([
+      review(a,mine,"returned","缺少 <引用>"),review(a,mine,"returned","缺少 <引用>")
+    ])) {
+      assert.equal(result.status,303);
+      assert.equal(result.headers.get("Location"),detail(mine));
+    }
+    assert.equal(connection.prepare("SELECT COUNT(*) AS count FROM task_owner_reviews").get().count,1);
+    assert.equal(connection.prepare("SELECT COUNT(*) AS count FROM dispatch_intents").get().count,3);
+    const confirmed = await (await load(a,mine)).text();
+    assert.match(confirmed,/已退回，未重新派工.*缺少 &lt;引用&gt;/s);
+    assert.doesNotMatch(confirmed,/保存验收结果/);
+    const changed = await review(a,mine,"accepted","改动未保存");
+    assert.equal(changed.status,409);
+    const unchanged = await changed.text();
+    assert.match(unchanged,/已退回，未重新派工.*改动未保存/s);
+    assert.equal((await review(b,otherTask,"accepted","")).status,303);
+    const otherPage = await (await load(b,otherTask)).text();
+    assert.match(otherPage,/已验收/);
+    assert.doesNotMatch(otherPage,/缺少|甲方/);
+  } finally { connection.close(); }
+});
+
+
+test("验收存储同时失去读写能力时不再读库，保留导航与填写的理由", async t => {
+  const { dispatchAnchor } = await import("../src/dispatch-anchors.js");
+  const anchor = dispatchAnchor(randomUUID());
+  const principal = { accountId:1, spaceId:1, username:"owner", displayName:"验收人" };
+  let reads = 0;
+  t.mock.method(console,"error",()=>{});
+  const server=createPlatformServer({
+    principalForSession:()=>principal,
+    taskEvidenceForAnchor() {
+      if (++reads > 1) throw new Error("read failure");
+      return { anchor, title:"已收报告", assignee:"员工", report:{summary:"结果",draft:"正文"}, accepted:true, hasReport:true };
+    },
+    taskReviewForSpace:()=>null,
+    reviewTask(){ throw new Error("write failure"); }
+  });
+  t.after(() => new Promise(resolve=>server.close(resolve)));
+  await once(server.listen(0,"127.0.0.1"),"listening");
+  const port=server.address().port;
+  const base="http://127.0.0.1:"+port;
+  const response=await fetch(base+"/tasks/review",{
+    method:"POST",headers:{ Cookie:"dep_node_session_"+port+"="+randomBytes(32).toString("base64url"),Origin:base },
+    body:new URLSearchParams({anchor,decision:"returned",note:"补充 <原文>"})
+  });
+  assert.equal(response.status,503);
+  const body=await response.text();
+  assert.match(body,/工作台/);
+  assert.match(body,/补充 &lt;原文&gt;/);
+  assert.doesNotMatch(body,/read failure|write failure/);
+  assert.equal(reads,1);
 });
