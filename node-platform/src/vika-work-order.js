@@ -1,8 +1,7 @@
-import { readVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
-import { validBridgeBinding, validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
+import { requestVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
+import { validBridgeBinding, validNativeTaskId, positiveSafeInteger, validDispatchAttemptKey } from "./vika-identifiers.js";
 
 const nativeStates = new Set(["queued", "running", "waiting", "done", "blocked", "dropped", "failed", "stopped"]);
-const keyPattern = /^[1-9][0-9]{0,15}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\s\S])/i;
 const noResult = state => ({ state });
 const roundStatesWithoutEvidence = new Set([
   "not-observed", "ambiguous", "handed-back", "in-progress", "ended-without-result", "awaiting-report"
@@ -13,8 +12,8 @@ const isObject = value => value !== null && typeof value === "object" && !Array.
 // from the same authorized binding generation, never from browser input.
 async function readBoundAttempt(config, key, { route, acceptsPayload, timeoutMs }) {
   validateVikaBridgeConfig(config);
-  if (typeof key !== "string" || !keyPattern.test(key)) throw new TypeError("无效的 Vika 派工编号");
-  const { status, value } = await readVikaBridgeJson(config, route + encodeURIComponent(key), {
+  if (!validDispatchAttemptKey(key)) throw new TypeError("无效的 Vika 派工编号");
+  const { status, value } = await requestVikaBridgeJson(config, route + encodeURIComponent(key), {
     expectedBinding: config.expectedBinding, timeoutMs, maxBytes: 512 * 1024
   });
   if (status === 401 || status === 403) return noResult("authorization-failed");

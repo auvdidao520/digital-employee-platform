@@ -1,4 +1,4 @@
-import { Agent, get } from "node:http";
+import { Agent, request } from "node:http";
 
 import { validBridgeBinding } from "./vika-identifiers.js";
 
@@ -13,17 +13,24 @@ export function validateVikaBridgeConfig({ port, token, expectedBinding }) {
 }
 
 // Keep authorization on this loopback hop: no global proxy and no redirects.
-export async function readVikaBridgeJson({ port, token }, path, { timeoutMs, maxBytes, expectedBinding }) {
+export async function requestVikaBridgeJson({ port, token }, path, {
+  timeoutMs, maxBytes, expectedBinding, body, successStatus = 200
+}) {
   const agent = new Agent({ keepAlive: false });
   const headers = { Authorization: "Bearer " + token };
   if (expectedBinding !== undefined) headers["x-dep-binding"] = expectedBinding;
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json; charset=utf-8";
+    headers["Content-Length"] = Buffer.byteLength(body);
+  }
   try {
     const response = await new Promise((resolve, reject) => {
-      const req = get({ hostname: "127.0.0.1", port, path, agent, headers,
+      const req = request({ hostname: "127.0.0.1", port, path, agent, headers, method: body === undefined ? "GET" : "POST",
         signal: AbortSignal.timeout(timeoutMs) }, resolve);
       req.once("error", reject);
+      req.end(body);
     });
-    if (response.statusCode !== 200) {
+    if (response.statusCode !== successStatus) {
       response.destroy();
       return { status: response.statusCode };
     }
@@ -34,7 +41,7 @@ export async function readVikaBridgeJson({ port, token }, path, { timeoutMs, max
       if (size > maxBytes) return {};
       chunks.push(chunk);
     }
-    return { status: 200, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) };
+    return { status: successStatus, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) };
   } catch {
     return {};
   } finally {
