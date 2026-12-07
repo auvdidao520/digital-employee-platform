@@ -66,8 +66,10 @@ export function dispatchIntentStore(db, transaction) {
     WHERE d.intent_id = ?
   `);
   const reservedForSpace = db.prepare(`
-    SELECT i.id, i.attempt_nonce AS nonce
+    SELECT i.id, i.attempt_nonce AS nonce, m.name AS assignee, a.intent_id IS NOT NULL AS accepted
     FROM dispatch_destinations p JOIN dispatch_intents i ON i.id = p.intent_id
+    JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
+    LEFT JOIN dispatch_acceptances a ON a.intent_id = p.intent_id
     WHERE i.space_id = ?
   `);
   const pinDestination = db.prepare("INSERT INTO dispatch_destinations VALUES (?, ?, ?)");
@@ -84,8 +86,8 @@ export function dispatchIntentStore(db, transaction) {
   return {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
     reservedDispatchForAnchor(spaceId, anchor) {
-      for (const { id, nonce } of reservedForSpace.iterate(spaceId)) {
-        if (dispatchAnchor(nonce) === anchor) return toIntent(byId.get(spaceId, id));
+      for (const { id, nonce, assignee, accepted } of reservedForSpace.iterate(spaceId)) {
+        if (dispatchAnchor(nonce) === anchor) return { ...toIntent(byId.get(spaceId, id)), assignee, accepted };
       }
       return null;
     },

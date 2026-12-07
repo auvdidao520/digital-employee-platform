@@ -166,20 +166,37 @@ function dispatchComposer({ employees, requestId, memberId, instruction = "", er
   </form>`;
 }
 
-function conversationHistory(records, composer) {
-  if (records === null) return composer + '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
-  const entries = records.map(({ anchor, title, assignee, accepted }) => `
-    <li><a href="#${anchor}"><strong>${escape(title)}</strong><span>${escape(assignee)}${accepted ? "" : " · 接收未确认"}</span></a></li>`
-  ).join("");
-  const details = records.map(({ anchor, title, assignee, accepted, hasReport }) => `
-  <section class="conversation-detail" id="${anchor}" tabindex="-1">
-    <h2>${escape(title)}</h2>
+function dispatchDetails({ title, assignee, accepted, hasReport }) {
+  return `<h2>${escape(title)}</h2>
     <dl>
       <div><dt>负责员工</dt><dd>${escape(assignee)}</dd></div>
       <div><dt>派工状态</dt><dd>${accepted ? "实例已接收" : "接收未确认"}</dd></div>
       <div><dt>逐轮报告</dt><dd>${hasReport ? "平台已记录报告" : "暂无已记录报告"}</dd></div>
-    </dl>
-    ${accepted ? "" : retryDispatchForm(anchor)}
+    </dl>`;
+}
+
+export function pendingDispatchPage(principal, record) {
+  return workspacePage(principal, "/conversations", "会话", `
+<section class="panel">
+  ${dispatchDetails(record)}
+  <details class="dispatch-original">
+    <summary>查看派工原文</summary>
+    <pre>\n${escape(record.instruction)}</pre>
+  </details>
+  ${retryDispatchForm(record.anchor)}
+  <a class="conversation-link" href="/conversations">返回派工动态</a>
+</section>`);
+}
+
+function conversationHistory(records, composer) {
+  if (records === null) return composer + '<p class="error" role="alert">暂时无法加载会话，请稍后刷新。</p>';
+  const entries = records.map(({ anchor, title, assignee, accepted }) => {
+    const href = accepted ? "#" + anchor : "/conversations/detail?anchor=" + anchor;
+    return `<li><a href="${href}"><strong>${escape(title)}</strong><span>${escape(assignee)}${accepted ? "" : " · 接收未确认"}</span></a></li>`;
+  }).join("");
+  const details = records.filter(record => record.accepted).map(record => `
+  <section class="conversation-detail" id="${record.anchor}" tabindex="-1">
+    ${dispatchDetails(record)}
     <a class="conversation-link" href="#conversation-list">返回派工动态</a>
   </section>`).join("");
   return `

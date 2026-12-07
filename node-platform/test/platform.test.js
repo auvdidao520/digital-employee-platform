@@ -636,7 +636,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
 
   const pendingPage = await page(cookies[0]);
   assert.match(pendingPage, /摘录 &lt;合成文档&gt;.*接收未确认/s);
-  const anchor = /name="anchor" value="(dispatch-[\w-]{43})"/.exec(pendingPage)[1];
+  const anchor = /href="\/conversations\/detail\?anchor=(dispatch-[\w-]{43})"/.exec(pendingPage)[1];
   for (const secret of [values.requestId, forwarded[0].key, token, marker]) {
     assert.equal(pendingPage.includes(secret), false);
   }
@@ -671,7 +671,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.equal((await send(cookies[0], pending)).status, 502);
   const stillPending = await page(cookies[0]);
   assert.match(stillPending, /桥返回不匹配标记.*接收未确认/s);
-  const pendingAnchor = /name="anchor" value="(dispatch-[\w-]{43})"/.exec(stillPending)[1];
+  const pendingAnchor = /href="\/conversations\/detail\?anchor=(dispatch-[\w-]{43})"/.exec(stillPending)[1];
 
   await app.stop();
   setApproval({ ...approval, expectedBinding: randomUUID() });
@@ -684,4 +684,52 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.doesNotMatch(await page(cookies[0]), /<textarea/);
   assert.equal((await retry(cookies[0], pendingAnchor)).status, 403);
   assert.equal(forwarded.length, 3);
+});
+
+test("未确认详情只向所属空间显示对应原文，同标题和长正文仍可区分", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, outsider] = ["owner", "other"].map(name => ({
+    username: name + ".detail", displayName: name, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const fragments = ["第一份 <原文> " + "a".repeat(3500), "第二份 &原文 " + "b".repeat(3500)];
+  const store = openStore(file);
+  try {
+    assert.equal(store.registerMember(owner.username, "employee", "测试员工", "detail-member"), true);
+    const approval = { spaceId: 1, memberId: 1, generation: 1, bindingKey: "detail-member",
+      port: 31000, expectedBinding: randomUUID() };
+    for (const fragment of fragments) {
+      assert.equal(store.recordDispatchIntent(1, {
+        memberId: 1, requestId: randomUUID(), title: "相同标题", instruction: "相同标题\n" + fragment
+      }, approval).state, "recorded");
+    }
+  } finally { store.close(); }
+
+  const app = await start(t, file);
+  const [cookie, foreignCookie] = await Promise.all([owner, outsider].map(async account => readCookie(await app.login(account))));
+  const summary = await (await app.http("/conversations", { cookie })).text();
+  const paths = [...summary.matchAll(/href="(\/conversations\/detail\?anchor=dispatch-[\w-]{43})"/g)].map(([, path]) => path);
+  assert.equal(paths.length, 2);
+  assert.notEqual(paths[0], paths[1]);
+  assert.doesNotMatch(summary, /第一份|第二份|查看派工原文/);
+  assert.equal((await app.http(paths[0])).headers.get("Location"), "/login");
+  const foreign = await app.http(paths[0], { cookie: foreignCookie });
+  assert.equal(foreign.status, 404);
+  assert.doesNotMatch(await foreign.text(), /相同标题|第二份/);
+  assert.equal((await app.http(paths[0] + "&spaceId=2", { cookie })).status, 400);
+
+  for (const [i, path] of paths.entries()) {
+    const response = await app.http(path, { cookie });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    const page = await response.text();
+    assert.match(page, /<h2>相同标题<\/h2>/);
+    assert.match(page, /<summary>查看派工原文<\/summary>/);
+    assert.match(page, /action="\/conversations\/retry"/);
+    const fragment = fragments[1 - i].replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    assert.ok(page.includes("<pre>\n相同标题\n" + fragment + "</pre>"));
+    assert.equal(page.includes(fragments[i].slice(0, 3)), false);
+  }
+  const css = await (await app.http("/style.css")).text();
+  assert.match(css, /\.dispatch-original pre\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
 });

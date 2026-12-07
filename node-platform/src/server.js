@@ -6,7 +6,7 @@ import {
 } from "./auth.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, tasksPage, conversationsPage } from "./views.js";
+import { loginPage, spacePage, teamPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -110,11 +110,11 @@ export function createPlatformServer(store, approvals = []) {
 
   // URL 与 HTTP 方法只在路由表注册一次；Allow 也从同一处生成。
   function requireSession(handler, api = false) {
-    return ({ request, response, principal }) => {
+    return ({ request, response, principal, url }) => {
       if (!principal) {
         return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
       }
-      return handler({ request, response, principal });
+      return handler({ request, response, principal, url });
     };
   }
 
@@ -184,12 +184,25 @@ export function createPlatformServer(store, approvals = []) {
       { state: "invalid-order" }, input);
   }
 
-  async function retryConversation({ request, response, principal }) {
-    const params = await readForm(request, 1024);
+  function dispatchRequestAnchor(params) {
     const anchor = params?.get("anchor");
     if (params?.size !== 1 || !anchor || anchor.length !== 52 || !/^dispatch-[\w-]{43}$/.test(anchor)) {
       throw new RequestError(400, "无效的派工记录");
     }
+    return anchor;
+  }
+
+  function pendingDispatchDetail({ response, principal, url }) {
+    const anchor = dispatchRequestAnchor(url.searchParams);
+    const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
+    if (!record) throw new RequestError(404, "派工记录不存在");
+    if (record.accepted) return redirect(response, "/conversations#" + anchor);
+    const { title, assignee, instruction } = record;
+    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor }));
+  }
+
+  async function retryConversation({ request, response, principal }) {
+    const anchor = dispatchRequestAnchor(await readForm(request, 1024));
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
@@ -218,6 +231,7 @@ export function createPlatformServer(store, approvals = []) {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),
       POST: requireSession(sendConversation)
     }],
+    ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
     ["/conversations/retry", { POST: requireSession(retryConversation) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
@@ -245,12 +259,14 @@ export function createPlatformServer(store, approvals = []) {
       }
       const origin = "http://" + authority;
       const url = URL.parse(request.url, origin);
-      if (!url || url.origin !== origin || !request.url.startsWith("/") || url.search) {
+      if (!url || url.origin !== origin || !request.url.startsWith("/")) {
         throw new RequestError(400, "无效的请求地址或查询参数");
       }
 
-      const methods = routes.get(url.pathname);
-      if (!methods) throw new RequestError(404, "页面不存在");
+      const route = routes.get(url.pathname);
+      const { query, ...methods } = route ?? {};
+      if (url.search && !query) throw new RequestError(400, "无效的请求地址或查询参数");
+      if (!route) throw new RequestError(404, "页面不存在");
       if (!Object.hasOwn(methods, request.method)) {
         response.setHeader("Allow", Object.keys(methods).join(", "));
         throw new RequestError(405, "请求方法不支持");
@@ -263,7 +279,7 @@ export function createPlatformServer(store, approvals = []) {
       const cookieName = sessionCookieName(port);
       const digest = sessionDigest(cookieName, request.headers.cookie);
       return await methods[request.method]({
-        request, response, digest, cookieName,
+        request, response, digest, cookieName, url,
         get principal() { return digest ? store.principalForSession(digest, Date.now()) : undefined; }
       });
     } catch (error) {

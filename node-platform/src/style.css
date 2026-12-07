@@ -190,3 +190,11 @@ dd { margin: 0; overflow-wrap: anywhere; }
 }
 .dispatch-compose textarea { resize: vertical; }
 .dispatch-compose .btn, .dispatch-compose .conversation-link { justify-self: start; }
+
+.dispatch-original { margin: 12px 0; }
+.dispatch-original summary { cursor: pointer; color: var(--accent-text); padding: 10px 0; }
+.dispatch-original pre {
+  margin: 4px 0 0; padding: 12px; background: var(--surface-alt);
+  border: 1px solid var(--line); border-radius: 10px;
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+}
