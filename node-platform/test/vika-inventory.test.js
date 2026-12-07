@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkVikaInventory } from "../src/vika-inventory.js";
+import { checkVikaInventory, inventoryMounts, inventoryBacking, overlapsBacking } from "../src/vika-inventory.js";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "dep-inventory-"));
@@ -25,13 +25,20 @@ function fixture(t) {
 test("CLI checks independent deployment records without opening the platform database", t => {
   const { root, filename, save } = fixture(t);
   const db = join(root, "database", "must-not-be-created.sqlite");
-  const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
-  const invoke = () => execFileSync(process.execPath, [entry, "check-vika-inventory", filename],
-    { env: { ...process.env, DEP_NODE_DB: db }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const cwd = fileURLToPath(new URL("../", import.meta.url));
+  const invoke = (file = filename, database = db) => execFileSync(
+    "npm", ["run", "--silent", "vika:check-inventory", "--", file],
+    { cwd, env: { ...process.env, DEP_NODE_DB: database }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  ).trim();
   save();
   assert.equal(invoke(), "inventory-consistent: 2");
+  const legacy = fileURLToPath(new URL("../../data/dep.db", import.meta.url));
+  assert.equal(invoke(filename, legacy), "inventory-consistent: 2");
+  assert.throws(() => invoke(root + "/missing/../inventory.json"), error =>
+    error.status === 1 && error.stderr.includes("部署清单") && !(error.stdout + error.stderr).includes(root));
   writeFileSync(filename, "invalid");
-  assert.throws(invoke, error => error.status === 1 && error.stderr.includes("部署清单") && !error.stderr.includes(root));
+  assert.throws(invoke, error => error.status === 1 && error.stderr.includes("部署清单") &&
+    !(error.stdout + error.stderr).includes(root));
   assert.equal(existsSync(join(root, "database")), false);
 });
 
@@ -71,4 +78,32 @@ test("rejects missing, relative or unexpected fields and bounds file size", t =>
     !e.message.includes("must-not-appear-in-error"));
   writeFileSync(filename, " ".repeat(128 * 1024 + 1));
   assert.throws(() => checkVikaInventory(filename), safeError(/大小限制/));
+});
+
+test("uses kernel path traversal for missing components and symlink followed by dot-dot", t => {
+  const { root, filename, instances: [a, b], save } = fixture(t);
+  save([{ ...a, workspace: root + "/missing/../alpha/work" }, b]);
+  assert.throws(() => checkVikaInventory(filename), /不是可访问的目录/);
+  const deep = join(a.workspace, "deep");
+  mkdirSync(deep);
+  const link = join(root, "deep-link");
+  symlinkSync(deep, link);
+  save([a, { ...b, workspace: link + "/.." }]);
+  assert.throws(() => checkVikaInventory(filename), /第 2 条 workspace 与 第 1 条 workspace 目录重叠/);
+});
+
+test("maps bind aliases to the same filesystem hierarchy and refuses ambiguous mounts", () => {
+  const mounts = inventoryMounts([
+    "1 0 7:1 / / rw - ext4 dev rw",
+    "2 1 7:1 /var/vika/alpha /alias\\040alpha rw - ext4 dev rw",
+    "3 1 7:2 / /other rw - ext4 dev rw",
+    "4 1 7:2 / /ambiguous rw - ext4 dev rw",
+    "5 1 7:3 / /ambiguous rw - ext4 dev rw",
+  ].join("\n"));
+  const backing = resolved => inventoryBacking({ label: "测试目录", resolved }, mounts);
+  assert.equal(overlapsBacking(backing("/var/vika/alpha"), backing("/alias alpha/child")), true);
+  assert.equal(overlapsBacking(backing("/alias alpha"), backing("/other/alpha")), false);
+  assert.throws(() => backing("/ambiguous/data"), /无法确认目录挂载关系/);
+  assert.throws(() => backing("/"), /无法确认目录挂载关系/);
+  assert.throws(() => inventoryMounts("not mountinfo"), /无法验证 Linux 挂载边界/);
 });

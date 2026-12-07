@@ -9,7 +9,7 @@ const maxReplyBytes = 4096;
 export async function probeVikaBridge({ port, token, expectedBinding }, { timeoutMs = 2500 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535 ||
       typeof token !== "string" || !tokenPattern.test(token) ||
-      typeof expectedBinding !== "string" || !validBridgeBinding(expectedBinding)) {
+      !validBridgeBinding(expectedBinding)) {
     throw new TypeError("无效的本机 Vika 桥接配置");
   }
 

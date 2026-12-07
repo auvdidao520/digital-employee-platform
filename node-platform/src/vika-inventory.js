@@ -1,5 +1,5 @@
-import { constants, openSync, closeSync, fstatSync, readSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { constants, openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { validBindingKey, validBridgeBinding } from "./vika-identifiers.js";
 
 const limit = 128 * 1024;
@@ -36,7 +36,7 @@ function readInventory(filename) {
 function location(path, label) {
   if (typeof path !== "string" || !isAbsolute(path)) throw new Error(label + " 必须是绝对目录");
   try {
-    const resolved = realpathSync(path);
+    const resolved = realpathSync.native(path);
     const info = statSync(resolved, { bigint: true });
     if (!info.isDirectory()) throw new Error();
     return { label, resolved, dev: info.dev, ino: info.ino };
@@ -50,7 +50,47 @@ function inside(parent, candidate) {
   return !within || (within !== ".." && !within.startsWith(".." + sep) && !isAbsolute(within));
 }
 
+function mountPath(raw) {
+  return raw?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
+}
+
+export function inventoryMounts(mountinfo) {
+  const mounts = mountinfo.trimEnd().split("\n").map(line => {
+    const [,, device, rawRoot, rawTarget] = line.split(" ", 6);
+    const root = mountPath(rawRoot);
+    const target = mountPath(rawTarget);
+    if (!/^\d+:\d+$/.test(device ?? "") || !root || !isAbsolute(root) || !target || !isAbsolute(target)) {
+      throw new Error("无法验证 Linux 挂载边界");
+    }
+    return { device, root, target };
+  });
+  if (!mounts.some(({ target }) => target === "/")) throw new Error("无法验证 Linux 挂载边界");
+  return mounts.sort((a, b) => b.target.length - a.target.length);
+}
+
+// Compare kernel filesystem paths for aliases of the same device. A nested
+// mount adds a second backing tree, which this single-directory check cannot describe.
+export function inventoryBacking(dir, mounts) {
+  const fail = () => { throw new Error(dir.label + " 无法确认目录挂载关系"); };
+  if (mounts.some(mount => mount.target !== dir.resolved && inside(dir.resolved, mount.target))) fail();
+  const mount = mounts.find(item => inside(item.target, dir.resolved));
+  if (!mount || mounts.some(item => item.target === mount.target &&
+      (item.device !== mount.device || item.root !== mount.root))) fail();
+  return { device: mount.device, path: resolve(mount.root, relative(mount.target, dir.resolved)) };
+}
+
+export function overlapsBacking(a, b) {
+  return a.device === b.device && (inside(a.path, b.path) || inside(b.path, a.path));
+}
+
 export function checkVikaInventory(filename) {
+  if (process.platform !== "linux") throw new Error("部署清单预检目前仅支持 Linux 宿主的普通目录");
+  let mounts;
+  try {
+    mounts = inventoryMounts(readFileSync("/proc/self/mountinfo", "utf8"));
+  } catch {
+    throw new Error("无法验证 Linux 挂载边界");
+  }
   const inventory = readInventory(filename);
   if (!objectWithFields(inventory, ["version", "instances"]) || inventory.version !== 1 ||
       !Array.isArray(inventory.instances) || !inventory.instances.length || inventory.instances.length > maxRecords) {
@@ -72,8 +112,9 @@ export function checkVikaInventory(filename) {
     }
     for (const field of ["workspace", "dataDir"]) {
       const dir = location(row[field], label + " " + field);
+      dir.backing = inventoryBacking(dir, mounts);
       const match = dirs.find(other => (other.dev === dir.dev && other.ino === dir.ino) ||
-        inside(other.resolved, dir.resolved) || inside(dir.resolved, other.resolved));
+        overlapsBacking(other.backing, dir.backing));
       if (match) throw new Error(dir.label + " 与 " + match.label + " 目录重叠");
       dirs.push(dir);
     }

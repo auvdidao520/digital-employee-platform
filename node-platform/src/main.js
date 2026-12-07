@@ -30,13 +30,13 @@ async function readPassword() {
 
 async function run() {
   process.umask(0o077);
-  if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
   if (command === "check-vika-inventory") {
     const [inventory, ...extra] = args;
     if (!inventory || extra.length) throw new Error("用法：npm run vika:check-inventory -- <部署清单.json>");
-    console.log("inventory-consistent: " + checkVikaInventory(resolve(inventory)));
+    console.log("inventory-consistent: " + checkVikaInventory(inventory));
     return;
   }
+  if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
   if (command === "register-member") {
     const [owner, role, name, binding, ...extra] = args;
     if (!owner || !validUsername(owner) || !["leader", "employee"].includes(role) ||
