@@ -1,11 +1,13 @@
 name: Disposable two-Vika smoke test
 on:
-  push:
-    branches: [ci/dep-two-vika-smoke]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/dep-two-vika-smoke.yml', 'tools/dep-connector-poc/test/two-vika-smoke.mjs']
 permissions:
   contents: read
 jobs:
   two-real-daemons:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/dep-two-vika-smoke'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
