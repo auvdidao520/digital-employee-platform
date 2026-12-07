@@ -113,7 +113,7 @@ async function credentials(request) {
 }
 
 export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = [],
-  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false, leaderPlanAccess = [], memberKnowledgeAccess = [] } = {}) {
+  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false, artifactArchiveEnabled = false, leaderPlanAccess = [], memberKnowledgeAccess = [] } = {}) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
   const reservedTokens = [...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)];
   const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, reservedTokens);
@@ -624,6 +624,28 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return renderFollowups(response,principal,anchor,back,{...input,status,message});
   }
 
+  function taskArtifactListHref(anchor,back) {
+    const query=new URLSearchParams({anchor});
+    if(back)query.set(back.name,back.value);
+    return "/tasks/artifacts?"+query;
+  }
+
+  async function renderTaskArtifactArchive({request,response,principal}) {
+    const params=await readForm(request,4096);
+    const back=taskBackLink(params);
+    const anchor=dispatchRequestAnchor(params);
+    if (!artifactArchiveEnabled) throw new RequestError(404,"页面不存在");
+    let result;
+    try { result=await dispatch.archiveArtifacts(principal,anchor); }
+    catch(error) { console.error("保存交付文件副本失败",error);result="unavailable"; }
+    if (["archived","already-archived"].includes(result)) return redirect(response,taskArtifactListHref(anchor,back));
+    const info=result==="missing" ? [404,"交付文件不存在或不可访问。"] :
+      result==="limit" ? [409,"个人交付副本已到 25 MiB 上限，本次未保存。"] :
+      [503,"全部文件都通过核验后才会保存，本次未能确认。"];
+    return html(response,info[0],taskArtifactsPage(principal,anchor,
+      {state:result==="missing"?"missing":"unavailable"},back,taskDetailHref(anchor,back),{message:info[1]}));
+  }
+
   async function showTaskArtifacts({ response,principal,url }) {
     const params = new URLSearchParams(url.searchParams);
     const fileId=params.get("file");
@@ -647,7 +669,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       return;
     }
     const status=result.state==="ready" ? 200 : result.state==="missing" ? 404 : 503;
-    return html(response,status,taskArtifactsPage(principal,anchor,result,back,taskDetailHref(anchor,back)));
+    return html(response,status,taskArtifactsPage(principal,anchor,result,back,taskDetailHref(anchor,back),
+      {canArchive:artifactArchiveEnabled}));
   }
 
   async function submitTaskReview({ request, response, principal }) {
@@ -1097,6 +1120,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/artifacts", { query: true, GET: requireSession(showTaskArtifacts) }],
+    ["/tasks/artifacts/archive", { POST:requireSession(renderTaskArtifactArchive) }],
     ["/tasks/followups", { query: true, GET: requireSession(showWorkFollowups) }],
     ["/tasks/followups/action", { POST: requireSession(applyWorkFollowup) }],
     ["/tasks/stop", { query:true, GET:requireSession(({response,principal,url})=>

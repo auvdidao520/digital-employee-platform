@@ -1,3 +1,4 @@
+import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { observedTerminalState } from "./task-triage.js";
 import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachment.mjs";
 import { dispatchAnchor } from "./dispatch-anchors.js";
@@ -112,6 +113,18 @@ export function conversationDispatch(store, approvals) {
     });
   }
 
+  const archivesInProgress=new Map();
+  async function collectArchive(principal,intent,pinned,approval,report) {
+    const files=declaredArtifacts(report);
+    if (!files.length) return "missing";
+    const verified=await Promise.all(files.map(async file=>{
+      const result=await readVikaArtifacts(approval,intent.attemptKey,report,file.id);
+      return result.state==="ready" && result.name===file.name ? {...file,bytes:result.bytes} : null;
+    }));
+    if (verified.some(file=>file===null) || reportTarget(principal.spaceId,intent,pinned)!==approval) return "unavailable";
+    return store.saveDeliveryArchive(principal,intent.id,approval,verified);
+  }
+
   return {
     async nativeStop(spaceId,anchor,submit=false) {
       const intent=store.reservedDispatchForAnchor(spaceId,anchor);
@@ -162,9 +175,29 @@ export function conversationDispatch(store, approvals) {
       if (!mark || (mark!=="mismatch" && !taskId)) return state;
       return store.markWorkFollowup(spaceId,intent.id,seq,{...status,state:mark}) ? mark : "unconfirmed";
     },
+    async archiveArtifacts(principal,anchor) {
+      const {spaceId}=principal;
+      const intent=store.reservedDispatchForAnchor(spaceId,anchor);
+      if (!intent?.accepted) return "missing";
+      const previous=store.deliveryArchiveForSpace(spaceId,intent.id,null);
+      if (previous?.archived) return "already-archived";
+      const report=store.dispatchResultForSpace(spaceId,intent.id);
+      if (!report) return "missing";
+      const pinned=store.dispatchReportDestination(spaceId,intent.id);
+      const approval=reportTarget(spaceId,intent,pinned);
+      if (!approval) return "unavailable";
+      const key=intent.attemptKey;
+      if (archivesInProgress.has(key)) return archivesInProgress.get(key);
+      if (archivesInProgress.size>=4) return "busy";
+      const work=collectArchive(principal,intent,pinned,approval,report).finally(()=>archivesInProgress.delete(key));
+      archivesInProgress.set(key,work);
+      return work;
+    },
     async artifacts(spaceId, anchor, fileId) {
       const intent=store.reservedDispatchForAnchor(spaceId,anchor);
       if (!intent?.accepted) return {state:"missing"};
+      const saved=store.deliveryArchiveForSpace(spaceId,intent.id,fileId);
+      if (saved) return saved;
       const report=store.dispatchResultForSpace(spaceId,intent.id);
       if (!report) return {state:"missing"};
       const pinned=store.dispatchReportDestination(spaceId,intent.id);

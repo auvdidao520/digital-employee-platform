@@ -1,4 +1,5 @@
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
+import { deliveryArchiveCompleteLookup } from "./delivery-archive.js";
 import { positiveSafeInteger,validBindingKey } from "./vika-identifiers.js";
 import { dispatchPauseLookup } from "./member-dispatch-control.js";
 
@@ -18,12 +19,14 @@ export function memberBindingRotateStore(db,transaction,{ownerSpace,audit}) {
         OR EXISTS (SELECT 1 FROM dispatch_followups f WHERE f.intent_id=i.id AND f.state NOT IN ('result','ended')))
     LIMIT 1`);
   const publicationCandidates=db.prepare(`
-    SELECT r.summary,r.draft FROM dispatch_intents i JOIN dispatch_results r ON r.intent_id=i.id
+    SELECT i.id,r.summary,r.draft FROM dispatch_intents i JOIN dispatch_results r ON r.intent_id=i.id
     WHERE i.space_id=? AND i.member_id=? AND i.binding_generation=?
       AND (instr(r.summary,'[[dep-output:')>0 OR instr(r.draft,'[[dep-output:')>0)`);
+  const archived=deliveryArchiveCompleteLookup(db);
   function hasLivePublications(spaceId,memberId,generation) {
     for (const report of publicationCandidates.iterate(spaceId,memberId,generation)) {
-      if (declaredArtifacts(report).length) return true;
+      const files=declaredArtifacts(report);
+      if (files.length && !archived(report.id,files)) return true;
     }
     return false;
   }

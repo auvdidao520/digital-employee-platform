@@ -1,3 +1,4 @@
+import { deliveryArchiveMigration, deliveryArchiveStore } from "./delivery-archive.js";
 import { memberBindingRotateStore } from "./member-binding-rotate.js";
 import { memberDispatchControlMigration, memberDispatchControlStore } from "./member-dispatch-control.js";
 import { teamRoleProfileMigration, teamRoleProfileStore } from "./team-role-profile.js";
@@ -69,7 +70,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration, deliveryArchiveMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -231,6 +232,7 @@ export function openStore(filename) {
       ...leaderGoalStore(db, transaction),
       ...memberKnowledgeGrantStore(db, transaction),
       ...memberDispatchControlStore(db,transaction),
+      ...deliveryArchiveStore(db,transaction),
       ...memberBindingRotateStore(db,transaction,{ownerSpace,audit}),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       leaderSummaryForSpace: leaderSummaryStore(db, transaction),
