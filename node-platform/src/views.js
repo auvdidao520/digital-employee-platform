@@ -109,14 +109,18 @@ function quotaText(capacity) {
   return capacity?.quota == null ? "未设置员工上限" : `员工额度 ${capacity.used} / ${capacity.quota}`;
 }
 
-const teamMemberStatus = ({ dispatchEligible, role, bindingState, dispatchPaused }) => {
+const teamMemberStatus = ({ dispatchEligible, role, bindingState, dispatchPaused, leaderCapability }) => {
   if (role === "employee" && bindingState === "pending_verification" && dispatchPaused) {
     return ["已暂停派工", "tag-pending", "不会发送新工单或追问。已发任务、报告与历史记录保留。"];
   }
   if (dispatchEligible) return ["可派工", "tag-ready", "当前绑定已获派工授权。"];
   if (bindingState === "archived") return ["已归档", "tag-pending", "保留历史记录，不接受新的派工。"];
-  if (role === "leader") return ["领导协作待接入", "tag-pending", "当前派工入口只支持数字员工。"];
   if (!bindingState) return ["待绑定", "tag-wait", "登记 Vika 实例后才能验证。"];
+  if (role === "leader") {
+    if (leaderCapability==="plans") return ["已授权协作", "tag-ready", "领导可在批准后派工并浏览计划进展。"];
+    if (leaderCapability==="summary") return ["已授权汇总", "tag-ready", "领导可读取团队进展，尚未获得派工授权。"];
+    return ["待验证", "tag-wait", "仍可查看团队已有进度；领导工具未获授权。"];
+  }
   return ["待验证", "tag-wait", "需要宿主验证并批准当前实例。"];
 };
 

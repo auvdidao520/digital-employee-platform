@@ -66,8 +66,11 @@ test("leader UI preserves the shell through decision, denial, dispatch and retur
       const page=await ctx.newPage(), outsider=await other.newPage();
       const errors=[];
       page.on("pageerror",error=>errors.push(error));
-      assert.equal((await page.goto(base+"/team/leader")).status(),200);
+      assert.equal((await page.goto(base+"/team")).status(),200);
+      assert.match(await page.locator("main").innerText(),/已授权协作/);
       const before=await page.locator(".sidebar").boundingBox();
+      await page.getByRole("link",{name:"查看团队进度"}).click();
+      assert.equal(page.url(),base+"/team/leader");
       await page.getByRole("link",{name:"打开派工计划"}).click();
       const assertShell=async()=>{
         assert.deepEqual(await page.locator(".sidebar").boundingBox(),before,"sidebar differs at "+width);

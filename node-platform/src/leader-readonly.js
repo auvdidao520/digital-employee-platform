@@ -22,6 +22,13 @@ export function readLeaderAccess(filename) {
   } catch { throw new Error("领导工具授权需要独立凭据和有效的当前领导绑定"); }
 }
 
+export function leaderGrantMatches(store,grant) {
+  if (!grant) return false;
+  const current=store.leaderBindingForSpace(grant.spaceId);
+  return Boolean(current && current.memberId===grant.memberId && current.generation===grant.generation &&
+    current.bindingKey===grant.bindingKey);
+}
+
 export function createLeaderAuthorizer(store, grants, reservedTokens = []) {
   const usedByOtherServices = new Set(reservedTokens);
   if (grants.some(grant => usedByOtherServices.has(grant.token))) {
@@ -32,9 +39,7 @@ export function createLeaderAuthorizer(store, grants, reservedTokens = []) {
     const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
     const grant = bearer.test(token) ? byToken.get(tokenDigest(token)) : null;
     if (!grant) return { status:401 };
-    const current = store.leaderBindingForSpace(grant.spaceId);
-    if (!current || current.memberId !== grant.memberId || current.generation !== grant.generation ||
-        current.bindingKey !== grant.bindingKey) return { status:403 };
+    if (!leaderGrantMatches(store,grant)) return { status:403 };
     return { status:200, spaceId:grant.spaceId };
   };
 }

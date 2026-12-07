@@ -6,7 +6,7 @@ import { historyFilters, historyHref, historyQuery } from "./conversation-histor
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
 import { createMemberKnowledge } from "./member-knowledge.js";
-import { createLeaderAuthorizer, createLeaderReadOnly } from "./leader-readonly.js";
+import { createLeaderAuthorizer, createLeaderReadOnly, leaderGrantMatches } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
 import { publishedKnowledgeReads } from "./published-knowledge.js";
 import { knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
@@ -119,10 +119,11 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, reservedTokens);
   const authorizeLeaderPlan = createLeaderAuthorizer(store, leaderPlanAccess, [...reservedTokens, ...leaderAccess.map(row => row.token)]);
   const planGrants = new Map(leaderPlanAccess.map(row => [row.spaceId, row]));
-  const plansEnabled = spaceId => {
-    const grant = planGrants.get(spaceId);
-    return grant !== undefined && authorizeLeaderPlan("Bearer " + grant.token).status === 200;
-  };
+  const readGrants = new Map(leaderAccess.map(row => [row.spaceId,row]));
+  const plansEnabled = spaceId => leaderGrantMatches(store,planGrants.get(spaceId));
+  function leaderCapability(spaceId) {
+    return plansEnabled(spaceId) ? "plans" : leaderGrantMatches(store,readGrants.get(spaceId)) ? "summary" : null;
+  }
   const approvedEmployees = spaceId => dispatch.employees(spaceId).flatMap(({ memberId }) => {
     const approval = dispatch.scheduleTarget(spaceId, memberId);
     return approval ? [approval] : [];
@@ -198,7 +199,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
 
   function teamRoster(spaceId) {
     const eligible = new Set(dispatch.employees(spaceId).map(employee => employee.memberId));
-    return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id) }));
+    return store.membersForSpace(spaceId).map(member => ({ ...member, dispatchEligible: eligible.has(member.id),
+      leaderCapability:member.role==="leader" ? leaderCapability(spaceId) : null }));
   }
 
   function teamData(spaceId,principal) {
