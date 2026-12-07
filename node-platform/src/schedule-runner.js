@@ -11,8 +11,10 @@ export function createScheduleRunner(store, dispatch, { clock = Date.now, log = 
         memberId:claim.memberId,requestId:claim.requestId,instruction:claim.instruction
       },claim);
     } catch (error) {
-      log.error("定时派工暂时无法核实",error);
-      result={state:"unconfirmed"};
+      // No terminal result is known. A pre-reservation database failure and a
+      // post-send crash both recover from this lease with the original key.
+      log.error("定时派工暂时无法保存，租约到期后恢复原请求",error);
+      return true;
     }
     const anchor = validDispatchAnchor(result.anchor) ? result.anchor : null;
     const state = result.state === "accepted" && !anchor ? "unconfirmed" : {

@@ -86,9 +86,21 @@ test("scheduled UI isolates accounts and recorded execution uses the authorized 
   const [a,b]=[1,2].map(n=>seed(store,n,listener.address().port));
   bridgeBinding=a.approval.expectedBinding;
   const approvals=[a.approval,b.approval];
-  const dispatch=conversationDispatch(store,approvals);
+  let failReservation=false;
+  const retryKeys=[];
+  const dispatch=conversationDispatch({ ...store,
+    recordDispatchIntent(...params) {
+      retryKeys.push(params[1].requestId);
+      if (failReservation) {
+        failReservation=false;
+        throw new Error("fixture dispatch reservation failure before bridge call");
+      }
+      return store.recordDispatchIntent(...params);
+    }
+  },approvals);
   let now=before;
-  const runner=createScheduleRunner(store,dispatch,{clock:()=>now});
+  const errors=[];
+  const runner=createScheduleRunner(store,dispatch,{clock:()=>now,log:{error:(...args)=>errors.push(args)}});
   const sessionDigests=new Map([a,b].map(x=>[tokenDigest(x.session),x.principal]));
   const website=createPlatformServer({...store,principalForSession:digest=>sessionDigests.get(digest)},approvals,null,[],{
     dispatch,schedulesEnabled:true,scheduleClock:()=>now
@@ -120,8 +132,17 @@ test("scheduled UI isolates accounts and recorded execution uses the authorized 
   assert.equal((await http(path,a,{...input,id:"1",time:"09:01"})).status,303);
   assert.equal((await http(path+"/pause",a,{id:"1",operation:"resume"})).status,303);
   now+=60_000;
+  failReservation=true;
   const race=await Promise.all([runner.step(),runner.step(),runner.step()]);
   assert.deepEqual(race,[true,true,true]);
+  assert.equal(errors.length,1);
+  assert.equal(sent.length,0);
+  assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"triggered");
+  assert.equal(await runner.step(),false);
+  now+=30_001;
+  assert.equal(await runner.step(),true);
+  assert.equal(retryKeys.length,2);
+  assert.equal(retryKeys[0],retryKeys[1]);
   assert.equal(sent.length,1);
   assert.equal(sent[0].text,input.instruction);
   assert.equal(await runner.step(),false);
