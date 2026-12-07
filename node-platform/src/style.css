@@ -68,6 +68,12 @@ h1, h2, p { margin: 0; overflow-wrap: anywhere; }
 .theme-choice:hover span { background: var(--line-soft); }
 .theme-choice input:checked + span { color: var(--accent-text); background: var(--accent-soft); font-weight: 650; }
 .theme-choice input:focus-visible + span { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .theme-choice input:checked + span::after {
+    content: ""; position: absolute; inset: 2px; border: 2px solid Highlight; border-radius: 7px; pointer-events: none;
+  }
+  .theme-choice input:focus-visible + span { outline-color: CanvasText; outline-offset: 1px; }
+}
 .login-wrap .theme-control { margin-top: 18px; }
 .content { max-width: 1240px; padding: 22px 30px 34px; }
 .panel { border: 1px solid var(--line-soft); border-radius: var(--panel-radius); background: var(--surface); box-shadow: var(--shadow); padding: 22px; }
