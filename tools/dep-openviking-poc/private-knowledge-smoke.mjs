@@ -132,7 +132,7 @@ try{
   const managed="import-"+randomUUID()+".txt";
   const bodyA="new synthetic import A "+randomUUID();
   const bodyB="new synthetic import B "+randomUUID();
-  const targetA=knowledge.targetForSpace(1), targetB=knowledge.targetForSpace(2);
+  const targetA=knowledge.bindingForSpace(1).target, targetB=knowledge.bindingForSpace(2).target;
   assert.equal((await knowledge.write(2,managed,bodyB,targetA)).state,"denied");
   failEmbedding=true;
   assert.equal((await knowledge.write(1,managed,bodyA,targetA)).state,"unavailable");
@@ -142,6 +142,17 @@ try{
   assert.equal((await knowledge.read(1,managed)).body,bodyA);
   assert.equal((await knowledge.read(2,managed)).body,bodyB);
   console.log("OpenViking import: denied wrong target; embedding failure not reported as success; retry and same-name private reads verify the exact bytes.");
+  const rotatedKey=success(await request("/api/v1/admin/accounts/dep_fixture/users/alice/key",rootKey,{}),
+    "rotate Alice fixture key").user_key;
+  assert.notEqual(rotatedKey,a);
+  const rotated=createPrivateKnowledge({port,spaces:[
+    {spaceId:1,account:"dep_fixture",user:"alice",apiKey:rotatedKey,allowImport:true}
+  ]});
+  assert.equal(rotated.bindingForSpace(1).scope,knowledge.bindingForSpace(1).scope);
+  assert.notEqual(rotated.bindingForSpace(1).target,targetA);
+  assert.equal((await rotated.read(1,managed)).body,bodyA);
+  assert.equal((await rotated.write(1,managed,bodyA,targetA)).state,"denied");
+  console.log("OpenViking key rotation: new key reads the same indexed file, but cannot replay an old ticket binding.");
   const anonymous=await read(undefined,explicit);
   assert.ok([401,403].includes(anonymous.status),"server is not in unauthenticated mode");
   console.log("OpenViking private-resource smoke: distinct same-account user keys, same relative URI private content, direct unauthorized explicit read rejected.");

@@ -73,20 +73,24 @@ export function createPrivateKnowledge(access) {
     return operation(prefix, row.apiKey);
   }
 
-  function targetForSpace(spaceId) {
+  function bindingForSpace(spaceId) {
     const row = spaces.get(spaceId);
-    return row ? createHash("sha256").update(JSON.stringify([access.port, row.account, row.user, row.apiKey])).digest("hex") : null;
+    if (!row) return null;
+    const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const scope = hash([access.port, row.account, row.user]);
+    return { scope, target: hash([scope, row.apiKey]) };
   }
   return {
-    targetForSpace,
+    bindingForSpace,
     mayImport: spaceId => spaces.get(spaceId)?.allowImport === true,
     write(spaceId, name, body, expectedTarget) {
-      if (!spaces.get(spaceId)?.allowImport || !validKnowledgeFile(name) || targetForSpace(spaceId) !== expectedTarget) {
+      if (!spaces.get(spaceId)?.allowImport || !validKnowledgeFile(name) || bindingForSpace(spaceId)?.target !== expectedTarget) {
         return Promise.resolve({ state: "denied" });
       }
       return scoped(spaceId, async (prefix, key) => {
         const uri = prefix + "/" + name;
         const result = await call("/api/v1/content/write", key, { uri, content: body, mode: "replace", wait: true }, 12_000);
+        if (result.status === undefined) return { state: "uncertain" };
         const receipt = result.value?.result;
         return { state: result.status === 200 && result.value?.status === "ok" && receipt?.uri === uri &&
           receipt.content_updated === true && receipt.vector_status === "complete" ? "indexed" : "unavailable" };

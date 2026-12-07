@@ -389,10 +389,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }
     const data = await knowledge.list(principal.spaceId, query);
     if (data.state === "ready") {
-      const target = knowledge.targetForSpace(principal.spaceId);
+      const scope = knowledge.bindingForSpace(principal.spaceId)?.scope;
       data.files = data.files.flatMap(file => {
         if (!isManagedKnowledgeImport(file.name)) return [file];
-        const title = store.publishedKnowledgeTitle(principal.spaceId, file.name, target);
+        const title = store.publishedKnowledgeTitle(principal.spaceId, file.name, scope);
         return title ? [{ ...file, title }] : [];
       });
     }
@@ -407,7 +407,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }
     let title = name;
     if (isManagedKnowledgeImport(name)) {
-      title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.targetForSpace(principal.spaceId));
+      title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.bindingForSpace(principal.spaceId)?.scope);
       if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
     }
     const data = await knowledge.read(principal.spaceId, name);
@@ -417,7 +417,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
 
   function importPermission(spaceId) {
     if (!knowledge.mayImport(spaceId)) return null;
-    return knowledge.targetForSpace(spaceId);
+    return knowledge.bindingForSpace(spaceId);
   }
 
   function importPage(response, principal, ticket = null, status = 200, message = "") {
@@ -431,8 +431,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   }
 
   async function completeImport(spaceId, target, ticket, attempt) {
-    const result = await knowledge.write(spaceId, attempt.file, attempt.body, target);
-    store.finishKnowledgeImport(spaceId, ticket, attempt.lease, result.state === "indexed" ? "indexed" : "failed");
+    const result = await knowledge.write(spaceId, attempt.file, attempt.body, target.target);
+    store.finishKnowledgeImport(spaceId, ticket, attempt.lease, result.state === "indexed" || result.state === "uncertain" ? result.state : "failed");
   }
 
   async function submitKnowledgeImport({ request, response, principal, url }) {
@@ -461,7 +461,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const form = await readForm(request, 1024);
     const ticket = form?.get("ticket");
     if (form?.size !== 1 || !knowledgeImportTicketPattern.test(ticket)) return importPage(response, principal, null, 400, "无效的导入记录。");
-    const attempt = store.retryKnowledgeImport(spaceId, ticket, Date.now(), target);
+    const attempt = store.retryKnowledgeImport(spaceId, ticket, Date.now(), target.target);
     if (attempt) await completeImport(spaceId, target, ticket, attempt);
     return redirect(response, "/knowledge/import?ticket=" + ticket);
   }

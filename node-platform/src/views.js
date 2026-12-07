@@ -219,16 +219,16 @@ export function knowledgeFilePage(principal, name, data) {
   </section>`);
 }
 
-const knowledgeStates = { processing: "处理中", failed: "导入未确认，可重试", indexed: "已导入并建索引" };
+const knowledgeStates = { processing: "处理中", failed: "导入未确认，可重试", uncertain: "上游未确认，可能仍在处理", indexed: "已导入并建索引" };
 
 export function knowledgeImportPage(principal, data) {
   const { denied, missing, ticket, entry, recent, nextTicket, message } = data;
   const statePanel = entry ? `<h2>${escape(entry.title)}</h2><p>${knowledgeStates[entry.state]}</p>
-    ${entry.state === "failed" ? `<form method="post" action="/knowledge/import/retry">
+    ${entry.mayRetry ? `<form method="post" action="/knowledge/import/retry">
       <input type="hidden" name="ticket" value="${escape(ticket)}">
       <button class="btn" type="submit">重试本次文件</button></form>` : ""}
     ${entry.state === "indexed" ? `<a class="conversation-link" href="/knowledge/detail?file=${encodeURIComponent(entry.file)}">预览已导入资料</a>` : ""}
-    ${entry.state === "processing" ? `<a href="/knowledge/import?ticket=${escape(ticket)}">刷新导入状态</a>` : ""}` : "";
+    ${entry.state === "processing" || (entry.state === "uncertain" && !entry.mayRetry) ? `<a href="/knowledge/import?ticket=${escape(ticket)}">刷新导入状态</a>` : ""}` : "";
   const content = denied ? '<p role="alert">当前账号没有资料导入权限。</p>'
     : missing ? '<p>导入记录不存在或不可访问。</p>' : `
     ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}

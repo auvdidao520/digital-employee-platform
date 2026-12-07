@@ -19,8 +19,9 @@ test("import tickets are scoped, immutable and independently retryable after fai
   const dir = await mkdtemp(join(tmpdir(),"dep-import-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file = join(dir,"data.sqlite");
-  const proofA = "authorization fingerprint for A";
-  const proofB = "authorization fingerprint for B";
+  const proofA = { scope: "space A", target: "authorization fingerprint for A" };
+  const proofB = { scope: "space B", target: "authorization fingerprint for B" };
+  const rotated = { ...proofA, target: "rotated authorization fingerprint for A" };
   const upload = parseKnowledgeImport("same.md",Buffer.from("a text"));
   const ticket = randomUUID();
   let store = openStore(file);
@@ -34,26 +35,36 @@ test("import tickets are scoped, immutable and independently retryable after fai
     assert.notEqual(a.file,b.file);
     assert.deepEqual(store.beginKnowledgeImport(1,ticket,upload,3,proofA),{state:"saved"});
     assert.deepEqual(store.beginKnowledgeImport(1,ticket,{...upload,body:"changed"},3,proofA),{state:"conflict"});
-    assert.equal(store.retryKnowledgeImport(1,ticket,4,proofA),null);
-    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofA),null);
+    assert.equal(store.retryKnowledgeImport(1,ticket,4,proofA.target),null);
+    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofA.scope),null);
     assert.equal(store.finishKnowledgeImport(2,ticket,a.lease,"indexed"),false);
     assert.equal(store.finishKnowledgeImport(2,ticket,b.lease,"failed"),true);
   } finally { store.close(); }
   store = openStore(file);
   try {
     const stale = 30_002;
-    assert.equal(store.knowledgeImportForSpace(1,ticket,stale,proofA).state,"failed");
-    assert.equal(store.retryKnowledgeImport(1,ticket,stale,proofB),null);
-    const retry = store.retryKnowledgeImport(1,ticket,stale,proofA);
+    assert.equal(store.knowledgeImportForSpace(1,ticket,stale,proofA).state,"uncertain");
+    assert.equal(store.retryKnowledgeImport(1,ticket,stale,proofB.target),null);
+    const retry = store.retryKnowledgeImport(1,ticket,stale,proofA.target);
     assert.equal(retry.file,a.file);
     assert.equal(retry.body,a.body);
     assert.equal(store.finishKnowledgeImport(1,ticket,a.lease,"indexed"),false);
     assert.equal(store.finishKnowledgeImport(1,ticket,retry.lease,"indexed"),true);
-    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofA),"same.md");
-    assert.equal(store.publishedKnowledgeTitle(2,a.file,proofA),null);
-    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofB),null);
+    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofA.scope),"same.md");
+    assert.equal(store.knowledgeImportForSpace(1,ticket,stale,rotated).state,"indexed");
+    assert.equal(store.knowledgeImportsForSpace(1,stale,rotated).length,1);
+    assert.equal(store.publishedKnowledgeTitle(2,a.file,proofA.scope),null);
+    const interrupted = randomUUID();
+    const late = store.beginKnowledgeImport(1,interrupted,upload,stale,proofA);
+    assert.equal(store.finishKnowledgeImport(1,interrupted,late.lease,"uncertain"),true);
+    assert.equal(store.knowledgeImportForSpace(1,interrupted,stale + 1,proofA).mayRetry,false);
+    assert.equal(store.retryKnowledgeImport(1,interrupted,stale + 1,proofA.target),null);
+    assert.equal(store.knowledgeImportForSpace(1,interrupted,stale + 30_000,proofA).mayRetry,true);
+    assert.equal(store.retryKnowledgeImport(1,interrupted,stale + 30_000,rotated.target),null);
+    assert.equal(store.retryKnowledgeImport(1,interrupted,stale + 30_000,proofA.target).file,late.file);
+    assert.equal(store.publishedKnowledgeTitle(1,a.file,proofB.scope),null);
     assert.equal(store.knowledgeImportsForSpace(2,stale,proofB)[0].state,"failed");
-    assert.equal(store.retryKnowledgeImport(1,ticket,stale,proofA),null);
+    assert.equal(store.retryKnowledgeImport(1,ticket,stale,proofA.target),null);
   } finally { store.close(); }
 });
 
