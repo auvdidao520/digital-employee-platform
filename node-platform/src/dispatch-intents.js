@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dispatchPauseLookup } from "./member-dispatch-control.js";
 import { dispatchAnchor, insertDispatchAnchorStatement } from "./dispatch-anchors.js";
 import { serializeVikaOrder } from "./vika-submit-order.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
@@ -68,6 +69,7 @@ export function dispatchIntentStore(db, transaction) {
     WHERE m.space_id = ? AND m.role = ? AND b.state = 'pending_verification'
     ORDER BY m.id
   `);
+  const paused=dispatchPauseLookup(db);
   const destination = db.prepare(`
     SELECT d.bridge_port AS port, d.bridge_binding AS binding, a.bridge_binding AS accepted
     FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
@@ -97,6 +99,7 @@ export function dispatchIntentStore(db, transaction) {
   `);
   return {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId, "employee"),
+    isDispatchPaused:paused,
     leaderBindingForSpace: spaceId => bindings.get(spaceId, "leader") ?? null,
     reservedDispatchForAnchor(spaceId, anchor) {
       const record = reservedByAnchor.get(spaceId, anchor);
@@ -120,7 +123,8 @@ export function dispatchIntentStore(db, transaction) {
       return transaction(() => {
         if (approval && (approval.spaceId !== spaceId || approval.memberId !== memberId ||
             !bindings.all(spaceId, "employee").some(row => row.memberId === memberId &&
-              row.generation === approval.generation && row.bindingKey === approval.bindingKey))) {
+              row.generation === approval.generation && row.bindingKey === approval.bindingKey) ||
+            paused(spaceId,memberId,approval.generation))) {
           return { state: "target-unavailable" };
         }
         const previous = byRequest.get(spaceId, requestId);

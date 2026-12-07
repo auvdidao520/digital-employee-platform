@@ -1,3 +1,4 @@
+import { memberDispatchControlMigration, memberDispatchControlStore } from "./member-dispatch-control.js";
 import { teamRoleProfileMigration, teamRoleProfileStore } from "./team-role-profile.js";
 import { leaderGoalsMigration, leaderGoalStore } from "./leader-goal-store.js";
 import { memberKnowledgeMigration, memberKnowledgeGrantStore } from "./member-knowledge-grants.js";
@@ -67,7 +68,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -192,11 +193,15 @@ export function openStore(filename) {
       VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
-      SELECT m.id, m.role, m.name, (
-        SELECT b.state FROM vika_bindings b WHERE b.member_id = m.id
-        ORDER BY b.state = 'archived', b.generation DESC LIMIT 1
-      ) AS bindingState
-      FROM team_members m WHERE m.space_id = ?
+      SELECT m.id,m.role,m.name,b.state AS bindingState,b.generation AS bindingGeneration,
+        p.member_id IS NOT NULL AS dispatchPaused
+      FROM team_members m
+      LEFT JOIN vika_bindings b ON b.member_id=m.id AND b.generation=(
+        SELECT b2.generation FROM vika_bindings b2 WHERE b2.member_id=m.id
+        ORDER BY b2.state='archived',b2.generation DESC LIMIT 1
+      )
+      LEFT JOIN member_dispatch_pauses p ON p.space_id=m.space_id AND p.member_id=m.id AND p.generation=b.generation
+      WHERE m.space_id=?
       ORDER BY m.role = 'leader' DESC, m.id
     `);
     const findPrincipal = db.prepare(`
@@ -224,6 +229,7 @@ export function openStore(filename) {
       ...workFollowupsStore(db, transaction),
       ...leaderGoalStore(db, transaction),
       ...memberKnowledgeGrantStore(db, transaction),
+      ...memberDispatchControlStore(db,transaction),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       leaderSummaryForSpace: leaderSummaryStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),

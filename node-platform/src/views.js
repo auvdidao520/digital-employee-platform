@@ -109,7 +109,10 @@ function quotaText(capacity) {
   return capacity?.quota == null ? "未设置员工上限" : `员工额度 ${capacity.used} / ${capacity.quota}`;
 }
 
-const teamMemberStatus = ({ dispatchEligible, role, bindingState }) => {
+const teamMemberStatus = ({ dispatchEligible, role, bindingState, dispatchPaused }) => {
+  if (role === "employee" && bindingState === "pending_verification" && dispatchPaused) {
+    return ["已暂停派工", "tag-pending", "不会发送新工单或追问。已发任务、报告与历史记录保留。"];
+  }
   if (dispatchEligible) return ["可派工", "tag-ready", "当前绑定已获派工授权。"];
   if (bindingState === "archived") return ["已归档", "tag-pending", "保留历史记录，不接受新的派工。"];
   if (role === "leader") return ["领导协作待接入", "tag-pending", "当前派工入口只支持数字员工。"];
@@ -129,7 +132,7 @@ export function recordExportPage(principal, error = "") {
   </section>`);
 }
 
-export function teamPage(principal, data) {
+export function teamPage(principal, data, error = "") {
   if (!data) return workspacePage(principal, "/team", "我的团队",
     '<section class="panel"><p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p></section>');
   const { members, capacity, canReview, profile } = data;
@@ -144,9 +147,15 @@ export function teamPage(principal, data) {
         <p class="list-note">${explanation}</p>
         ${member.role === "leader" ? '<a class="conversation-link" href="/team/leader">查看团队进度</a>' : ""}
         ${member.dispatchEligible ? `<a class="conversation-link" href="/conversations?employee=${member.id}" aria-label="向${escape(member.name)}发起派工">发起派工</a>` : ""}
+        ${member.role==="employee" && member.bindingState==="pending_verification" ? `<form method="post" action="/team/availability">
+          <input type="hidden" name="member" value="${member.id}"><input type="hidden" name="generation" value="${member.bindingGeneration}">
+          <button class="mini" name="action" value="${member.dispatchPaused ? "resume" : "pause"}" type="submit">
+            ${member.dispatchPaused ? "恢复接收新工单" : "暂停接收新工单"}</button>
+        </form>` : ""}
       </li>`;
     }).join("")}</ul>` : '<section class="panel"><p class="empty-state">你的团队还没有成员。实例登记后会在这里显示。</p></section>';
   return workspacePage(principal, "/team", "我的团队", `<section class="panel">
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
     <div class="panel-header"><h2>员工名额</h2><a class="conversation-link" href="/team/expansion">增员申请</a></div>
     <p class="list-note">${quotaText(capacity)}，数字领导不计入。</p>
     ${profile ? `<p>团队模板：<strong>${escape(profile.label)}</strong> · ${profile.manualQuota ? "账号独立额度" : "模板默认额度"}</p>` : ""}
@@ -525,6 +534,7 @@ function followupFields(anchor,back,operation) {
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
+      ${data.newWorkPaused ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' : ""}
       ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
         <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
@@ -536,11 +546,11 @@ ${escape(item.draft)}</pre></details>` : ""}
           `<form method="post" action="/tasks/followups/action">
             ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
             <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
-        ${data.available && item.state==="reserved" ? `<form method="post" action="/tasks/followups/action">
+        ${data.available && !data.newWorkPaused && item.state==="reserved" ? `<form method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && (!data.rows.length || data.rows[0].state==="result") ?
+      ${data.available && !data.newWorkPaused && (!data.rows.length || data.rows[0].state==="result") ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
