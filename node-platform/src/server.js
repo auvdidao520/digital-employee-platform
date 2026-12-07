@@ -1,4 +1,4 @@
-import { parseEvidenceEmployee } from "./employee-evidence.js";
+import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
 import { createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
@@ -530,7 +530,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     try { data = store.employeeEvidenceForSpace(principal.spaceId, id); }
     catch (error) {
       console.error("员工证据查询失败", error);
-      return html(response, 503, employeeEvidencePage(principal, null, "暂时无法读取，请稍后重新打开。"));
+      return html(response, 503, employeeEvidencePage(principal, null, "暂时无法读取，请稍后重新打开。", evidenceFilterHref(String(id ?? "all"))));
     }
     return html(response, data ? 200 : 404,
       employeeEvidencePage(principal, data, data ? "" : "员工不存在或不可访问。"));

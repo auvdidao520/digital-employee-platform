@@ -148,7 +148,7 @@ export function teamPage(principal, data) {
 </section>${contents}`);
 }
 
-export function employeeEvidencePage(principal, data, error) {
+export function employeeEvidencePage(principal, data, error, retryHref = evidenceFilterHref("all")) {
   const status = { accepted: "已验收", returned: "已退回" };
   const section = data ? `<form method="get" action="/team/evidence" class="dispatch-compose">
     <div class="field"><label for="evidence-employee">按员工筛选</label>
@@ -164,12 +164,12 @@ export function employeeEvidencePage(principal, data, error) {
       <div><dt>已记录报告</dt><dd>${row.reports}</dd></div>
       <div><dt>已验收</dt><dd>${row.approved}</dd></div>
       <div><dt>已退回</dt><dd>${row.returned}</dd></div></dl>` : '<p>暂无可核对的派工证据。</p>'}</li>`).join("")}</ul>` : "<p>暂无数字员工。</p>"}
-  <h2>最近报告样本</h2>
+  <h2>近期派工中已记录报告的样本</h2>
   ${data.samples.length ? `<ul class="conversation-entries">${data.samples.map(item => `<li>
     <a href="/tasks/detail?${escape(new URLSearchParams({ anchor: item.anchor, evidenceEmployee:String(data.employee ?? "all") }).toString())}">
       <strong>${escape(item.title)}</strong><span>${escape(item.name)} · ${status[item.decision] ?? "未验收"}</span></a></li>`).join("")}</ul>`
     : '<p class="empty-state">暂无已记录的报告样本。</p>'}` : `<p class="error" role="alert">${escape(error)}</p>
-      <a class="conversation-link" href="/team/evidence">重新打开员工证据</a>`;
+      <a class="conversation-link" href="${escape(retryHref)}">重新打开员工证据</a>`;
   return workspacePage(principal, "/team", "员工交付证据", `<section class="panel">${section}
     <p><a class="conversation-link" href="/team">返回我的团队</a></p></section>`);
 }

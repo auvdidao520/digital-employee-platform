@@ -1397,6 +1397,7 @@ test("员工交付证据只统计本空间的接收、可信报告及人工判�
   assert.match(allA,/甲员工.*已接收.*<dd>2<\/dd>.*已记录报告.*<dd>1<\/dd>.*已退回.*<dd>1<\/dd>/s);
   assert.match(allA,/未有证据员工.*暂无可核对的派工证据/s);
   assert.match(allA,/甲方样本.*已退回/s);
+  assert.match(allA,/近期派工中已记录报告的样本/);
   assert.doesNotMatch(allA,/乙方|私有正文|未接收草稿|有回执无报告/);
   const filtered=await (await app.http(board+"?employee=1",{cookie:a})).text();
   assert.match(filtered,/value="1" selected/);
