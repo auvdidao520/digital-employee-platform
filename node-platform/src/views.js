@@ -139,20 +139,21 @@ function retryDispatchForm(anchor) {
   </form>`;
 }
 
-function dispatchComposer({ employees, requestId, memberId, instruction = "", error, retryAnchor, locked }) {
+function dispatchComposer({ employees, requestId, memberId, instruction = "", error, retryAnchor, locked, attachmentName }) {
   if (!employees.length && !error) return '<p class="empty-state">当前没有经宿主批准的派工员工。</p>';
   const notice = error ? `<p class="error" role="alert">${escape(error)}</p>` : "";
   if (locked) return `<section class="dispatch-compose">
-    <h2>文本派工</h2>
+    <h2>派工</h2>
     ${notice}
     ${instruction ? `<div class="field"><label for="dispatch-text">派工文本</label>
       <textarea id="dispatch-text" rows="4" readonly>\n${escape(instruction)}</textarea></div>` : ""}
+    ${attachmentName ? `<p>原附件：${escape(attachmentName)}</p>` : ""}
     ${retryAnchor ? retryDispatchForm(retryAnchor) : '<a class="conversation-link" href="/conversations">返回会话</a>'}
   </section>`;
 
   return `
   <form class="dispatch-compose" method="post" action="/conversations">
-    <h2>文本派工</h2>
+    <h2>派工</h2>
     ${notice}
     <input type="hidden" name="requestId" value="${escape(requestId)}">
     <div class="field"><label for="dispatch-member">负责员工</label>
@@ -162,15 +163,23 @@ function dispatchComposer({ employees, requestId, memberId, instruction = "", er
       </select></div>
     <div class="field"><label for="dispatch-text">派工文本</label>
       <textarea id="dispatch-text" name="instruction" rows="4" maxlength="6000" required>\n${escape(instruction)}</textarea></div>
-    ${employees.length ? '<button class="btn" type="submit">提交派工</button>' : ""}
+    ${employees.length ? `<div class="dispatch-attachment" hidden>
+      <button class="btn" type="button" data-pick-file>＋ 添加附件</button>
+      <input type="file" accept=".txt,text/plain" aria-label="选择 .txt 附件" hidden>
+      <button class="btn" type="button" data-remove-file hidden>移除附件</button>
+      <p data-file-status role="status">支持一个 .txt 文件，最多 4 KiB。</p>
+    </div>
+    <button class="btn" type="submit">提交派工</button>
+    <script src="/conversation-attachment.js" defer></script>` : ""}
   </form>`;
 }
 
-function dispatchDetails({ title, assignee, accepted, hasReport }) {
+function dispatchDetails({ title, assignee, accepted, hasReport, attachmentName }) {
   return `<h2>${escape(title)}</h2>
     <dl>
       <div><dt>负责员工</dt><dd>${escape(assignee)}</dd></div>
       <div><dt>派工状态</dt><dd>${accepted ? "实例已接收" : "接收未确认"}</dd></div>
+      ${attachmentName ? `<div><dt>附件</dt><dd>${escape(attachmentName)}</dd></div>` : ""}
       <div><dt>逐轮报告</dt><dd>${hasReport ? "平台已记录报告" : "暂无已记录报告"}</dd></div>
     </dl>`;
 }
