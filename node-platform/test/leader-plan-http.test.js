@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { openStore } from "../src/store.js";
+import { createPlatformServer } from "../src/server.js";
+import { tokenDigest, sessionCookieName } from "../src/auth.js";
+
+test("leader draft, owner approval and dependent execution keep exact scope and original work order", async t => {
+  const store = openStore(":memory:");
+  t.after(() => store.close());
+  const token = () => randomBytes(32).toString("base64url");
+  const owners = ["alpha","bravo"].map((username,i) => {
+    assert.ok(store.createAccount(username,username,{salt:randomBytes(16),hash:randomBytes(64)}));
+    return {username,displayName:username,accountId:i+1,spaceId:i+1,session:token()};
+  });
+  for (const [username,role,name,key] of [
+    ["alpha","leader","Leader A","leader-a"],["alpha","employee","First A","worker-a"],
+    ["bravo","leader","Leader B","leader-b"],["bravo","employee","Private B","worker-b"],
+    ["alpha","employee","Second A","worker-a2"]
+  ]) assert.ok(store.registerMember(username,role,name,key));
+  const ledgers = new Map(), sent = [];
+  const bridge = createServer(async (req,res) => {
+    const binding = req.headers["x-dep-binding"];
+    assert.equal(req.url,"/work-orders");
+    assert.ok(ledgers.has(binding));
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const payload = JSON.parse(data);
+    sent.push({ binding,key:payload.key,instruction:payload.text });
+    if (sent.length === 1) return res.writeHead(503).end();
+    res.writeHead(202,{"Content-Type":"application/json"}).end(JSON.stringify({key:payload.key,binding,queued:true}));
+  });
+  await once(bridge.listen(0,"127.0.0.1"),"listening");
+  t.after(() => new Promise(resolve => bridge.close(resolve)));
+  const approvals = [[1,2,"worker-a"],[2,4,"worker-b"],[1,5,"worker-a2"]].map(([spaceId,memberId,bindingKey]) => {
+    const expectedBinding = randomUUID();
+    ledgers.set(expectedBinding,memberId);
+    return {spaceId,memberId,bindingKey,generation:1,port:bridge.address().port,token:token(),expectedBinding};
+  });
+  const [left,right] = owners;
+  const sessions = new Map(owners.map(owner => [tokenDigest(owner.session),owner]));
+  const [planA,planB] = [[1,1,"leader-a"],[2,3,"leader-b"]].map(([spaceId,memberId,bindingKey]) =>
+    ({spaceId,memberId,bindingKey,generation:1,token:token()}));
+  const readOnly = {...planA,token:token()};
+  let allowA = true;
+  const app = { ...store, principalForSession:digest=>sessions.get(digest),
+    leaderBindingForSpace:id=>id===1 && !allowA ? null : store.leaderBindingForSpace(id) };
+  assert.throws(() => createPlatformServer(app,approvals,null,[readOnly],{leaderPlanAccess:[readOnly]}), /单独令牌/);
+  const server = createPlatformServer(app,approvals,null,[readOnly],{leaderPlanAccess:[planA,planB]});
+  await once(server.listen(0,"127.0.0.1"),"listening");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port, base = "http://127.0.0.1:"+port;
+  const plans="/team/leader/plans", api="/api/leader/plans";
+  function browser(path, owner=left, body, origin=base) {
+    return fetch(base+path,{redirect:"manual",method:body?"POST":"GET",
+      headers:{Cookie:sessionCookieName(port)+"="+owner.session,...(body?{Origin:origin}:{})},
+      body:body?new URLSearchParams(body):undefined});
+  }
+  function tools(path, grant, body, origin=base) {
+    return fetch(base+path,{method:body?"POST":"GET",headers:{
+      ...(grant?{Authorization:"Bearer "+grant.token}:{}),...(body?{Origin:origin,"Content-Type":"application/json"}:{})
+    },body:body?JSON.stringify(body):undefined});
+  }
+  assert.match(await (await browser("/team/leader")).text(),/打开派工计划/);
+  const newGoal = await browser(plans,left,{title:"Owner-only plan <safe>",budget:"2"});
+  assert.equal(newGoal.status,303);
+  const detail=newGoal.headers.get("location"), id=new URL(detail,base).searchParams.get("id");
+  assert.doesNotMatch(await (await browser(detail)).text(),/<safe>/);
+  assert.equal((await browser(detail,right)).status,404);
+  const steps = [
+    {id:"proof",employee:2,text:"Gather fixture evidence",dependsOn:[]},
+    {id:"report",employee:5,text:"Summarize collected evidence",dependsOn:["proof"]}
+  ];
+  assert.equal((await tools(api,readOnly,{id,steps})).status,401);
+  assert.equal((await tools(api,planB,{id,steps})).status,404);
+  assert.equal((await tools(api,planA,{id,steps},"http://other.invalid")).status,403);
+  assert.equal((await tools(api,planA,{id,steps:[{...steps[0],employee:4}]})).status,409);
+  assert.deepEqual(await (await tools(api,planA,{id,steps})).json(),{state:"recorded",version:1});
+  assert.deepEqual(await (await tools(api,planA,{id,steps:[{...steps[0],text:"Updated evidence scope"},steps[1]]})).json(),{state:"recorded",version:2});
+  assert.equal((await browser(plans+"/approve",left,{id,version:"1"})).status,409);
+  assert.equal((await browser(plans+"/approve",right,{id,version:"2"})).status,404);
+  assert.equal((await browser(plans+"/dispatch",left,{id,step:"proof"})).status,404);
+  assert.equal((await tools(api+"/dispatch",planA,{id,step:"proof"})).status,404);
+  assert.equal((await browser(plans+"/approve",left,{id,version:"2"})).status,303);
+  assert.equal((await tools(api,planA,{id,steps})).status,409);
+  assert.equal((await browser(plans+"/dispatch",right,{id,step:"proof"})).status,404);
+  assert.equal((await tools(api+"/dispatch",planB,{id,step:"proof"})).status,404);
+  assert.equal((await tools(api+"/dispatch",planA,{id,step:"report"})).status,409);
+  assert.equal((await tools(api+"/dispatch",readOnly,{id,step:"proof"})).status,401);
+  assert.equal((await browser(plans+"/dispatch",left,{id,step:"report"})).status,409);
+  assert.deepEqual(sent,[]);
+  const first = await browser(plans+"/dispatch",left,{id,step:"proof"});
+  assert.equal(first.status,409);
+  assert.match(await first.text(),/未确认接收/);
+  const retries = await Promise.all([
+    browser(plans+"/dispatch",left,{id,step:"proof"}),browser(plans+"/dispatch",left,{id,step:"proof"})
+  ]);
+  assert.deepEqual(retries.map(reply=>reply.status),[303,303]);
+  assert.deepEqual(sent,Array(2).fill({binding:approvals[0].expectedBinding,key:sent[0].key,instruction:"Updated evidence scope"}));
+  assert.equal((await browser(plans+"/dispatch",left,{id,step:"report"})).status,409);
+  assert.equal(sent.length,2);
+  const state = store.leaderGoalForSpace(1,id);
+  const path = "/tasks/detail?anchor="+state.steps[0].anchor+"&leaderGoal="+id;
+  assert.match(await (await browser(path)).text(),/返回派工计划/);
+  assert.equal((await browser(path,right)).status,404);
+  const [rawId] = sent[0].key.split("-");
+  assert.equal(store.recordDispatchResult(1,{
+    intentId:Number(rawId),bindingGeneration:1,attemptKey:sent[0].key,bridgeBinding:approvals[0].expectedBinding
+  },{state:"result",taskId:"t1",round:1,reportId:1,summary:"Verified",draft:"Fixture only"}),"recorded");
+  assert.deepEqual(await (await tools(api+"/dispatch",planA,{id,step:"report"})).json(),{state:"accepted"});
+  assert.equal((await browser(plans+"/dispatch",left,{id,step:"report"})).status,303);
+  assert.equal(sent.length,3);
+  assert.equal(sent[2].binding,approvals[2].expectedBinding);
+  assert.match(await (await browser(detail)).text(),/已核验报告/);
+  const response = await (await tools(api+"?id="+id,planA)).text();
+  assert.doesNotMatch(response,/expectedBinding|bindingKey|requestId|Fixture only/);
+  allowA = false;
+  assert.equal((await tools(api,planA)).status,403);
+  assert.equal((await browser(detail)).status,404);
+});
