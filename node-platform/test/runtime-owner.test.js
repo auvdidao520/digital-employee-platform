@@ -3,6 +3,7 @@ import { randomBytes,randomUUID } from "node:crypto";
 import { mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -80,4 +81,48 @@ test("historical bridge identity cannot be reused across employee generations an
     }
   }
 
+});
+
+
+test("a legacy shared marker blocks new follow-ups without hiding old reports or pending records",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"dep-shared-marker-")),file=join(dir,"isolated.sqlite");
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const setup=openStore(file);
+  const markerA=randomUUID(),markerB=randomUUID();
+  let bOrder,bApproval,bFollowup;
+  try{
+    for(const [index,username] of ["alpha","beta"].entries()){
+      const id=index+1;
+      assert.ok(setup.createAccount(username,username,{salt:randomBytes(16),hash:randomBytes(64)}));
+      assert.ok(setup.registerMember(username,"employee","Synthetic worker","worker-"+username));
+      const approval={spaceId:id,memberId:id,generation:1,bindingKey:"worker-"+username,port:33010+id,
+        token:randomBytes(32).toString("base64url"),expectedBinding:index===0?markerA:markerB};
+      const {intent}=setup.recordDispatchIntent(id,{memberId:id,requestId:randomUUID(),title:"Synthetic",instruction:"Synthetic"},approval);
+      const proof={intentId:intent.id,bindingGeneration:1,bridgeBinding:approval.expectedBinding,attemptKey:intent.attemptKey};
+      assert.equal(setup.recordDispatchAcceptance(id,proof),"recorded");
+      assert.equal(setup.recordDispatchResult(id,proof,{state:"result",taskId:"t1",round:1,reportId:1,
+        summary:"Saved proof "+username,draft:"Synthetic result"}),"recorded");
+      if(index===1){
+        bOrder=intent;bApproval=approval;
+        bFollowup=setup.reserveWorkFollowup(id,intent.id,randomUUID(),"Existing synthetic followup");
+        assert.equal(bFollowup.state,"reserved");
+      }
+    }
+  }finally{setup.close();}
+  // Model a historical database produced before the marker admission rule.
+  const legacy=new DatabaseSync(file);
+  try{
+    legacy.prepare("UPDATE dispatch_destinations SET bridge_binding=? WHERE intent_id=?").run(markerA,bOrder.id);
+    legacy.prepare("UPDATE dispatch_acceptances SET bridge_binding=? WHERE intent_id=?").run(markerA,bOrder.id);
+  }finally{legacy.close();}
+  const store=openStore(file);
+  t.after(()=>store.close());
+  const [{anchor}]=store.conversationsForSpace(2);
+  const dispatch=conversationDispatch(store,[{...bApproval,expectedBinding:markerA}]);
+  assert.equal(await dispatch.startFollowup(2,anchor,randomUUID(),"No new work"),"target-unavailable");
+  assert.equal(await dispatch.retryFollowup(2,anchor,bFollowup.item.seq),"target-unavailable");
+  assert.equal(store.reserveWorkFollowup(2,bOrder.id,randomUUID(),"No direct new work").state,"target-unavailable");
+  assert.equal(dispatch.followups(2,anchor).newWorkBlocked,"runtime-conflict");
+  assert.equal(dispatch.followups(2,anchor).rows[0].state,"reserved");
+  assert.equal(store.taskEvidenceForAnchor(2,anchor).report.summary,"Saved proof beta");
 });

@@ -12,9 +12,13 @@ export function conversationDispatch(store, approvals) {
   const matches = (approval, binding) => approval.memberId === binding.memberId &&
     approval.bindingKey === binding.bindingKey && approval.generation === binding.generation;
   const targets = spaceId => approvals.filter(approval => approval.spaceId === spaceId);
-  const paused = (spaceId,binding)=>store.isDispatchPaused(spaceId,binding.memberId,binding.generation);
-  const eligible = (spaceId,binding,approval)=>!paused(spaceId,binding) && matches(approval,binding) &&
-    !store.dispatchRuntimeConflict(spaceId,binding.memberId,binding.generation,approval.expectedBinding);
+  function deliveryRestriction(spaceId,approval) {
+    const {memberId,generation,expectedBinding}=approval;
+    if (store.isDispatchPaused(spaceId,memberId,generation)) return "paused";
+    if (store.dispatchRuntimeConflict(spaceId,memberId,generation,expectedBinding)) return "runtime-conflict";
+    return null;
+  }
+  const eligible = (spaceId,binding,approval)=>matches(approval,binding)&&!deliveryRestriction(spaceId,approval);
 
   async function deliver(spaceId, approval, intent, anchor, attachment) {
     const reply = await submitVikaWorkOrder(approval, {
@@ -102,7 +106,7 @@ export function conversationDispatch(store, approvals) {
   }
 
   function enqueueFollowup(spaceId,target,item) {
-    if (!target.approval || paused(spaceId,target.approval)) return "target-unavailable";
+    if (!target.approval || deliveryRestriction(spaceId,target.approval)) return "target-unavailable";
     if (item.state!=="reserved") return item.state;
     const {intent,pinned,approval}=target;
     return singleFollowup(intent.attemptKey+":"+item.seq,async()=>{
@@ -144,12 +148,12 @@ export function conversationDispatch(store, approvals) {
       if (!source) return null;
       const rows=store.workFollowupsForSpace(spaceId,source.intent.id);
       return rows ? { rows, available:Boolean(source.approval),
-        newWorkPaused:Boolean(source.approval && paused(spaceId,source.approval)) } : null;
+        newWorkBlocked:source.approval ? deliveryRestriction(spaceId,source.approval) : null } : null;
     },
     async startFollowup(spaceId,anchor,requestId,instruction) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return "missing";
-      if (!source.approval || paused(spaceId,source.approval)) return "target-unavailable";
+      if (!source.approval || deliveryRestriction(spaceId,source.approval)) return "target-unavailable";
       const result=store.reserveWorkFollowup(spaceId,source.intent.id,requestId,instruction);
       return result.item ? enqueueFollowup(spaceId,source,result.item) : result.state;
     },
