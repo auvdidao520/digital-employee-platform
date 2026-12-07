@@ -56,16 +56,17 @@ function mountPath(raw) {
 
 export function inventoryMounts(mountinfo) {
   const mounts = mountinfo.trimEnd().split("\n").map(line => {
-    const [,, device, rawRoot, rawTarget] = line.split(" ", 6);
+    const [id, parentId, device, rawRoot, rawTarget] = line.split(" ", 6);
     const root = mountPath(rawRoot);
     const target = mountPath(rawTarget);
-    if (!/^\d+:\d+$/.test(device ?? "") || !root || !isAbsolute(root) || !target || !isAbsolute(target)) {
+    if (!/^\d+$/.test(id ?? "") || !/^\d+$/.test(parentId ?? "") ||
+        !/^\d+:\d+$/.test(device ?? "") || !root || !isAbsolute(root) || !target || !isAbsolute(target)) {
       throw new Error("无法验证 Linux 挂载边界");
     }
-    return { device, root, target };
+    return { id, parentId, device, root, target };
   });
-  if (!mounts.some(({ target }) => target === "/")) throw new Error("无法验证 Linux 挂载边界");
-  return mounts.sort((a, b) => b.target.length - a.target.length);
+  if (mounts.filter(({ target }) => target === "/").length !== 1) throw new Error("无法验证 Linux 挂载边界");
+  return mounts;
 }
 
 // Compare kernel filesystem paths for aliases of the same device. A nested
@@ -73,9 +74,14 @@ export function inventoryMounts(mountinfo) {
 export function inventoryBacking(dir, mounts) {
   const fail = () => { throw new Error(dir.label + " 无法确认目录挂载关系"); };
   if (mounts.some(mount => mount.target !== dir.resolved && inside(dir.resolved, mount.target))) fail();
-  const mount = mounts.find(item => inside(item.target, dir.resolved));
-  if (!mount || mounts.some(item => item.target === mount.target &&
-      (item.device !== mount.device || item.root !== mount.root))) fail();
+  // Do not choose a longest textual prefix when two enclosing mounts are
+  // nested: a later parent mount can hide the apparently more specific child.
+  const root = mounts.find(item => item.target === "/");
+  const enclosing = mounts.filter(item => item !== root && inside(item.target, dir.resolved));
+  const mount = enclosing[0] ?? root;
+  if (!mount || enclosing.some(item => item.target !== mount.target ||
+      item.device !== mount.device || item.root !== mount.root) ||
+      (enclosing.length && !enclosing.some(item => item.parentId === root?.id))) fail();
   return { device: mount.device, path: resolve(mount.root, relative(mount.target, dir.resolved)) };
 }
 

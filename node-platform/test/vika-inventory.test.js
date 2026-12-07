@@ -107,3 +107,15 @@ test("maps bind aliases to the same filesystem hierarchy and refuses ambiguous m
   assert.throws(() => backing("/"), /无法确认目录挂载关系/);
   assert.throws(() => inventoryMounts("not mountinfo"), /无法验证 Linux 挂载边界/);
 });
+
+test("refuses a child mount that can be hidden by a later enclosing mount", () => {
+  const mounts = inventoryMounts([
+    "1 0 7:1 / / rw - ext4 dev rw",
+    "2 1 7:1 /old /view/child rw - ext4 dev rw",
+    "3 1 7:1 /live /view rw - ext4 dev rw",
+  ].join("\n"));
+  assert.throws(() => inventoryBacking({ label: "测试目录", resolved: "/view/child/sub" }, mounts),
+    /无法确认目录挂载关系/);
+  assert.deepEqual(inventoryBacking({ label: "测试目录", resolved: "/view/peer" }, mounts),
+    { device: "7:1", path: "/live/peer" });
+});

@@ -60,6 +60,6 @@ npm run member:check-bridge -- <账号> <实例标识> <桥接端口> <预期标
 
 ### 单宿主 Vika 部署清单预检（只读）
 
-运维可以在启动或登记实例前运行 `npm run --silent vika:check-inventory -- <部署清单.json>`。清单应列出**同一宿主上的全部**平台实例，每条仅填六项：`bindingKey`（登记标识）、`runtimeId`（宿主内实例标识）、`workspace`、`dataDir`（已存在的绝对目录）、`bridgePort`（整数）、`expectedBinding`（已独立取得的桥接 UUID）。外层写 `{"version":1,"instances":[...]}`，不要放令牌。工具会指出冲突的记录编号和字段，不回显清单内容。当前只支持 Linux 同一挂载命名空间的普通目录；比较 Linux 挂载映射下的实际目录（包括 bind mount 别名）。如果实例目录内部另有挂载、挂载关系不明确，预检不会通过；不验证跨容器的挂载命名空间。
+运维可以在启动或登记实例前运行 `npm run --silent vika:check-inventory -- <部署清单.json>`。清单应列出**同一宿主上的全部**平台实例，每条仅填六项：`bindingKey`（登记标识）、`runtimeId`（宿主内实例标识）、`workspace`、`dataDir`（已存在的绝对目录）、`bridgePort`（整数）、`expectedBinding`（已独立取得的桥接 UUID）。外层写 `{"version":1,"instances":[...]}`，不要放令牌。工具会指出冲突的记录编号和字段，不回显清单内容。当前只支持 Linux 同一挂载命名空间的普通目录；比较 Linux 挂载映射下的实际目录（包括 bind mount 别名）。如果实例目录内部另有挂载、路径经过不同层级的额外挂载，或挂载关系不明确，预检不会通过；不验证跨容器的挂载命名空间。
 
 `inventory-consistent` 只是清单内部一致，不代表活进程实际使用了这些配置、不代表知识库权限已经验证，也**不会**激活绑定或派单。
