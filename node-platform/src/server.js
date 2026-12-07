@@ -16,13 +16,13 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import {
-  createToken, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
+  createToken, passwordRecord, sessionCookie, sessionCookieName, sessionDigest, sessionSeconds, tokenDigest, validCredentials, verifyPassword
 } from "./auth.js";
 import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, leaderPlansPage, memberKnowledgePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, changePasswordPage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, leaderPlansPage, memberKnowledgePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -132,48 +132,77 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   const membersKnowledge = createMemberKnowledge(store,knowledge,publishedKnowledge,memberKnowledgeAccess,[
     ...reservedTokens, ...leaderAccess.map(row=>row.token), ...leaderPlanAccess.map(row=>row.token)
   ]);
-  let loginWindowEnd = 0;
-  let loginAttempts = 0;
-  let activeLogins = 0;
+  function credentialBudget(maxTries, concurrency) {
+    let resetAt = 0, attempts = 0, active = 0;
+    return async (response, rejected, work) => {
+      const now = Date.now();
+      if (now >= resetAt) {
+        resetAt = now + 60_000;
+        attempts = 0;
+      }
+      if (attempts >= maxTries || active >= concurrency) {
+        response.setHeader("Retry-After", attempts >= maxTries ? Math.ceil((resetAt - now) / 1000) : 1);
+        return rejected();
+      }
+      attempts += 1;
+      active += 1;
+      try { return await work(); }
+      finally { active -= 1; }
+    };
+  }
+  const loginBudget = credentialBudget(30, 4);
+  const passwordChangeBudget = credentialBudget(20, 2);
 
   async function login(request, response, previousDigest, cookieName) {
     const form = await credentials(request);
     if (!form) return html(response, 400, loginPage("账号或密码格式不正确"));
-
-    const now = Date.now();
-    if (now >= loginWindowEnd) {
-      loginWindowEnd = now + 60_000;
-      loginAttempts = 0;
-    }
-    if (loginAttempts >= 30 || activeLogins >= 4) {
-      response.setHeader("Retry-After", loginAttempts >= 30 ? Math.ceil((loginWindowEnd - now) / 1000) : 1);
-      return html(response, 429, loginPage("登录请求较多，请稍后重试"));
-    }
-
-    loginAttempts += 1;
-    activeLogins += 1;
-    try {
+    return loginBudget(response, () => html(response, 429, loginPage("登录请求较多，请稍后重试")), async () => {
       const account = store.accountCredentials(form.username);
       if (!await verifyPassword(form.password, account)) {
         return html(response, 401, loginPage("账号或密码不正确"));
       }
       const token = createToken();
       const issued = Date.now();
-      store.replaceSession(previousDigest, tokenDigest(token), account.id, issued, issued + sessionSeconds * 1000);
+      if (!store.replaceSession(previousDigest, tokenDigest(token), account, issued, issued + sessionSeconds * 1000)) {
+        return html(response, 401, loginPage("账号或密码不正确"));
+      }
       response.setHeader("Set-Cookie", sessionCookie(cookieName, token));
       redirect(response, "/space");
-    } finally {
-      activeLogins -= 1;
+    });
+  }
+
+  async function updateOwnPassword({ request, response, principal, digest, cookieName }) {
+    const fields = await readForm(request, 4096);
+    const current = fields?.get("currentPassword");
+    const next = fields?.get("newPassword");
+    const confirmed = fields?.get("confirmPassword");
+    const show = (status, message) => html(response, status, changePasswordPage(principal, message));
+    if (fields?.size !== 3 || typeof current !== "string" || typeof next !== "string" ||
+        !validCredentials(principal.username, current) || !validCredentials(principal.username, next)) {
+      return show(400, "请填写当前密码和符合要求的新密码");
     }
+    if (next !== confirmed) return show(400, "两次输入的新密码不一致");
+    if (next === current) return show(400, "新密码不能和当前密码相同");
+    return passwordChangeBudget(response, () => show(429, "改密请求较多，请稍后重试"), async () => {
+      const account = store.accountCredentials(principal.username);
+      if (account?.id !== principal.accountId || !await verifyPassword(current, account)) {
+        return show(400, "当前密码不正确");
+      }
+      const record = await passwordRecord(next);
+      const changed = store.changePassword(account, digest, record, Date.now());
+      response.setHeader("Set-Cookie", sessionCookie(cookieName));
+      if (!changed) return html(response, 409, loginPage("登录状态已变化，本次未修改密码，请重新登录后重试"));
+      return redirect(response, "/login");
+    });
   }
 
   // URL 与 HTTP 方法只在路由表注册一次；Allow 也从同一处生成。
   function requireSession(handler, api = false) {
-    return ({ request, response, principal, url, digest }) => {
+    return ({ request, response, principal, url, digest, cookieName }) => {
       if (!principal) {
         return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
       }
-      return handler({ request, response, principal, url, digest });
+      return handler({ request, response, principal, url, digest, cookieName });
     };
   }
 
@@ -1072,6 +1101,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
+    ["/account/password", {
+      GET: requireSession(({ response, principal }) => html(response, 200, changePasswordPage(principal))),
+      POST: requireSession(updateOwnPassword)
+    }],
     ["/exports", {
       GET: requireSession(({ response, principal }) => html(response, 200, recordExportPage(principal))),
       POST: requireSession(downloadAccountRecords)
