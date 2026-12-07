@@ -948,6 +948,12 @@ test("工单只查询已确认的原实例，可信最终报告落库且跨空�
     assert.match(await (await app.http(noticePath, { cookie })).text(), /原员工仍在处理/);
   }
   assert.equal((await app.http(noticePath, { cookie: otherCookie })).status, 404);
+  const secondOwnerCookie = readCookie(await app.login(owner));
+  assert.notEqual(secondOwnerCookie, cookie);
+  const sameOwnerDifferentSession = await app.http(noticePath, { cookie: secondOwnerCookie });
+  assert.equal(sameOwnerDifferentSession.status, 200);
+  assert.doesNotMatch(await sameOwnerDifferentSession.text(), /原员工仍在处理/);
+  assert.match(await (await app.http(noticePath, { cookie })).text(), /原员工仍在处理/);
   result = { state: "result", taskId: "t1", round: 1, reportId: 2, summary: "一项结果", draft: "原报告 <保留>" };
   returnBinding = randomUUID();
   const mismatch = await pull(cookie, acceptedAnchor);

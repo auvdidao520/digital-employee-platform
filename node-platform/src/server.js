@@ -112,11 +112,11 @@ export function createPlatformServer(store, approvals = []) {
 
   // URL 与 HTTP 方法只在路由表注册一次；Allow 也从同一处生成。
   function requireSession(handler, api = false) {
-    return ({ request, response, principal, url }) => {
+    return ({ request, response, principal, url, digest }) => {
       if (!principal) {
         return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
       }
-      return handler({ request, response, principal, url });
+      return handler({ request, response, principal, url, digest });
     };
   }
 
