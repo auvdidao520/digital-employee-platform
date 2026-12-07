@@ -148,7 +148,9 @@ export function teamPage(principal, data, error = "") {
           <div class="emp-id"><strong>${escape(member.name)}</strong><small>${member.role === "leader" ? "数字领导" : "数字员工"}</small></div>
           <span class="tag ${tag}">${status}</span>
         </div>
-        <p class="list-note">${explanation}</p>
+        <p class="list-note">${explanation}
+          ${member.role==="employee" && member.bindingGeneration ? `当前实例为第 ${member.bindingGeneration} 代。` : ""}
+        </p>
         ${member.role === "leader" ? '<a class="conversation-link" href="/team/leader">查看团队进度</a>' : ""}
         ${member.dispatchEligible ? `<a class="conversation-link" href="/conversations?employee=${member.id}" aria-label="向${escape(member.name)}发起派工">发起派工</a>` : ""}
         ${member.role==="employee" && member.bindingState==="pending_verification" ? `<form method="post" action="/team/availability">

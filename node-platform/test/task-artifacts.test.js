@@ -104,6 +104,12 @@ test("only exact final-report publications download through the original owner a
   assert.equal(downloaded.status,200);
   assert.equal(downloaded.headers.get("Content-Disposition"),'attachment; filename="result.txt"');
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),contents);
+  assert.ok(store.setMemberDispatchPaused(owners[0].principal,1,1,true,Date.now()));
+  assert.equal(store.rotateEmployeeBinding(owners[0].principal.username,1,1,"artifact-unsafe-rotation").state,"has-live-attachments");
+  const stillAvailable=await get(listing+"&file="+id);
+  assert.equal(stillAvailable.status,200);
+  assert.deepEqual(Buffer.from(await stillAvailable.arrayBuffer()),contents);
+
   assert.equal((await get(listing+"&file="+id,owners[1])).status,404);
   assert.equal((await get(listing+"&file="+artifactId("outside.txt",sha))).status,404);
   assert.equal((await get(listing+"&file="+artifactId("earlier.txt",sha))).status,404);

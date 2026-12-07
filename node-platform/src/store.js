@@ -1,3 +1,4 @@
+import { memberBindingRotateStore } from "./member-binding-rotate.js";
 import { memberDispatchControlMigration, memberDispatchControlStore } from "./member-dispatch-control.js";
 import { teamRoleProfileMigration, teamRoleProfileStore } from "./team-role-profile.js";
 import { leaderGoalsMigration, leaderGoalStore } from "./leader-goal-store.js";
@@ -230,6 +231,7 @@ export function openStore(filename) {
       ...leaderGoalStore(db, transaction),
       ...memberKnowledgeGrantStore(db, transaction),
       ...memberDispatchControlStore(db,transaction),
+      ...memberBindingRotateStore(db,transaction,{ownerSpace,audit}),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       leaderSummaryForSpace: leaderSummaryStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),
