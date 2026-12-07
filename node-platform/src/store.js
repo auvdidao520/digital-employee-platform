@@ -1,4 +1,5 @@
 import { leaderGoalsMigration, leaderGoalStore } from "./leader-goal-store.js";
+import { memberKnowledgeMigration, memberKnowledgeGrantStore } from "./member-knowledge-grants.js";
 import { workFollowupsMigration, workFollowupsStore } from "./work-followups.js";
 import { dailyScheduleMigration, dailyScheduleStore } from "./daily-schedules.js";
 import { leaderSummaryStore } from "./leader-summary.js";
@@ -65,7 +66,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -220,6 +221,7 @@ export function openStore(filename) {
       ...dailyScheduleStore(db, transaction),
       ...workFollowupsStore(db, transaction),
       ...leaderGoalStore(db, transaction),
+      ...memberKnowledgeGrantStore(db, transaction),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       leaderSummaryForSpace: leaderSummaryStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),

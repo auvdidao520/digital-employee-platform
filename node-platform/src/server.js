@@ -5,9 +5,11 @@ import { triageFilters, triageHref } from "./task-triage.js";
 import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
+import { createMemberKnowledge } from "./member-knowledge.js";
 import { createLeaderAuthorizer, createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
-import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
+import { publishedKnowledgeReads } from "./published-knowledge.js";
+import { knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, knowledgeSearchText, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
@@ -20,7 +22,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, leaderPlansPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, workFollowupsPage, taskStopPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, leaderPlansPage, memberKnowledgePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -111,7 +113,7 @@ async function credentials(request) {
 }
 
 export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = [],
-  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false, leaderPlanAccess = [] } = {}) {
+  { dispatch = conversationDispatch(store, approvals), schedulesEnabled = false, scheduleClock = Date.now, nativeStopEnabled = false, leaderPlanAccess = [], memberKnowledgeAccess = [] } = {}) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
   const reservedTokens = [...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)];
   const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, reservedTokens);
@@ -125,6 +127,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const approval = dispatch.scheduleTarget(spaceId, memberId);
     return approval ? [approval] : [];
   });
+  const publishedKnowledge = publishedKnowledgeReads(knowledge,store);
+  const membersKnowledge = createMemberKnowledge(store,knowledge,publishedKnowledge,memberKnowledgeAccess,[
+    ...reservedTokens, ...leaderAccess.map(row=>row.token), ...leaderPlanAccess.map(row=>row.token)
+  ]);
   let loginWindowEnd = 0;
   let loginAttempts = 0;
   let activeLogins = 0;
@@ -692,17 +698,43 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (query === null || params.size !== (params.has("q") ? 1 : 0)) {
       return html(response, 400, knowledgePage(principal, { state: "invalid" }));
     }
-    const data = await knowledge.list(principal.spaceId, query);
-    if (data.state === "ready") {
-      const scope = knowledge.bindingForSpace(principal.spaceId)?.scope;
-      data.files = data.files.flatMap(file => {
-        if (!isManagedKnowledgeImport(file.name)) return [file];
-        const title = store.publishedKnowledgeTitle(principal.spaceId, file.name, scope);
-        return title ? [{ ...file, title }] : [];
-      });
-    }
+    const data = await publishedKnowledge.list(principal.spaceId, query);
     return html(response, data.state === "unavailable" ? 503 : 200,
-      knowledgePage(principal, data, query, knowledge.mayImport(principal.spaceId)));
+      knowledgePage(principal, data, query, knowledge.mayImport(principal.spaceId),
+        membersKnowledge.activeForOwner(principal.spaceId).length > 0));
+  }
+
+  const memberKnowledgePath = "/knowledge/member-access";
+  function renderMemberKnowledge(response, principal, status = 200, error = "") {
+    const members = membersKnowledge.activeForOwner(principal.spaceId);
+    return html(response,members.length ? status : 404,memberKnowledgePage(principal,members,error));
+  }
+
+  async function updateMemberKnowledge({request,response,principal}) {
+    const form = await readForm(request,1024);
+    const member = Number(form?.get("member"));
+    const action = form?.get("action");
+    if (form?.size !== 2 || !positiveSafeInteger(member) || String(member)!==form.get("member") ||
+        !["grant","revoke"].includes(action)) return renderMemberKnowledge(response,principal,400,"无效的成员或操作。");
+    if (!membersKnowledge.setByOwner(principal,member,action==="grant",Date.now())) {
+      return renderMemberKnowledge(response,principal,404,"成员不存在或实例不是当前授权代际。");
+    }
+    return redirect(response,memberKnowledgePath);
+  }
+
+  async function readMemberKnowledge({request,response,url}, file = false) {
+    const query = knowledgeSearchText(url.searchParams);
+    const name = url.searchParams.get("file");
+    if (file ? url.searchParams.size!==1 || !validKnowledgeFile(name) :
+      query === null || url.searchParams.size !== (url.searchParams.has("q") ? 1 : 0)) {
+      return json(response,400,{error:"无效的检索参数"});
+    }
+    const auth = request.headers.authorization;
+    const outcome = await (file ? membersKnowledge.read(auth,name) : membersKnowledge.list(auth,query));
+    if (outcome.status !== 200) return json(response,outcome.status,{error:"成员知识库未授权"});
+    const {result} = outcome;
+    const status = {ready:200,missing:404,disabled:403}[result.state] ?? 503;
+    return json(response,status,status===200 ? result : {error:status===404?"资料不存在":"知识库不可用"});
   }
 
   async function showKnowledgeFile({ response, principal, url }) {
@@ -713,14 +745,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
         params.size !== (params.has("q") ? 2 : 1) || !validKnowledgeFile(name)) {
       return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
     }
-    let title = name;
-    if (isManagedKnowledgeImport(name)) {
-      title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.bindingForSpace(principal.spaceId)?.scope);
-      if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }, query));
-    }
-    const data = await knowledge.read(principal.spaceId, name);
+    const data = await publishedKnowledge.read(principal.spaceId, name);
     const code = data.state === "ready" ? 200 : data.state === "unavailable" ? 503 : 404;
-    return html(response, code, knowledgeFilePage(principal, title, data, query));
+    return html(response, code, knowledgeFilePage(principal, data.title ?? null, data, query));
   }
 
   function importPermission(spaceId) {
@@ -1012,6 +1039,10 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     ["/tasks/schedules", { query:true, GET:requireSession(showSchedules), POST:requireSession(saveSchedule) }],
     ["/tasks/schedules/pause", { POST:requireSession(setSchedulePause) }],
     ["/knowledge", { query: true, GET: requireSession(showKnowledge) }],
+    [memberKnowledgePath, { GET:requireSession(({response,principal})=>renderMemberKnowledge(response,principal)),
+      POST:requireSession(updateMemberKnowledge) }],
+    ["/api/member/knowledge", { query:true,GET:context=>readMemberKnowledge(context) }],
+    ["/api/member/knowledge/detail", { query:true,GET:context=>readMemberKnowledge(context,true) }],
     ["/knowledge/detail", { query: true, GET: requireSession(showKnowledgeFile) }],
     ["/knowledge/import", { query: true, GET: requireSession(({ response, principal, url }) => {
       const ticket = url.searchParams.get("ticket");
