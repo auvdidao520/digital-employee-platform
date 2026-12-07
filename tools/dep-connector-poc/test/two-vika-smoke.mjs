@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -96,7 +97,37 @@ async function instance(id) {
   });
   const { binding } = await awaitHealth(bridgePort, bridge, x => x.ready === true, token);
   console.log("Real daemon and bridge ready:", id);
-  return { id, core, bridgePort, token, binding };
+  return { id, core, bridgePort, token, binding, dataDir };
+}
+function enqueue(target, binding, order) {
+  return fetch("http://127.0.0.1:" + target.bridgePort + "/work-orders", {
+    method: "POST", signal: AbortSignal.timeout(6000),
+    headers: { authorization: "Bearer " + target.token, "x-dep-binding": binding,
+      "content-type": "application/json" },
+    body: JSON.stringify(order),
+  });
+}
+function eventsFor(target, ...keys) {
+  const db = new DatabaseSync(join(target.dataDir, "superagent.sqlite3"), { readOnly: true });
+  try {
+    return db.prepare(`SELECT event_id, event_json FROM connector_events
+      WHERE source = 'dep' AND event_id IN (?, ?) ORDER BY event_id`)
+      .all(...keys.map(key => "dep-task-" + key + "-a1"));
+  } finally { db.close(); }
+}
+async function waitForOwnEvent(target, own, other) {
+  for (let i = 0; i < 40; i++) {
+    const observed = eventsFor(target, own.key, other.key);
+    if (observed.length > 0) {
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0].event_id, "dep-task-" + own.key + "-a1");
+      assert.ok(observed[0].event_json.includes(own.text));
+      assert.ok(!observed[0].event_json.includes(other.text));
+      return;
+    }
+    await delay(250);
+  }
+  throw Error("Vika did not persist its assigned test event: " + target.id);
 }
 function platform(args, extra = {}, input) {
   return execFileSync(process.execPath, [cli, ...args], {
@@ -126,6 +157,18 @@ try {
   assert.throws(() => check(a.id, b.id, b), e => e.status === 1 && e.stderr.includes("该账号没有登记此实例标识"));
   assert.throws(() => check(a.id, a.id, b, a.binding), e => e.status === 1 && e.stdout.trim() === "binding-mismatch");
   assert.equal((await get(b.bridgePort, a.token)).status, 401);
+  const alphaOrder = { key: "1-" + randomUUID(), title: "Alpha smoke", text: "synthetic-work-for-alpha" };
+  const bravoOrder = { key: "1-" + randomUUID(), title: "Bravo smoke", text: "synthetic-work-for-bravo" };
+  assert.equal((await enqueue(b, a.binding, alphaOrder)).status, 409);
+  const accepted = await Promise.all([enqueue(a, a.binding, alphaOrder), enqueue(b, b.binding, bravoOrder)]);
+  assert.deepEqual(accepted.map(response => response.status), [202, 202]);
+  for (const response of accepted) await response.json();
+  await Promise.all([waitForOwnEvent(a, alphaOrder, bravoOrder), waitForOwnEvent(b, bravoOrder, alphaOrder)]);
+  assert.equal((await enqueue(a, a.binding, alphaOrder)).status, 202);
+  assert.equal((await enqueue(a, a.binding, { ...alphaOrder, text: "different-payload" })).status, 409);
+  await waitForOwnEvent(a, alphaOrder, bravoOrder);
+  await waitForOwnEvent(b, bravoOrder, alphaOrder);
+  console.log("Both live daemons accepted and stored only their own synthetic event; conflicting retry rejected.");
   await stop(b.core);
   assert.equal((await get(b.bridgePort, b.token)).status, 503);
   assert.equal(check(a.id, a.id, a), "bridge-confirmed");
