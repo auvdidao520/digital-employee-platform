@@ -5,6 +5,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { prepareRoundResult } from "./round-result.mjs";
 
 const data = resolve(process.env.DEP_RUNTIME_DATA || "/runtime/data");
 const queue = resolve(data, "dep-state");
@@ -25,6 +26,8 @@ const binding = readFileSync(marker, "utf8").trim();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const eventKey = /^[1-9][0-9]*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 if (!uuid.test(binding)) throw new Error("Invalid binding marker");
+let readRoundResult;
+const eventIdFor = key => "dep-task-" + key + "-a1";
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
 function authorized(request) {
   const a = Buffer.from(request.headers.authorization || "");
@@ -55,7 +58,7 @@ function connectorState() {
   catch (error) { if (error.code === "ENOENT") return { events: {}, deliveries: {} }; throw error; }
 }
 function existingEnvelope(key) {
-  const id = "dep-task-" + key + "-a1";
+  const id = eventIdFor(key);
   const recorded = connectorState().events?.[id]?.envelope;
   if (recorded) return recorded;
   try { return JSON.parse(readFileSync(resolve(queue, "queue", id + ".json"), "utf8")); }
@@ -93,9 +96,15 @@ createServer(async (request, response) => {
       }
       return send(response, 202, { queued: true, binding, key });
     }
+    const result = /^\/work-order-results\/([^/]+)$/.exec(route);
+    if (result && request.method === "GET" && eventKey.test(result[1])) {
+      const key = result[1];
+      readRoundResult ??= prepareRoundResult(native);
+      return send(response, 200, { binding, key, result: readRoundResult(eventIdFor(key)) });
+    }
     if (order && request.method === "GET" && eventKey.test(order[1])) {
       const key = order[1];
-      const orders = findOrders.all("dep", "dep-task-" + key + "-a1");
+      const orders = findOrders.all("dep", eventIdFor(key));
       const state = connectorState();
       const delivered = Object.values(state.deliveries || {}).filter(item => item.messageId === key + ":a1");
       return send(response, 200, { binding, key, orders, delivered });
