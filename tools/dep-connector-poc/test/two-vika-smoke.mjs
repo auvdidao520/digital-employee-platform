@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const upstream = resolve(process.argv[2]);
+const project = resolve(process.argv[3] ?? ".");
+const bridgeDir = join(project, "tools/dep-connector-poc");
+const cli = join(project, "node-platform/src/main.js");
+const root = await mkdtemp(join(tmpdir(), "dep-vika-"));
+const stop = async child => {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const force = setTimeout(() => child.kill("SIGKILL"), 4000);
+  try { await exited; } finally { clearTimeout(force); }
+};
+const children = [];
+const start = (entry, env) => {
+  const child = spawn(process.execPath, [entry], { env, stdio: ["ignore", "inherit", "inherit"] });
+  children.push(child);
+  return child;
+};
+const reservePort = async () => {
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const port = listener.address().port;
+  await new Promise((ok, fail) => listener.close(e => e ? fail(e) : ok()));
+  return port;
+};
+const get = (port, token) => fetch("http://127.0.0.1:" + port + "/health", {
+  signal: AbortSignal.timeout(800), headers: token ? { authorization: "Bearer " + token } : {},
+});
+async function awaitHealth(port, child, predicate, token) {
+  for (let i = 0; i < 80; i++) {
+    if (child.exitCode !== null || child.signalCode !== null) throw Error("Process exited before ready");
+    try {
+      const response = await get(port, token);
+      if (response.ok) {
+        const result = await response.json();
+        if (predicate(result)) return result;
+      }
+    } catch {}
+    await delay(250);
+  }
+  throw Error("Timed out waiting for health");
+}
+async function instance(id) {
+  const home = join(root, id);
+  const dataDir = join(home, "data");
+  const workspace = join(home, "work");
+  const ovConfig = join(home, "ovcli.conf");
+  const manifest = join(home, "config.json");
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(workspace);
+  await writeFile(ovConfig, JSON.stringify({ url: "http://127.0.0.1:1" }));
+  const port = await reservePort();
+  const env = { PATH: process.env.PATH, HOME: home, OV_SUPERAGENT_CONFIG: manifest };
+  await writeFile(manifest, JSON.stringify({ version: 1, defaultInstance: id,
+    env: { OV_SUPERAGENT_DRY_RUN: "true" }, agents: [{
+      id, displayName: id, channel: "dep", connectors: ["dep"], port, dataDir, workspace,
+      ovConfig, ovAutoRecall: false, scheduler: "workers", model: "codex",
+      externalConnectors: [{ id: "dep", command: process.execPath,
+        args: [join(bridgeDir, "connector.mjs")], prompt: join(bridgeDir, "connector-prompt.md") }]
+    }]
+  }));
+  const core = start(join(upstream, "packages/daemon/src/main.mjs"), env);
+  await awaitHealth(port, core, x => x.connectors?.dep?.running === true);
+  assert.ok((await stat(join(dataDir, "actions.sock"))).isSocket());
+  const bridgePort = await reservePort();
+  const token = randomBytes(32).toString("hex");
+  const bridge = start(join(bridgeDir, "platform-bridge.mjs"), {
+    ...env, DEP_RUNTIME_DATA: dataDir, DEP_BRIDGE_PORT: String(bridgePort),
+    DEP_BRIDGE_TOKEN: token, DEP_ENGINE_URL: "http://127.0.0.1:" + port,
+  });
+  const { binding } = await awaitHealth(bridgePort, bridge, x => x.ready === true, token);
+  console.log("Real daemon and bridge ready:", id);
+  return { id, core, bridgePort, token, binding };
+}
+function platform(args, extra = {}, input) {
+  return execFileSync(process.execPath, [cli, ...args], {
+    env: { PATH: process.env.PATH, HOME: root, DEP_NODE_DB: join(root, "platform.sqlite"), ...extra },
+    input, encoding: "utf8", timeout: 10000, stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+}
+try {
+  const probe = createServer();
+  probe.listen(join(root, "probe.sock"));
+  await once(probe, "listening");
+  await new Promise((ok, fail) => probe.close(e => e ? fail(e) : ok()));
+  console.log("Unix socket probe passed");
+  const a = await instance("alpha");
+  const b = await instance("bravo");
+  assert.notEqual(a.binding, b.binding);
+  for (const { id } of [a, b]) {
+    platform(["create-account", "owner." + id, id], {}, randomBytes(18).toString("hex") + "\n");
+    platform(["register-member", "owner." + id, "employee", id, "vika-" + id]);
+  }
+  function check(owner, alias, target, binding = target.binding, token = target.token) {
+    return platform(["check-member-bridge", "owner." + owner, "vika-" + alias,
+      String(target.bridgePort), binding], { DEP_BRIDGE_TOKEN: token });
+  }
+  assert.equal(check(a.id, a.id, a), "bridge-confirmed");
+  assert.equal(check(b.id, b.id, b), "bridge-confirmed");
+  assert.throws(() => check(a.id, b.id, b));
+  assert.throws(() => check(a.id, a.id, b, a.binding));
+  assert.equal((await get(b.bridgePort, a.token)).status, 401);
+  await stop(b.core);
+  assert.equal((await get(b.bridgePort, b.token)).ok, false);
+  assert.equal(check(a.id, a.id, a), "bridge-confirmed");
+  console.log("Two real instances: independent binding, wrong owner and cross-instance access rejected, alpha stays ready after bravo stops.");
+} finally {
+  await Promise.allSettled(children.map(stop));
+  await rm(root, { recursive: true, force: true });
+}

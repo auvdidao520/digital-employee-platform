@@ -1,0 +1,29 @@
+name: Disposable two-Vika smoke test
+on:
+  push:
+    branches: [ci/dep-two-vika-smoke]
+permissions:
+  contents: read
+jobs:
+  two-real-daemons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned daemon dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check Unix socket and launch two disposable Vika instances
+        run: node tools/dep-connector-poc/test/two-vika-smoke.mjs pinned-upstream/superagent
