@@ -180,6 +180,18 @@ try{
     const bUnapproved=await fetch("http://127.0.0.1:"+platformPort+"/api/member/knowledge/detail?file=private.md",
       {headers:{Authorization:"Bearer "+access[1].token}});
     assert.equal(bUnapproved.status,403);
+    const ticket=randomUUID(), scoped=knowledge.bindingForSpace(1);
+    const unpublished=platformStore.beginKnowledgeImport(1,ticket,{
+      name:"Real publish check",body:"Synthetic publication gate",extension:"md"
+    },Date.now(),scoped);
+    assert.equal(unpublished.state,"processing");
+    const actual=await knowledge.write(1,unpublished.file,unpublished.body,scoped.target);
+    assert.equal(actual.state,"indexed");
+    assert.equal((await knowledge.read(1,unpublished.file)).body,unpublished.body);
+    const readStaged=()=>tool("read_private_knowledge",{file:unpublished.file});
+    assert.equal((await readStaged()).isError,true,"raw file is not readable until the platform confirms it");
+    assert.ok(platformStore.finishKnowledgeImport(1,ticket,unpublished.lease,"indexed"));
+    assert.equal(JSON.parse((await readStaged()).content[0].text).referenceMaterial.body,unpublished.body);
     assert.ok(platformStore.setMemberKnowledgeGrant(owner,access[0],knowledge.bindingForSpace(1).scope,false,Date.now()));
     assert.equal((await retrieve()).isError,true);
     console.log("Member reads: actual OpenViking MCP search and exact bytes, separate owner boundary and explicit revocation.");

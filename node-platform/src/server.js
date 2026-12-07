@@ -8,7 +8,8 @@ import { recordExportLimit } from "./record-export.js";
 import { createMemberKnowledge } from "./member-knowledge.js";
 import { createLeaderAuthorizer, createLeaderReadOnly } from "./leader-readonly.js";
 import { taskReviewInput, taskReviewNoteLimit } from "./task-reviews.js";
-import { isManagedKnowledgeImport, knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
+import { publishedKnowledgeReads } from "./published-knowledge.js";
+import { knowledgeImportTicketPattern, maxKnowledgeImportBytes, parseKnowledgeImport } from "./knowledge-imports.js";
 import { createPrivateKnowledge, knowledgeSearchText, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
@@ -126,7 +127,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const approval = dispatch.scheduleTarget(spaceId, memberId);
     return approval ? [approval] : [];
   });
-  const membersKnowledge = createMemberKnowledge(store,knowledge,memberKnowledgeAccess,[
+  const publishedKnowledge = publishedKnowledgeReads(knowledge,store);
+  const membersKnowledge = createMemberKnowledge(store,knowledge,publishedKnowledge,memberKnowledgeAccess,[
     ...reservedTokens, ...leaderAccess.map(row=>row.token), ...leaderPlanAccess.map(row=>row.token)
   ]);
   let loginWindowEnd = 0;
@@ -696,15 +698,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (query === null || params.size !== (params.has("q") ? 1 : 0)) {
       return html(response, 400, knowledgePage(principal, { state: "invalid" }));
     }
-    const data = await knowledge.list(principal.spaceId, query);
-    if (data.state === "ready") {
-      const scope = knowledge.bindingForSpace(principal.spaceId)?.scope;
-      data.files = data.files.flatMap(file => {
-        if (!isManagedKnowledgeImport(file.name)) return [file];
-        const title = store.publishedKnowledgeTitle(principal.spaceId, file.name, scope);
-        return title ? [{ ...file, title }] : [];
-      });
-    }
+    const data = await publishedKnowledge.list(principal.spaceId, query);
     return html(response, data.state === "unavailable" ? 503 : 200,
       knowledgePage(principal, data, query, knowledge.mayImport(principal.spaceId),
         membersKnowledge.activeForOwner(principal.spaceId).length > 0));
@@ -751,14 +745,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
         params.size !== (params.has("q") ? 2 : 1) || !validKnowledgeFile(name)) {
       return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
     }
-    let title = name;
-    if (isManagedKnowledgeImport(name)) {
-      title = store.publishedKnowledgeTitle(principal.spaceId, name, knowledge.bindingForSpace(principal.spaceId)?.scope);
-      if (!title) return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }, query));
-    }
-    const data = await knowledge.read(principal.spaceId, name);
+    const data = await publishedKnowledge.read(principal.spaceId, name);
     const code = data.state === "ready" ? 200 : data.state === "unavailable" ? 503 : 404;
-    return html(response, code, knowledgeFilePage(principal, title, data, query));
+    return html(response, code, knowledgeFilePage(principal, data.title ?? null, data, query));
   }
 
   function importPermission(spaceId) {

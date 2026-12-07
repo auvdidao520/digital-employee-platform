@@ -5,6 +5,8 @@ on:
       - ".github/workflows/dep-member-knowledge-smoke.yml"
       - "node-platform/src/member-knowledge*.js"
       - "node-platform/src/private-knowledge.js"
+      - "node-platform/src/published-knowledge.js"
+      - "node-platform/src/knowledge-imports.js"
       - "tools/dep-openviking-poc/**"
       - "tools/dep-mcp/**"
 permissions:

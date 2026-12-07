@@ -28,7 +28,7 @@ function activeBinding(store, grant) {
     binding.bindingKey === grant.bindingKey;
 }
 
-export function createMemberKnowledge(store, knowledge, config, reservedTokens = []) {
+export function createMemberKnowledge(store, knowledge, published, config, reservedTokens = []) {
   const reserved = new Set(reservedTokens);
   if (config.some(row=>reserved.has(row.token))) throw new Error("知识库成员凭据不得复用其他服务的授权");
   const byToken = new Map(config.map(({token,...row})=>[tokenDigest(token),row]));
@@ -65,11 +65,11 @@ export function createMemberKnowledge(store, knowledge, config, reservedTokens =
       return Boolean(grant && target && store.setMemberKnowledgeGrant(principal,grant,target.scope,allowed,now));
     },
     list(auth,query) {
-      return scoped(auth,spaceId=>knowledge.list(spaceId,query));
+      return scoped(auth,spaceId=>published.list(spaceId,query));
     },
     read(auth,file) {
       if (!validKnowledgeFile(file)) return Promise.resolve({status:400});
-      return scoped(auth,spaceId=>knowledge.read(spaceId,file));
+      return scoped(auth,spaceId=>published.read(spaceId,file));
     }
   };
 }

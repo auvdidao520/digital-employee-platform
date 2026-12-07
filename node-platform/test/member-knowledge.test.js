@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes,randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { openStore } from "../src/store.js";
+import { createPrivateKnowledge } from "../src/private-knowledge.js";
 import { createPlatformServer } from "../src/server.js";
 import { tokenDigest,sessionCookieName } from "../src/auth.js";
 
@@ -21,6 +22,7 @@ test("members start denied; only owner can grant tenant-scoped knowledge and rev
   const members=[[1,1,"a-worker","employee"],[2,2,"b-worker","employee"],[1,3,"a-leader","leader"]]
     .map(([spaceId,memberId,bindingKey,role])=>({spaceId,memberId,bindingKey,role,generation:1,token:key()}));
   const backendRequests=[];
+  let imported = null;
   let pauseRealRead=null;
   const service=createServer(async(req,res)=>{
     const owner=[a,b].find(owner=>owner.apiKey===req.headers["x-api-key"]);
@@ -32,16 +34,18 @@ test("members start denied; only owner can grant tenant-scoped knowledge and rev
     if(url.pathname==="/health"){
       value={status:"ok",healthy:true,auth_mode:"api_key",role:"user",account_id:"same",user_id:owner.username};
     } else if(url.pathname==="/api/v1/content/read") {
-      assert.equal(url.searchParams.get("uri"),prefix+"/sample.md");
+      const name=url.searchParams.get("uri").slice(prefix.length+1);
+      assert.ok([imported,"sample.md"].includes(name));
       if(pauseRealRead)await pauseRealRead();
-      value={status:"ok",result:"Private "+owner.username+" body"};
+      value={status:"ok",result:name===imported?"Managed release body":"Private "+owner.username+" body"};
     } else if(url.pathname==="/api/v1/search/find") {
       let raw="";
       for await(const chunk of req)raw+=chunk;
       const payload=JSON.parse(raw);
       assert.equal(payload.target_uri,prefix);
       value={status:"ok",result:{resources:[{uri:prefix+"/sample.md",abstract:"Private "+owner.username+" search"},
-        {uri:"viking://user/foreign/resources/digital-employee/hidden.md",abstract:"Not allowed"}]}};
+        {uri:"viking://user/foreign/resources/digital-employee/hidden.md",abstract:"Not allowed"},
+        ...(imported?[{uri:prefix+"/"+imported,abstract:"Staged content"}]:[])]}};
     } else if(url.pathname==="/api/v1/fs/ls"){
       value={status:"ok",result:[{uri:prefix+"/sample.md"}]};
     } else { throw Error("Unexpected backend path"); }
@@ -76,6 +80,16 @@ test("members start denied; only owner can grant tenant-scoped knowledge and rev
   assert.equal((await tool(api,members[2])).status,403);
   assert.equal((await tool(api,members[1])).status,403);
   assert.ok(backendRequests.every(([user])=>user==="alpha"));
+  const ticket=randomUUID(),target=createPrivateKnowledge(config).bindingForSpace(1);
+  const staged=store.beginKnowledgeImport(1,ticket,{name:"Ready proof",body:"Managed release body",extension:"md"},Date.now(),target);
+  imported=staged.file;
+  assert.equal((await tool(api+"/detail?file="+imported)).status,404);
+  assert.doesNotMatch(await (await tool(api+"?q=sample")).text(),/Staged content/);
+  assert.equal((await browser("/knowledge/detail?file="+imported)).status,404);
+  assert.ok(store.finishKnowledgeImport(1,ticket,staged.lease,"indexed"));
+  assert.match(await (await tool(api+"?q=sample")).text(),/Ready proof/);
+  assert.equal((await (await tool(api+"/detail?file="+imported)).json()).body,"Managed release body");
+
   let readStarted,finishRead;
   const started=new Promise(resolve=>{readStarted=resolve;});
   const delayed=new Promise(resolve=>{finishRead=resolve;});
