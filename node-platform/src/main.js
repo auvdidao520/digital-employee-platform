@@ -5,6 +5,8 @@ import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { createPlatformServer } from "./server.js";
 import { openStore, readMemberBinding } from "./store.js";
 import { probeVikaBridge } from "./vika-health.js";
+import { validBindingKey } from "./vika-identifiers.js";
+import { checkVikaInventory } from "./vika-inventory.js";
 
 const defaultDatabase = fileURLToPath(new URL("../data/platform.sqlite", import.meta.url));
 const legacyDatabase = fileURLToPath(new URL("../../data/dep.db", import.meta.url));
@@ -14,8 +16,6 @@ const [command, ...args] = process.argv.slice(2);
 function validDisplayName(value) {
   return Boolean(value?.trim()) && [...value].length <= 60 && !/\p{Cc}/u.test(value);
 }
-
-const validBindingKey = value => typeof value === "string" && /^[a-z0-9][a-z0-9_.-]{2,63}$/.test(value);
 
 async function readPassword() {
   let bytes = 0;
@@ -30,6 +30,12 @@ async function readPassword() {
 
 async function run() {
   process.umask(0o077);
+  if (command === "check-vika-inventory") {
+    const [inventory, ...extra] = args;
+    if (!inventory || extra.length) throw new Error("用法：npm run vika:check-inventory -- <部署清单.json>");
+    console.log("inventory-consistent: " + checkVikaInventory(inventory));
+    return;
+  }
   if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
   if (command === "register-member") {
     const [owner, role, name, binding, ...extra] = args;

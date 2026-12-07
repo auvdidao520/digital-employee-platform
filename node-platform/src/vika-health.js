@@ -1,6 +1,6 @@
 import { Agent, get } from "node:http";
 
-const bindingPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+import { validBridgeBinding } from "./vika-identifiers.js";
 const tokenPattern = /^[\x21-\x7e]{32,512}$/;
 const maxReplyBytes = 4096;
 
@@ -9,7 +9,7 @@ const maxReplyBytes = 4096;
 export async function probeVikaBridge({ port, token, expectedBinding }, { timeoutMs = 2500 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535 ||
       typeof token !== "string" || !tokenPattern.test(token) ||
-      typeof expectedBinding !== "string" || !bindingPattern.test(expectedBinding)) {
+      !validBridgeBinding(expectedBinding)) {
     throw new TypeError("无效的本机 Vika 桥接配置");
   }
 
@@ -41,7 +41,7 @@ export async function probeVikaBridge({ port, token, expectedBinding }, { timeou
     const health = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
     if (typeof health?.ready !== "boolean") return "unavailable";
     if (!health.ready) return "not-ready";
-    if (typeof health.binding !== "string" || !bindingPattern.test(health.binding)) return "unavailable";
+    if (!validBridgeBinding(health.binding)) return "unavailable";
     return health.binding === expectedBinding ? "bridge-confirmed" : "binding-mismatch";
   } catch {
     return "unavailable";
