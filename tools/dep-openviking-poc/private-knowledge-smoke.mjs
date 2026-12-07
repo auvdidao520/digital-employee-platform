@@ -5,8 +5,12 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
+import { openStore } from "../../node-platform/src/store.js";
+import { createPlatformServer } from "../../node-platform/src/server.js";
 import { createPrivateKnowledge } from "../../node-platform/src/private-knowledge.js";
 
 const executable = process.argv[2];
@@ -129,6 +133,61 @@ try{
   const admin=createPrivateKnowledge({port,spaces:[{spaceId:9,account:"dep_fixture",user:"fixture_admin",apiKey:adminAccount.user_key}]});
   assert.equal((await admin.list(9)).state,"unavailable");
   console.log("Node adapter smoke: authorized lists, indexed searches, escaped path boundary, explicit wrong-key denial and no quota reviewer binding.");
+  const platformStore=openStore(":memory:");
+  let platform, processMcp, mcpExit;
+  try {
+    for (const username of ["alice","bob"]) {
+      assert.ok(platformStore.createAccount(username,username,{salt:Buffer.alloc(16),hash:Buffer.alloc(64)}));
+      assert.ok(platformStore.registerMember(username,"employee","Employee "+username,"worker-"+username));
+    }
+    const access=[{spaceId:1,memberId:1,generation:1,bindingKey:"worker-alice",role:"employee",token:fixtureKey()},
+      {spaceId:2,memberId:2,generation:1,bindingKey:"worker-bob",role:"employee",token:fixtureKey()}];
+    const config={port,spaces:[
+      {spaceId:1,account:"dep_fixture",user:"alice",apiKey:a},
+      {spaceId:2,account:"dep_fixture",user:"bob",apiKey:b}
+    ]};
+    platform=createPlatformServer(platformStore,[],config,[],{memberKnowledgeAccess:access});
+    await once(platform.listen(0,"127.0.0.1"),"listening");
+    const platformPort=platform.address().port;
+    const mcpPath=fileURLToPath(new URL("./member-knowledge-mcp.mjs",import.meta.url));
+    processMcp=spawn(process.execPath,[mcpPath],{env:{
+      DEP_MEMBER_KNOWLEDGE_TOOL_PORT:String(platformPort),DEP_MEMBER_KNOWLEDGE_TOOL_TOKEN:access[0].token
+    },stdio:["pipe","pipe","inherit"]});
+    mcpExit=once(processMcp,"exit");
+    const answers=createInterface({input:processMcp.stdout})[Symbol.asyncIterator]();
+    let messageId=0;
+    async function tool(name,args) {
+      const id=++messageId;
+      processMcp.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:args}})+"\n");
+      const {value}=await answers.next();
+      assert.ok(value);
+      const answer=JSON.parse(value);
+      assert.equal(answer.id,id);
+      return answer.result;
+    }
+    const owner={spaceId:1,accountId:1};
+    const query=()=>tool("search_private_knowledge",{q:"synthetic receipt"});
+    const retrieve=()=>tool("read_private_knowledge",{file:"private.md"});
+    assert.equal((await query()).isError,true);
+    assert.equal(platformStore.setMemberKnowledgeGrant({spaceId:1,accountId:2},access[0],knowledge.bindingForSpace(1).scope,true,Date.now()),false);
+    assert.ok(platformStore.setMemberKnowledgeGrant(owner,access[0],knowledge.bindingForSpace(1).scope,true,Date.now()));
+    const hits=JSON.parse((await query()).content[0].text).referenceMaterial.files;
+    assert.ok(hits.some(row=>row.name==="private.md"));
+    const data=JSON.parse((await retrieve()).content[0].text).referenceMaterial.body;
+    assert.equal(data.trim(),aNote);
+    assert.doesNotMatch(data,new RegExp(bNote));
+    assert.equal((await tool("read_private_knowledge",{file:"viking://user/bob/resources/digital-employee/private.md"})).isError,true);
+    const bUnapproved=await fetch("http://127.0.0.1:"+platformPort+"/api/member/knowledge/detail?file=private.md",
+      {headers:{Authorization:"Bearer "+access[1].token}});
+    assert.equal(bUnapproved.status,403);
+    assert.ok(platformStore.setMemberKnowledgeGrant(owner,access[0],knowledge.bindingForSpace(1).scope,false,Date.now()));
+    assert.equal((await retrieve()).isError,true);
+    console.log("Member reads: actual OpenViking MCP search and exact bytes, separate owner boundary and explicit revocation.");
+  } finally {
+    if(processMcp){processMcp.stdin.end();await mcpExit;}
+    if(platform){platform.closeAllConnections();await new Promise(resolve=>platform.close(resolve));}
+    platformStore.close();
+  }
   const managed="import-"+randomUUID()+".txt";
   const bodyA="new synthetic import A "+randomUUID();
   const bodyB="new synthetic import B "+randomUUID();

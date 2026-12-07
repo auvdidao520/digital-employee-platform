@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { readDispatchApprovals } from "./dispatch-approvals.js";
 import { createPlatformServer } from "./server.js";
+import { readMemberKnowledgeAccess } from "./member-knowledge.js";
 import { readLeaderAccess } from "./leader-readonly.js";
 import { readKnowledgeAccess } from "./private-knowledge.js";
 import { openStore, readMemberBinding, readTeamAdminAudit } from "./store.js";
@@ -175,7 +176,9 @@ async function run() {
   const runner=schedulesEnabled ? createScheduleRunner(store,dispatch) : null;
   const server=createPlatformServer(store,approvals,knowledge,leaderAccess,{dispatch,schedulesEnabled,
     nativeStopEnabled:process.env.DEP_NODE_ENABLE_NATIVE_STOP==="1",
-    leaderPlanAccess:readLeaderAccess(process.env.DEP_NODE_LEADER_PLAN_ACCESS)});
+    leaderPlanAccess:readLeaderAccess(process.env.DEP_NODE_LEADER_PLAN_ACCESS),
+
+    memberKnowledgeAccess:readMemberKnowledgeAccess(process.env.DEP_NODE_MEMBER_KNOWLEDGE_ACCESS)});
   try {
     server.listen(port, "127.0.0.1");
     await once(server, "listening");
