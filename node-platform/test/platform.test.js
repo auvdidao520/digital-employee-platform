@@ -10,6 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { createPlatformServer } from "../src/server.js";
+
 const entry = fileURLToPath(new URL("../src/main.js", import.meta.url));
 
 function databaseFixture(t) {
@@ -232,4 +234,25 @@ test("CLI 保留密码开头字符，两个端口共用浏览器时会话仍独�
   accept(await b.http("/logout", { method: "POST", cookie: sessionCookies() }));
   assert.equal((await a.http("/api/session", { cookie: sessionCookies() })).status, 200);
   assert.equal((await b.http("/api/session", { cookie: sessionCookies() })).status, 401);
+});
+
+
+test("受保护路由每个请求只解析一次会话", async t => {
+  let queries = 0;
+  const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
+  const server = createPlatformServer({
+    principalForSession: () => (++queries === 1 ? session : undefined)
+  });
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const port = server.address().port;
+  const origin = "http://127.0.0.1:" + port;
+  const cookie = "dep_node_session_" + port + "=" + randomBytes(32).toString("base64url");
+  for (const path of ["/space", "/api/session", "/api/space"]) {
+    queries = 0;
+    const response = await fetch(origin + path, { headers: { Cookie: cookie }, redirect: "manual" });
+    assert.equal(response.status, 200, path);
+    await response.text();
+    assert.equal(queries, 1, path);
+  }
 });

@@ -100,7 +100,7 @@ export function createPlatformServer(store) {
       if (!principal) {
         return api ? json(response, 401, { error: "请先登录" }) : redirect(response, "/login");
       }
-      return handler(context);
+      return handler({ response, principal });
     };
   }
 
