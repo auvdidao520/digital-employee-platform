@@ -460,7 +460,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
 });
 
 for (const [path, method, label, empty] of [
-  ["/tasks", "dispatchDraftsForSpace", "任务看板", "目前没有派工草稿。"],
+  ["/tasks", "taskBoardForSpace", "任务看板", "目前没有派工草稿。"],
   ["/conversations", "conversationsForSpace", "会话", "暂无派工记录。"]
 ]) {
   test(label + "读取失败时返回 500，保留导航并能通过刷新恢复", async t => {
@@ -474,7 +474,7 @@ for (const [path, method, label, empty] of [
       [method](spaceId) {
         assert.equal(spaceId, session.spaceId);
         if (failing) throw new Error(secret);
-        return [];
+        return path === "/tasks" ? { drafts: [], records: [] } : [];
       }
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
@@ -506,7 +506,7 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const server = createPlatformServer({
     principalForSession: () => session,
     membersForSpace: () => [],
-    dispatchDraftsForSpace: () => [],
+    taskBoardForSpace: () => ({ drafts: [], records: [] }),
     conversationsForSpace: () => []
   });
   t.after(() => new Promise(resolve => server.close(resolve)));

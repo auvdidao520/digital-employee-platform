@@ -206,10 +206,6 @@ export function createPlatformServer(store, approvals = []) {
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
-  function taskBoardData(spaceId) {
-    return { drafts: store.dispatchDraftsForSpace(spaceId), records: store.conversationsForSpace(spaceId) };
-  }
-
   function showTaskEvidence({ response, principal, url }) {
     const anchor = dispatchRequestAnchor(url.searchParams);
     try {
@@ -241,7 +237,7 @@ export function createPlatformServer(store, approvals = []) {
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
     ["/team", { GET: requireSession(({ response, principal }) =>
       html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
-    ["/tasks", { GET: workspaceCollection(tasksPage, taskBoardData) }],
+    ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/conversations", {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),

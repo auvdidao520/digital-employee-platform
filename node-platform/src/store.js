@@ -100,8 +100,8 @@ export function openStore(filename) {
   checkDatabaseHeader(filename);
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
-  function transaction(action) {
-    db.exec("BEGIN IMMEDIATE");
+  function transaction(action, mode = "write") {
+    db.exec(mode === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const value = action();
       db.exec("COMMIT");
@@ -166,9 +166,16 @@ export function openStore(filename) {
     `);
 
     const intents = dispatchIntentStore(db, transaction);
+    const results = dispatchResultStore(db, transaction, intents.dispatchIntentForSpace);
     return {
       ...intents,
-      ...dispatchResultStore(db, transaction, intents.dispatchIntentForSpace),
+      ...results,
+      taskBoardForSpace(spaceId) {
+        // The draft and receipt views must classify each attempt from the same read snapshot.
+        return transaction(() => ({
+          drafts: intents.dispatchDraftsForSpace(spaceId), records: results.conversationsForSpace(spaceId)
+        }), "read");
+      },
       createAccount(username, displayName, { salt, hash }) {
         return transaction(() => {
           const account = insertUser.get(username, displayName, salt, hash);
