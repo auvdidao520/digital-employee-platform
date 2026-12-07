@@ -6,12 +6,12 @@ if (filter && rows.length) {
   const count = filter.querySelector("output");
   const empty = document.querySelector("#draft-no-match");
   const normal = text => text.normalize("NFKC").trim().toLowerCase();
-  const indexed = rows.map(row => ({ row, text: normal(row.cells[0].textContent + " " + row.cells[1].textContent) }));
+  const indexed = rows.map(row => ({ row, values: [0, 1].map(col => normal(row.cells[col].textContent)) }));
   function update() {
     const query = normal(input.value);
     let matches = 0;
-    for (const { row, text } of indexed) {
-      const visible = !query || text.includes(query);
+    for (const { row, values } of indexed) {
+      const visible = !query || values.some(value => value.includes(query));
       row.hidden = !visible;
       matches += Number(visible);
     }
