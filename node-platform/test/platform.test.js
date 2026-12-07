@@ -884,6 +884,100 @@ test("未确认详情只向所属空间显示对应原文，同标题和长正�
   assert.match(css, /\.dispatch-original pre\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
 });
 
+test("工单只查询已确认的原实例，可信最终报告落库且跨空间不可见", { timeout: 20_000 }, async t => {
+  const marker = randomUUID();
+  const token = randomBytes(24).toString("hex");
+  const file = databaseFixture(t);
+  const [owner, other] = ["owner", "other"].map(name => ({
+    username: name + ".report", displayName: name, password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, other]) assert.equal(addAccount(file, account).status, 0);
+  const calls = [];
+  let result = { state: "in-progress" };
+  let returnBinding = marker;
+  const bridge = createServer((req, res) => {
+    calls.push({ method: req.method, url: req.url });
+    assert.equal(req.headers.authorization, "Bearer " + token);
+    assert.equal(req.headers["x-dep-binding"], marker);
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+      binding: returnBinding, key: req.url.split("/").at(-1), result
+    }));
+  });
+  await once(bridge.listen(0, "127.0.0.1"), "listening");
+  t.after(() => new Promise(resolve => bridge.close(resolve)));
+  const approval = { spaceId: 1, memberId: 1, generation: 1, bindingKey: "approved-report",
+    port: bridge.address().port, expectedBinding: marker, token };
+  const approvalFile = join(dirname(file), "approved.json");
+  writeFileSync(approvalFile, JSON.stringify([approval]), { mode: 0o600 });
+  const store = openStore(file);
+  let accepted;
+  let pending;
+  try {
+    assert.equal(store.registerMember(owner.username, "employee", "原员工", approval.bindingKey), true);
+    const reserve = title => store.recordDispatchIntent(1, {
+      memberId: 1, requestId: randomUUID(), title, instruction: title
+    }, approval).intent;
+    accepted = reserve("等待回传");
+    pending = reserve("没有接收回执");
+    assert.equal(store.recordDispatchAcceptance(1, {
+      intentId: accepted.id, bindingGeneration: accepted.bindingGeneration,
+      attemptKey: accepted.attemptKey, bridgeBinding: marker
+    }), "recorded");
+  } finally { store.close(); }
+
+  let app = await start(t, file, "0", approvalFile);
+  const [cookie, otherCookie] = await Promise.all([owner, other].map(async account => readCookie(await app.login(account))));
+  const board = await (await app.http("/tasks", { cookie })).text();
+  const anchors = [...board.matchAll(/\/tasks\/detail\?anchor=(dispatch-[\w-]{43})/g)].map(x => x[1]);
+  assert.equal(anchors.length, 2);
+  const [pendingAnchor, acceptedAnchor] = anchors;
+  const detail = "/tasks/detail?anchor=" + acceptedAnchor;
+  const pull = (auth, anchor, headers) => app.http("/tasks/refresh-report", {
+    method: "POST", cookie: auth, body: new URLSearchParams({ anchor }), headers
+  });
+  assert.match(await (await app.http(detail, { cookie })).text(), /查询员工报告/);
+  assert.equal(calls.length, 0);
+  assert.equal((await pull(cookie, pendingAnchor)).status, 404);
+  assert.equal((await pull(otherCookie, acceptedAnchor)).status, 404);
+  assert.equal((await pull(cookie, acceptedAnchor, { Origin: "https://invalid.example" })).status, 403);
+  assert.equal(calls.length, 0);
+
+  const waiting = await pull(cookie, acceptedAnchor);
+  assert.equal(waiting.status, 303);
+  const noticePath = waiting.headers.get("Location");
+  assert.ok(noticePath.startsWith(detail + "&notice="));
+  for (let i = 0; i < 2; i++) {
+    assert.match(await (await app.http(noticePath, { cookie })).text(), /原员工仍在处理/);
+  }
+  assert.equal((await app.http(noticePath, { cookie: otherCookie })).status, 404);
+  const secondOwnerCookie = readCookie(await app.login(owner));
+  assert.notEqual(secondOwnerCookie, cookie);
+  const sameOwnerDifferentSession = await app.http(noticePath, { cookie: secondOwnerCookie });
+  assert.equal(sameOwnerDifferentSession.status, 200);
+  assert.doesNotMatch(await sameOwnerDifferentSession.text(), /原员工仍在处理/);
+  assert.match(await (await app.http(noticePath, { cookie })).text(), /原员工仍在处理/);
+  result = { state: "result", taskId: "t1", round: 1, reportId: 2, summary: "一项结果", draft: "原报告 <保留>" };
+  returnBinding = randomUUID();
+  const mismatch = await pull(cookie, acceptedAnchor);
+  assert.match(await (await app.http(mismatch.headers.get("Location"), { cookie })).text(), /未能核实最终报告/);
+  returnBinding = marker;
+  const saved = await pull(cookie, acceptedAnchor);
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get("Location"), detail);
+  const page = await (await app.http(detail, { cookie })).text();
+  assert.match(page, /平台已记录报告.*原报告 &lt;保留&gt;/s);
+  assert.doesNotMatch(page, /查询员工报告/);
+  assert.equal((await app.http(detail, { cookie: otherCookie })).status, 404);
+  assert.equal((await pull(cookie, acceptedAnchor)).status, 303);
+  assert.deepEqual(calls, Array.from({ length: 3 }, () => ({
+    method: "GET", url: "/work-order-results/" + accepted.attemptKey
+  })));
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port);
+  assert.match(await (await app.http(detail, { cookie })).text(), /原报告 &lt;保留&gt;/);
+});
+
 test("增员申请、满额审批和绑定只在各自空间，拒绝重复审批", { timeout: 20_000 }, async t => {
   const file = databaseFixture(t);
   const [owner, other] = ["one", "two"].map(name => ({
