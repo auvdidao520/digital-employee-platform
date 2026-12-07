@@ -95,11 +95,19 @@ export function tasksPage(principal, drafts) {
   } else if (!drafts.length) {
     contents = '<p class="empty-state">目前没有派工草稿。</p>';
   } else {
-    contents = `<table aria-label="未发送的派工草稿">
+    contents = `<div id="draft-filter" class="draft-filter" role="search" aria-label="筛选派工草稿" hidden>
+  <label for="draft-query">查找草稿</label>
+  <input type="search" id="draft-query" maxlength="200" placeholder="按标题或员工查找" aria-controls="draft-table" />
+  <button type="button" class="mini" aria-label="清除查找" disabled>清除</button>
+  <output for="draft-query" role="status" aria-live="polite"></output>
+</div>
+<table id="draft-table" aria-label="未发送的派工草稿">
   <thead><tr><th scope="col">任务</th><th scope="col">负责员工</th><th scope="col">状态</th></tr></thead>
   <tbody>${drafts.map(draft => `
   <tr><td><strong>${escape(draft.title)}</strong></td><td>${escape(draft.assignee)}</td><td><span class="tag tag-pending">未发送</span></td></tr>`).join("")}</tbody>
-</table>`;
+</table>
+<p id="draft-no-match" class="empty-state filter-empty" hidden>没有匹配的草稿。</p>
+<script src="/tasks-filter.js" defer></script>`;
   }
   return workspacePage(principal, "/tasks", "任务看板", `
 <section class="panel">
