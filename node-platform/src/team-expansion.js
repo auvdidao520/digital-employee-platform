@@ -41,10 +41,12 @@ export const teamExpansionReviewMigration = `
 export const validExpansionDecision = value => value === "approved" || value === "rejected";
 
 export function teamExpansionStore(db, transaction, { ownerSpace, insertMember, audit }) {
-  const capacityColumns = `q.quota, (
+  const capacityColumns = `COALESCE(q.quota,role.default_quota) AS quota, (
     SELECT COUNT(*) FROM team_members m WHERE m.space_id = s.id AND m.role = 'employee'
   ) AS used`;
-  const quotaJoin = "LEFT JOIN team_employee_quotas q ON q.space_id = s.id";
+  const quotaJoin = `LEFT JOIN team_employee_quotas q ON q.space_id = s.id
+    LEFT JOIN team_role_profiles role ON role.space_id=s.id`;
+  const manualQuota = db.prepare("SELECT quota FROM team_employee_quotas WHERE space_id=?");
   const capacity = db.prepare(`SELECT ${capacityColumns} FROM spaces s ${quotaJoin} WHERE s.id = ?`);
   const setQuota = db.prepare(`
     INSERT INTO team_employee_quotas VALUES (?, ?) ON CONFLICT (space_id) DO UPDATE SET quota = excluded.quota
@@ -113,7 +115,7 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember, 
         if (spaceId === undefined) return false;
         const current = capacity.get(spaceId);
         if (quota < current.used) return false;
-        if (quota !== current.quota) {
+        if (quota !== manualQuota.get(spaceId)?.quota) {
           setQuota.run(spaceId, quota);
           audit.record("quota.set", spaceId, { quota });
         }

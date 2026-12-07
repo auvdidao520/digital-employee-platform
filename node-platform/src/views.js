@@ -132,7 +132,7 @@ export function recordExportPage(principal, error = "") {
 export function teamPage(principal, data) {
   if (!data) return workspacePage(principal, "/team", "我的团队",
     '<section class="panel"><p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p></section>');
-  const { members, capacity, canReview } = data;
+  const { members, capacity, canReview, profile } = data;
   const contents = members.length ? `<ul class="board-grid">${members.map(member => {
       const [status, tag, explanation] = teamMemberStatus(member);
       return `<li class="panel team-card">
@@ -149,6 +149,7 @@ export function teamPage(principal, data) {
   return workspacePage(principal, "/team", "我的团队", `<section class="panel">
     <div class="panel-header"><h2>员工名额</h2><a class="conversation-link" href="/team/expansion">增员申请</a></div>
     <p class="list-note">${quotaText(capacity)}，数字领导不计入。</p>
+    ${profile ? `<p>团队模板：<strong>${escape(profile.label)}</strong> · ${profile.manualQuota ? "账号独立额度" : "模板默认额度"}</p>` : ""}
     ${canReview ? '<a class="conversation-link" href="/team/review">增员审批</a>' : ""}
       <p class="list-note"><a class="conversation-link" href="/team/evidence">员工交付证据</a></p>
 </section>${contents}`);
@@ -260,14 +261,19 @@ function expansionTextField(id, name, label, value) {
 }
 
 export function expansionPage(principal, data, input = {}, error = "") {
-  const contents = data ? `<p class="list-note">${quotaText(data.capacity)}，数字领导不计入。</p>
+  const profile = data?.profile;
+  const chosenRole = input.role ?? profile?.role;
+  const suggested = profile ? `<details><summary>${escape(profile.label)}团队的常见员工职责</summary>
+    <ul>${profile.examples.map(([role,purpose])=>`<li><strong>${escape(role)}</strong>：${escape(purpose)}</li>`).join("")}</ul>
+    <p class="list-note">仅供填写申请参考，不自动创建或绑定员工。</p></details>` : "";
+  const contents = data ? `<p class="list-note">${quotaText(data.capacity)}，数字领导不计入。</p>${suggested}
     <form class="dispatch-compose" method="post" action="/team/expansion">
       ${expansionTextField("employee-name", "name", "员工名称", input.name)}
       <div class="field"><label for="employee-role">岗位</label>
         <select id="employee-role" name="role" required>
           <option value="">请选择</option>
           ${Object.entries(employeeRoles).map(([key, label]) =>
-            `<option value="${key}"${input.role === key ? " selected" : ""}>${label}</option>`).join("")}
+            `<option value="${key}"${chosenRole === key ? " selected" : ""}>${label}</option>`).join("")}
         </select></div>
       ${expansionTextField("employee-purpose", "purpose", "具体用途", input.purpose)}
       <button class="btn" type="submit">提交增员申请</button>

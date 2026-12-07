@@ -395,6 +395,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   function expansionData(spaceId) {
     return readCollection(id => ({
       capacity: store.employeeQuotaForSpace(id),
+      profile: store.teamRoleProfileForSpace(id),
       requests: store.expansionRequestsForSpace(id)
     }), spaceId);
   }
@@ -1031,6 +1032,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }],
     ["/team", { GET: workspaceCollection(teamPage, (spaceId, principal) => ({
       members: teamRoster(spaceId), capacity: store.employeeQuotaForSpace(spaceId),
+      profile: store.teamRoleProfileForSpace(spaceId),
       canReview: store.canReviewExpansion(principal.accountId)
     })) }],
     ["/team/leader", { GET: requireSession(showLeaderSummary) }],
