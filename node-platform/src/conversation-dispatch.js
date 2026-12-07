@@ -9,21 +9,32 @@ export function conversationDispatch(store, approvals) {
     approval.bindingKey === binding.bindingKey && approval.generation === binding.generation;
   const targets = spaceId => approvals.filter(approval => approval.spaceId === spaceId);
 
-  async function deliver(spaceId, approval, intent) {
+  async function deliver(spaceId, approval, intent, anchor) {
     const reply = await submitVikaWorkOrder(approval, {
       key: intent.attemptKey, title: intent.title, text: intent.instruction
     });
-    if (reply.state !== "accepted") return { state: reply.state };
+    if (reply.state !== "accepted") return { state: reply.state, anchor };
     const saved = store.recordDispatchAcceptance(spaceId, {
       intentId: intent.id, bindingGeneration: intent.bindingGeneration,
       attemptKey: reply.attemptKey, bridgeBinding: reply.bridgeBinding
     });
-    if (saved !== "recorded" && saved !== "already-recorded") return { state: "unconfirmed" };
-    return accepted(intent);
+    if (saved !== "recorded" && saved !== "already-recorded") return { state: "unconfirmed", anchor };
+    return { state: "accepted", anchor };
   }
 
-  function accepted({ attemptKey }) {
-    return { state: "accepted", anchor: dispatchAnchor(attemptKey.slice(attemptKey.indexOf("-") + 1)) };
+  async function send(spaceId, input) {
+    const approval = targets(spaceId).find(record => record.memberId === input.memberId);
+    if (!approval) return { state: "target-unavailable" };
+    const result = store.recordDispatchIntent(spaceId, input, approval);
+    const { intent } = result;
+    if (!intent) return { state: result.state };
+    const { attemptKey } = intent;
+    const anchor = dispatchAnchor(attemptKey.slice(attemptKey.indexOf("-") + 1));
+    if (result.accepted) return { state: "accepted", anchor };
+    if (inFlight.has(attemptKey)) return inFlight.get(attemptKey);
+    const pending = deliver(spaceId, approval, intent, anchor).finally(() => inFlight.delete(attemptKey));
+    inFlight.set(attemptKey, pending);
+    return pending;
   }
 
   return {
@@ -40,16 +51,12 @@ export function conversationDispatch(store, approvals) {
       const title = instruction.trim().split(/\r?\n/, 1)[0].slice(0, 80).toWellFormed();
       if (!validVikaOrderText(title, 200)) return { state: "invalid-order" };
 
-      const approval = targets(spaceId).find(record => record.memberId === memberId);
-      if (!approval) return { state: "target-unavailable" };
-      const result = store.recordDispatchIntent(spaceId, { memberId, requestId, title, instruction }, approval);
-      const { intent } = result;
-      if (!intent) return { state: result.state };
-      if (result.accepted) return accepted(intent);
-      if (inFlight.has(intent.attemptKey)) return inFlight.get(intent.attemptKey);
-      const pending = deliver(spaceId, approval, intent).finally(() => inFlight.delete(intent.attemptKey));
-      inFlight.set(intent.attemptKey, pending);
-      return pending;
+      return send(spaceId, { memberId, requestId, title, instruction });
+    },
+    async resume(spaceId, anchor) {
+      const original = store.reservedDispatchForAnchor(spaceId, anchor);
+      if (!original) return { state: "target-unavailable" };
+      return send(spaceId, original);
     }
   };
 }

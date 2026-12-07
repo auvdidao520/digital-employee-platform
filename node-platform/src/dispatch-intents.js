@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { dispatchAnchor } from "./dispatch-results.js";
+import { serializeVikaOrder } from "./vika-submit-order.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 
 export const dispatchMigration = `
@@ -44,9 +46,10 @@ export function dispatchIntentStore(db, transaction) {
     request_id AS requestId, attempt_nonce AS nonce, title, instruction`;
   const byRequest = db.prepare(`SELECT ${columns} FROM dispatch_intents WHERE space_id = ? AND request_id = ?`);
   const byId = db.prepare(`SELECT ${columns} FROM dispatch_intents WHERE space_id = ? AND id = ?`);
+  const nextId = db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM dispatch_intents");
   const insert = db.prepare(`
-    INSERT INTO dispatch_intents (space_id, member_id, binding_generation, request_id, attempt_nonce, title, instruction)
-    SELECT m.space_id, m.id, b.generation, ?, ?, ?, ?
+    INSERT INTO dispatch_intents (id, space_id, member_id, binding_generation, request_id, attempt_nonce, title, instruction)
+    SELECT ?, m.space_id, m.id, b.generation, ?, ?, ?, ?
     FROM team_members m JOIN vika_bindings b ON b.member_id = m.id
     WHERE m.space_id = ? AND m.id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
     RETURNING ${columns}
@@ -62,6 +65,11 @@ export function dispatchIntentStore(db, transaction) {
     FROM dispatch_destinations d LEFT JOIN dispatch_acceptances a ON a.intent_id = d.intent_id
     WHERE d.intent_id = ?
   `);
+  const reservedForSpace = db.prepare(`
+    SELECT i.id, i.attempt_nonce AS nonce
+    FROM dispatch_destinations p JOIN dispatch_intents i ON i.id = p.intent_id
+    WHERE i.space_id = ?
+  `);
   const pinDestination = db.prepare("INSERT INTO dispatch_destinations VALUES (?, ?, ?)");
   // The board gets only display fields, never the instruction or delivery identifiers.
   const draftsForSpace = db.prepare(`
@@ -75,6 +83,12 @@ export function dispatchIntentStore(db, transaction) {
   `);
   return {
     dispatchBindingsForSpace: spaceId => bindings.all(spaceId),
+    reservedDispatchForAnchor(spaceId, anchor) {
+      for (const { id, nonce } of reservedForSpace.iterate(spaceId)) {
+        if (dispatchAnchor(nonce) === anchor) return toIntent(byId.get(spaceId, id));
+      }
+      return null;
+    },
     dispatchDraftsForSpace(spaceId) {
       if (!positiveSafeInteger(spaceId)) return [];
       return draftsForSpace.all(spaceId);
@@ -104,7 +118,13 @@ export function dispatchIntentStore(db, transaction) {
           }
           return { state: "already-recorded", intent: toIntent(previous) };
         }
-        const row = insert.get(requestId, randomUUID(), title, instruction, spaceId, memberId);
+        // Calculate the exact key under the write lock before reserving any row.
+        const { id } = nextId.get();
+        const nonce = randomUUID();
+        if (approval && serializeVikaOrder({ key: id + "-" + nonce, title, text: instruction }) === null) {
+          return { state: "invalid-order" };
+        }
+        const row = insert.get(id, requestId, nonce, title, instruction, spaceId, memberId);
         if (!row) return { state: "target-unavailable" };
         if (approval) pinDestination.run(row.id, approval.port, approval.expectedBinding);
         return { state: "recorded", intent: toIntent(row) };

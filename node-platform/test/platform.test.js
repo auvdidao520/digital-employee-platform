@@ -379,7 +379,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
   const cookies = await Promise.all(accounts.map(async account => readCookie(await app.login(account))));
   const load = cookie => app.http("/conversations", { cookie });
   assert.equal((await load()).headers.get("Location"), "/login");
-  assert.match(await (await load(cookies[0])).text(), /暂无已接收的派工记录/);
+  assert.match(await (await load(cookies[0])).text(), /暂无派工记录/);
 
   const store = openStore(file);
   const bridgeBinding = randomUUID();
@@ -437,7 +437,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
 
 for (const [path, method, label, empty] of [
   ["/tasks", "dispatchDraftsForSpace", "任务看板", "目前没有派工草稿。"],
-  ["/conversations", "conversationsForSpace", "会话", "暂无已接收的派工记录。"]
+  ["/conversations", "conversationsForSpace", "会话", "暂无派工记录。"]
 ]) {
   test(label + "读取失败时返回 500，保留导航并能通过刷新恢复", async t => {
     const session = { accountId: 1, username: "qa.owner", displayName: "验收用户", spaceId: 4 };
@@ -591,6 +591,9 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   const send = (cookie, params, headers) => app.http("/conversations", {
     method: "POST", cookie, body: new URLSearchParams(params), headers
   });
+  const retry = (cookie, anchor, extra = {}) => app.http("/conversations/retry", {
+    method: "POST", cookie, body: new URLSearchParams({ anchor, ...extra })
+  });
   const form = await page(cookies[0]);
   assert.match(form, /<option value="1">批准员工/);
   assert.doesNotMatch(form, /其他员工|type="file"/);
@@ -604,19 +607,49 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.equal((await send(cookies[0], legacy)).status, 409);
   assert.equal(forwarded.length, 0);
 
+  await t.test("转义后超过桥请求上限，零写入零投递，修正后可沿原表单编号提交", async () => {
+    const instruction = "过大正文" + "\u0001".repeat(5900);
+    assert.ok(Buffer.byteLength(instruction) < 32_768);
+    assert.ok(Buffer.byteLength(JSON.stringify({ text: instruction })) > 32_768);
+    const tooLarge = await send(cookies[0], { ...values, instruction });
+    assert.equal(tooLarge.status, 400);
+    assert.match(await tooLarge.text(), /32 KiB/);
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT 1 FROM dispatch_intents WHERE request_id = ?").get(values.requestId), undefined);
+      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM dispatch_destinations").get().count, 0);
+    } finally { db.close(); }
+    assert.equal(forwarded.length, 0);
+  });
+
   const uncertain = await send(cookies[0], values);
   assert.equal(uncertain.status, 502);
   const retryHtml = await uncertain.text();
   assert.match(retryHtml, /接收未确认.*重试同次派工/s);
   assert.match(retryHtml, /摘录 &lt;合成文档&gt;\n保留正文/);
-  assert.ok(retryHtml.includes(values.requestId));
+  assert.equal(retryHtml.includes(values.requestId), false);
   assert.doesNotMatch(await page(cookies[0]), /实例已接收/);
   const drafts = await (await app.http("/tasks", { cookie: cookies[0] })).text();
   assert.match(drafts, /本地旧草稿/);
   assert.doesNotMatch(drafts, /摘录/);
   assert.equal(forwarded.length, 1);
 
-  const [first, duplicate] = await Promise.all([send(cookies[0], values), send(cookies[0], values)]);
+  const pendingPage = await page(cookies[0]);
+  assert.match(pendingPage, /摘录 &lt;合成文档&gt;.*接收未确认/s);
+  const anchor = /name="anchor" value="(dispatch-[\w-]{43})"/.exec(pendingPage)[1];
+  for (const secret of [values.requestId, forwarded[0].key, token, marker]) {
+    assert.equal(pendingPage.includes(secret), false);
+  }
+  assert.doesNotMatch(await page(cookies[1]), /摘录|接收未确认/);
+  assert.equal((await retry(cookies[1], anchor)).status, 403);
+  assert.equal((await retry(cookies[0], anchor, { instruction: "伪造文本" })).status, 400);
+  assert.equal(forwarded.length, 1);
+
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port, approvalFile);
+  assert.ok((await page(cookies[0])).includes(anchor));
+  const [first, duplicate] = await Promise.all([retry(cookies[0], anchor), retry(cookies[0], anchor)]);
   assert.equal(first.status, 303);
   assert.match(first.headers.get("Location"), /^\/conversations#dispatch-[\w-]{43}$/);
   assert.equal(duplicate.headers.get("Location"), first.headers.get("Location"));
@@ -636,18 +669,19 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   mode = "wrong-receipt";
   const pending = { ...values, requestId: randomUUID(), instruction: "桥返回不匹配标记" };
   assert.equal((await send(cookies[0], pending)).status, 502);
-  assert.doesNotMatch(await page(cookies[0]), /桥返回不匹配标记/);
+  const stillPending = await page(cookies[0]);
+  assert.match(stillPending, /桥返回不匹配标记.*接收未确认/s);
+  const pendingAnchor = /name="anchor" value="(dispatch-[\w-]{43})"/.exec(stillPending)[1];
 
-  const port = app.url.port;
   await app.stop();
   setApproval({ ...approval, expectedBinding: randomUUID() });
   app = await start(t, file, port, approvalFile);
-  assert.equal((await send(cookies[0], pending)).status, 409);
+  assert.equal((await retry(cookies[0], pendingAnchor)).status, 409);
   assert.equal(forwarded.length, 3);
   await app.stop();
   setApproval({ ...approval, generation: 2 });
   app = await start(t, file, port, approvalFile);
   assert.doesNotMatch(await page(cookies[0]), /<textarea/);
-  assert.equal((await send(cookies[0], pending)).status, 403);
+  assert.equal((await retry(cookies[0], pendingAnchor)).status, 403);
   assert.equal(forwarded.length, 3);
 });

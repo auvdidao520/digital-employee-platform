@@ -41,13 +41,22 @@ export function dispatchResultStore(db, transaction, findIntent) {
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
   const conversations = db.prepare(`
-    SELECT i.attempt_nonce AS nonce, i.title, m.name AS assignee, r.intent_id IS NOT NULL AS hasReport
-    FROM dispatch_intents i
-    JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
-    JOIN dispatch_acceptances a ON a.intent_id = i.id
-    LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
-    WHERE i.space_id = ?
-    ORDER BY i.id DESC LIMIT 50
+    WITH history AS (
+      SELECT i.id, i.attempt_nonce AS nonce, i.title, m.name AS assignee,
+        a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
+      FROM dispatch_intents i
+      JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
+      LEFT JOIN dispatch_acceptances a ON a.intent_id = i.id
+      LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
+      LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
+      WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)
+    ), recent AS (
+      SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
+    )
+    SELECT nonce, title, assignee, accepted, hasReport FROM (
+      SELECT * FROM history WHERE NOT accepted UNION ALL SELECT * FROM recent
+    )
+    ORDER BY accepted, id DESC
   `);
 
   function boundIntent(spaceId, { intentId, bindingGeneration, attemptKey }) {
@@ -58,6 +67,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
 
   return {
     conversationsForSpace(spaceId) {
+      // Always keep unresolved attempts visible, even when newer receipts fill the archive.
       return conversations.all(spaceId).map(({ nonce, ...record }) => ({ ...record, anchor: dispatchAnchor(nonce) }));
     },
     recordDispatchAcceptance(spaceId, attempt) {

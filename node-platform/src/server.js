@@ -139,6 +139,37 @@ export function createPlatformServer(store, approvals = []) {
     return conversationsPage(principal, records, { requestId: randomUUID(), ...input, employees });
   }
 
+  async function dispatchOutcome(response, principal, operation, input = {}) {
+    let result;
+    try {
+      result = await operation();
+    } catch (error) {
+      console.error("会话派工接收或入账未确认", error);
+      result = { state: "unconfirmed" };
+    }
+    if (result.state === "accepted") return redirect(response, "/conversations#" + result.anchor);
+
+    const messages = {
+      "invalid-order": [400, "请选择员工并输入有效的派工文本，编码后的请求不能超过 32 KiB。"],
+      "target-unavailable": [403, "该派工目标当前不可用。"],
+      "request-conflict": [409, "原派工的文本或目标已有记录，请勿改投后重试。"],
+      "conflict": [409, "实例拒绝该次派工，请核对已有记录。"],
+      "rejected": [422, "实例拒绝了该次派工。"],
+      "authorization-failed": [502, "实例未确认本次接收。请联系运维检查授权。"],
+      "unconfirmed": [502, "接收未确认。重试会使用同一次派工编号。"]
+    };
+    const [status, error] = messages[result.state];
+    const retryable = result.state === "unconfirmed" || result.state === "authorization-failed";
+    const records = readCollection(store.conversationsForSpace, principal.spaceId);
+    return html(response, records === null ? 500 : status, conversationPage(principal, records, {
+      memberId: input.memberId,
+      requestId: validDispatchRequestId(input.requestId) ? input.requestId : randomUUID(),
+      instruction: input.instruction?.slice(0, 6000), error,
+      retryAnchor: retryable ? result.anchor : undefined,
+      locked: result.state !== "invalid-order" || Boolean(input.anchor)
+    }));
+  }
+
   async function sendConversation({ request, response, principal }) {
     const params = await readForm(request, 64 * 1024);
     const fields = ["memberId", "requestId", "instruction"];
@@ -147,34 +178,19 @@ export function createPlatformServer(store, approvals = []) {
       requestId: params?.get("requestId"),
       instruction: params?.get("instruction") ?? ""
     };
-    let state = "invalid-order";
-    if (params?.size === fields.length && fields.every(field => params.has(field)) &&
-        /^[1-9][0-9]*$/.test(params.get("memberId"))) {
-      try {
-        const result = await dispatch.submit(principal.spaceId, input);
-        if (result.state === "accepted") return redirect(response, "/conversations#" + result.anchor);
-        state = result.state;
-      } catch (error) {
-        console.error("会话派工接收或入账未确认", error);
-        state = "unconfirmed";
-      }
+    const valid = params?.size === fields.length && fields.every(field => params.has(field)) &&
+      /^[1-9][0-9]*$/.test(params.get("memberId"));
+    return dispatchOutcome(response, principal, () => valid ? dispatch.submit(principal.spaceId, input) :
+      { state: "invalid-order" }, input);
+  }
+
+  async function retryConversation({ request, response, principal }) {
+    const params = await readForm(request, 1024);
+    const anchor = params?.get("anchor");
+    if (params?.size !== 1 || !anchor || anchor.length !== 52 || !/^dispatch-[\w-]{43}$/.test(anchor)) {
+      throw new RequestError(400, "无效的派工记录");
     }
-    const messages = {
-      "invalid-order": [400, "请选择员工并输入有效的派工文本。"],
-      "target-unavailable": [403, "该员工当前不可派工。"],
-      "request-conflict": [409, "原派工的文本或目标已有记录，请勿改投后重试。"],
-      "conflict": [409, "实例拒绝该次派工，请核对已有记录。"],
-      "rejected": [422, "实例拒绝了该次派工。"],
-      "authorization-failed": [502, "实例未确认本次接收。请联系运维检查授权。"],
-      "unconfirmed": [502, "接收未确认。重试会使用同一次派工编号。"]
-    };
-    const [status, error] = messages[state];
-    const records = readCollection(store.conversationsForSpace, principal.spaceId);
-    return html(response, records === null ? 500 : status, conversationPage(principal, records, {
-      memberId: input.memberId,
-      requestId: validDispatchRequestId(input.requestId) ? input.requestId : randomUUID(),
-      instruction: input.instruction.slice(0, 6000), error, retry: state === "unconfirmed" || state === "authorization-failed", locked: state !== "invalid-order"
-    }));
+    return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
   function currentSpace({ spaceId, displayName }) {
@@ -202,6 +218,7 @@ export function createPlatformServer(store, approvals = []) {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),
       POST: requireSession(sendConversation)
     }],
+    ["/conversations/retry", { POST: requireSession(retryConversation) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>
       json(response, 200, { accountId, username, displayName }), true) }],
     ["/api/space", { GET: requireSession(({ response, principal }) =>

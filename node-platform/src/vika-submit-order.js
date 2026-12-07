@@ -14,16 +14,20 @@ export function validVikaOrderText(value, limit) {
     !value.includes("\0") && value.isWellFormed() && !/^--[a-z][a-z-]*(?![\s\S])/i.test(value);
 }
 
+export function serializeVikaOrder({ key, title, text }) {
+  if (!validDispatchAttemptKey(key) || !validVikaOrderText(title, 200) || !validVikaOrderText(text, 6000)) return null;
+  const body = JSON.stringify({ key, title, text });
+  return Buffer.byteLength(body) <= 32_768 ? body : null;
+}
+
 // Caller supplies the originally authorized binding and stable attempt key.
 // No automatic retry, alternate route or new key on an unconfirmed response.
-export async function submitVikaWorkOrder(config, { key, title, text }, { timeoutMs = 6000 } = {}) {
+export async function submitVikaWorkOrder(config, order, { timeoutMs = 6000 } = {}) {
   const { port, token, expectedBinding } = config;
+  const { key } = order;
   validateVikaBridgeConfig({ port, token, expectedBinding });
-  if (!validDispatchAttemptKey(key) || !validVikaOrderText(title, 200) || !validVikaOrderText(text, 6000)) {
-    return { state: "invalid-order" };
-  }
-  const body = JSON.stringify({ key, title, text });
-  if (Buffer.byteLength(body) > 32_768) return { state: "invalid-order" };
+  const body = serializeVikaOrder(order);
+  if (body === null) return { state: "invalid-order" };
 
   const { status, value } = await requestVikaBridgeJson({ port, token }, "/work-orders", {
     timeoutMs, maxBytes: 4096, expectedBinding, body, successStatus: 202
