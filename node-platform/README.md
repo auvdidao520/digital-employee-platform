@@ -198,3 +198,36 @@ Node 平台可用真实 OpenViking 做资料列表、搜索及纯文本预览，
 「会话 → 搜索与归档会话」只查询登录账号的会话。可按员工、标题和起止日期（UTC，两端均含）筛选，每页最多 100 条，可继续查看更早记录。旧记录未记录建立时间，在不设日期限制时仍可查看，不会用迁移时间伪造历史。
 
 只有用户验收通过的会话可以归档。归档只将记录从会话动态隐藏，任务看板、验收证据、已知详情入口与记录导出不受影响；可从「已归档」筛选中恢复，不删除工单、消息或附件。
+
+### SQLite 离线迁移与回退演练
+
+仅在合成数据库或经授权的**离线副本**演练，不指向运行库，不启动 Vika，也不更换线上入口。冷拷贝前要确认写入进程均已停止、数据已完成 checkpoint（写回主库）；有未写回的 WAL 时不能只复制 `.sqlite` 文件。若不能停写，须由管理员使用 SQLite 一致性备份生成离线副本，不能用普通复制替代。
+
+1. 记录旧版提交、数据库 `application_id`、`user_version` 和原始副本的 SHA-256。保留原始副本，只把另一个工作副本交给新版。不要手改真实数据库的版本号。
+2. 验收新版工作副本：`PRAGMA quick_check` 返回 `ok`，`PRAGMA foreign_key_check` 为空；逐空间核对账号与员工归属、工单、公开编号、可信报告及验收条数。复用相同标题和原生任务号检验不同空间没有串数据。v13→v14 只新增历史时间字段和归档表；旧记录的建立日期保持未知，不伪造，不把已有会话自动归档。Java/MySQL 库、外部密钥、Vika 及 OpenViking 的外部数据不在迁移范围内。
+3. 若版本过新、数据库不属于本应用或升级失败，保留隔离的失败副本用于诊断，不在失败副本上强制降级。丢弃测试用工作副本，重新从未更改的原始副本生成一个工作副本，用旧版程序验证可读，核对原始副本 SHA-256 不变。回退旧快照不会包含切换后新增的数据；生产切换不在本演练内。
+
+复现三个路径（成功、拒绝不兼容版本、迁移中途报错并完整回滚）：
+
+```sh
+cd node-platform
+node --test test/migration-rehearsal.test.js
+```
+
+测试只创建系统临时目录中的合成 v13 SQLite，不读 `DEP_NODE_DB`。中途失败采用预置冲突表，确认同一事务中前一步已执行的 `ALTER TABLE` 也会回滚；最后重新复制原始快照，核对其数据、数据库版本与哈希。
+
+如需核对旧代码本身而不是只查 SQLite，在保存的旧版本工作树里执行下面的离线读取，路径必须指向**可丢弃的恢复副本**。该命令不启动应用、不会调用 Vika。最后两个参数是原始记录中的空间编号和该空间应显示的会话条数（示例为 1 和 2）。不要把旧版程序指向新版工作副本来“降级”。
+
+```sh
+node --input-type=module -e '
+import assert from "node:assert/strict";
+import { statSync } from "node:fs";
+import { openStore } from "./node-platform/src/store.js";
+const [file, rawSpace, rawExpected] = process.argv.slice(1);
+assert.ok(statSync(file).isFile(), "恢复副本必须存在");
+assert.match(rawSpace, /^[1-9][0-9]*$/);
+assert.match(rawExpected, /^(?:0|[1-9][0-9]*)$/);
+const store = openStore(file);
+try { assert.equal(store.conversationsForSpace(Number(rawSpace)).length, Number(rawExpected)); }
+finally { store.close(); }' /path/to/disposable-restored-copy.sqlite 1 2
+```
