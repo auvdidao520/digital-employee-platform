@@ -1,3 +1,4 @@
+import { triageFilters, triageHref } from "./task-triage.js";
 import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
@@ -16,7 +17,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -205,7 +206,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       console.error("会话派工接收或入账未确认", error);
       result = { state: "unconfirmed" };
     }
-    if (result.state === "accepted") return redirect(response, "/conversations#" + result.anchor);
+    if (result.state === "accepted") return redirect(response, input.back ?
+      taskDetailHref(result.anchor, input.back) : "/conversations#" + result.anchor);
 
     const messages = {
       "invalid-order": [400, "请选择员工并输入有效的派工文本，编码后的请求不能超过 32 KiB。"],
@@ -219,6 +221,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     };
     const [status, error] = messages[result.state];
     const retryable = result.state === "unconfirmed" || result.state === "authorization-failed";
+    if (input.back) return showPendingDispatch(response, principal, input.anchor, input.back, status, error);
     const records = readCollection(store.conversationsForSpace, principal.spaceId);
     return html(response, records === null ? 500 : status, conversationPage(principal, records, {
       memberId: input.memberId,
@@ -255,18 +258,38 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return anchor;
   }
 
-  function pendingDispatchDetail({ response, principal, url }) {
-    const anchor = dispatchRequestAnchor(url.searchParams);
+  function showPendingDispatch(response, principal, anchor, back, code = 200, error = "") {
     const record = store.reservedDispatchForAnchor(principal.spaceId, anchor);
-    if (!record) throw new RequestError(404, "派工记录不存在");
-    if (record.accepted) return redirect(response, "/conversations#" + anchor);
+    if (!record) return html(response, 404, pendingDispatchPage(principal, null, back));
+    if (record.accepted) return redirect(response, back ? taskDetailHref(anchor, back) : "/conversations#" + anchor);
     const { title, assignee, instruction, attachment } = record;
-    return html(response, 200, pendingDispatchPage(principal, { title, assignee, instruction, anchor, attachmentName: attachment?.name }));
+    return html(response, code, pendingDispatchPage(principal,
+      { title, assignee, instruction, anchor, attachmentName: attachment?.name }, back, error));
+  }
+
+  function pendingDispatchDetail({ response, principal, url }) {
+    const params = new URLSearchParams(url.searchParams);
+    const back = taskBackLink(params);
+    if (back && back.name !== "triage") throw new RequestError(400, "无效的返回入口");
+    return showPendingDispatch(response, principal, dispatchRequestAnchor(params), back);
   }
 
   async function retryConversation({ request, response, principal }) {
-    const anchor = dispatchRequestAnchor(await readForm(request, 1024));
-    return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
+    const form = await readForm(request, 1024);
+    const back = taskBackLink(form);
+    if (back && back.name !== "triage") throw new RequestError(400, "无效的返回入口");
+    const anchor = dispatchRequestAnchor(form);
+    return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor, back });
+  }
+
+  function showTasksTriage({ response, principal, url }) {
+    const params = url.searchParams;
+    const filter = params.get("filter") ?? "all";
+    if (params.size !== (params.has("filter") ? 1 : 0) || !triageFilters.has(filter)) {
+      throw new RequestError(400, "无效的派工筛选");
+    }
+    const data = readCollection(spaceId => dispatch.triage(spaceId, filter), principal.spaceId);
+    return html(response, data ? 200 : 503, tasksTriagePage(principal, data, filter));
   }
 
   function readDispatchStatuses({ response, principal, url }) {
@@ -353,7 +376,13 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   function taskBackLink(params) {
     const employee = params?.get("evidenceEmployee") ?? null;
     const history = params?.get("history") ?? null;
-    if (employee !== null && history !== null) throw new RequestError(400, "只允许一个返回入口");
+    const triage = params?.get("triage") ?? null;
+    if ([employee,history,triage].filter(value => value !== null).length > 1) throw new RequestError(400, "只允许一个返回入口");
+    if (triage !== null) {
+      if (params.getAll("triage").length !== 1 || !triageFilters.has(triage)) throw new RequestError(400, "无效的派工筛选");
+      params.delete("triage");
+      return { name:"triage", value:triage, href:triageHref(triage), label:"返回派工异常" };
+    }
     if (employee !== null) {
       if (!employee || params.getAll("evidenceEmployee").length !== 1 ||
           parseEvidenceEmployee(employee) === undefined) throw new RequestError(400, "无效的员工筛选");
@@ -641,6 +670,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       POST: requireSession(submitExpansionReview)
     }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
+    ["/tasks/triage", { query:true, GET:requireSession(showTasksTriage) }],
     ["/knowledge", { query: true, GET: requireSession(showKnowledge) }],
     ["/knowledge/detail", { query: true, GET: requireSession(showKnowledgeFile) }],
     ["/knowledge/import", { query: true, GET: requireSession(({ response, principal, url }) => {

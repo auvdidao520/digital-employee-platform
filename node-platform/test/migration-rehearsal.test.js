@@ -34,7 +34,7 @@ function snapshot(path) {
   }));
 }
 
-test("offline SQLite v13→v14 rehearsal: success, future version, partial migration and rollback", t => {
+test("offline SQLite rehearsal from v13 to the current schema: success, future version, partial migration and rollback", t => {
   const dir = mkdtempSync(join(tmpdir(), "dep-migration-rehearsal-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const original = join(dir, "immutable-synthetic-v13.sqlite");
@@ -59,6 +59,7 @@ test("offline SQLite v13→v14 rehearsal: success, future version, partial migra
   } finally { store.close(); }
   // Reconstruct the previous schema without relying on the time of migration.
   usingDatabase(original, {}, db => db.exec(`
+    DROP TABLE dispatch_terminal_observations;
     DROP TABLE conversation_archives;
     ALTER TABLE dispatch_intents DROP COLUMN created_at;
     PRAGMA user_version=13;
@@ -72,8 +73,9 @@ test("offline SQLite v13→v14 rehearsal: success, future version, partial migra
   copyFileSync(original, working);
   openStore(working).close();
   const after = snapshot(working);
-  assert.equal(after.version, 14);
+  assert.equal(after.version, 15);
   assert.ok(after.tables.includes("conversation_archives"));
+  assert.ok(after.tables.includes("dispatch_terminal_observations"));
   assert.ok(after.intentColumns.includes("created_at"));
   assert.deepEqual(after.integrity, [["ok"]]);
   assert.deepEqual(after.foreignKeys, []);
