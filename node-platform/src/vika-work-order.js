@@ -16,7 +16,6 @@ export async function readVikaWorkOrder(config, key, { timeoutMs = 2500 } = {}) 
   });
   if (status === 401 || status === 403) return noResult("authorization-failed");
   if (status === 409) return noResult("binding-mismatch");
-  if (status === 503) return noResult("not-ready");
   if (status !== 200 || !validBridgeBinding(value?.binding) || value.key !== key ||
       !Array.isArray(value.orders)) return noResult("unavailable");
   if (value.binding !== config.expectedBinding) return noResult("binding-mismatch");

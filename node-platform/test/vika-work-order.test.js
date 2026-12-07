@@ -65,7 +65,8 @@ test("invalid route keys never contact the bridge; HTTP errors and stalled respo
     await assert.rejects(readVikaWorkOrder(cfg, bad), TypeError);
   }
   assert.equal(requests, 0);
-  assert.deepEqual(await readVikaWorkOrder(cfg, key), { state: "not-ready" });
+  // The work-order endpoint does not check runtime readiness.
+  assert.deepEqual(await readVikaWorkOrder(cfg, key), { state: "unavailable" });
   behavior = res => res.writeHead(302, { Location: "http://127.0.0.1:1/" }).end();
   assert.deepEqual(await readVikaWorkOrder(cfg, key), { state: "unavailable" });
   behavior = res => res.write('{"orders":');
