@@ -1,3 +1,4 @@
+import { teamExpansionMigration, teamExpansionStore } from "./team-expansion.js";
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -52,7 +53,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -144,10 +145,14 @@ export function openStore(filename) {
     const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
     const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
     const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
+    const findOwnerSpace = db.prepare("SELECT s.id FROM spaces s JOIN accounts a ON a.id = s.owner_id WHERE a.username = ?");
     const insertMember = db.prepare(`
-      INSERT INTO team_members (space_id, role, name)
-      SELECT s.id, ?, ? FROM spaces s JOIN accounts a ON a.id = s.owner_id
-      WHERE a.username = ? ON CONFLICT DO NOTHING RETURNING id
+      INSERT INTO team_members (space_id, role, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id
+    `);
+    const findUnboundEmployee = db.prepare(`
+      SELECT 1 FROM team_members m JOIN team_expansion_requests r ON r.member_id = m.id AND r.space_id = m.space_id
+      WHERE m.space_id = ? AND m.id = ? AND m.role = 'employee' AND r.state = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM vika_bindings b WHERE b.member_id = m.id)
     `);
     const findBindingKey = db.prepare("SELECT 1 FROM vika_bindings WHERE binding_key = ?");
     const insertBinding = db.prepare(`
@@ -155,8 +160,10 @@ export function openStore(filename) {
       VALUES (?, 1, ?, 'pending_verification')
     `);
     const listMembers = db.prepare(`
-      SELECT role, name FROM team_members WHERE space_id = ?
-      ORDER BY role = 'leader' DESC, id
+      SELECT m.role, m.name, EXISTS (
+        SELECT 1 FROM vika_bindings b WHERE b.member_id = m.id AND b.state <> 'archived'
+      ) AS bound FROM team_members m WHERE m.space_id = ?
+      ORDER BY m.role = 'leader' DESC, m.id
     `);
     const findPrincipal = db.prepare(`
       SELECT a.id AS accountId, a.username, a.display_name AS displayName, p.id AS spaceId
@@ -166,8 +173,12 @@ export function openStore(filename) {
     `);
 
     const intents = dispatchIntentStore(db, transaction);
+    const ownerSpace = owner => findOwnerSpace.get(owner)?.id;
+    const addMember = (...args) => insertMember.get(...args);
+    const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember });
     return {
       ...intents,
+      ...expansion,
       ...dispatchResultStore(db, transaction, intents.dispatchIntentForSpace),
       createAccount(username, displayName, { salt, hash }) {
         return transaction(() => {
@@ -179,10 +190,20 @@ export function openStore(filename) {
       },
       registerMember(owner, role, name, binding) {
         return transaction(() => {
-          if (findBindingKey.get(binding)) return false;
-          const member = insertMember.get(role, name, owner);
+          const space = ownerSpace(owner);
+          if (space === undefined || findBindingKey.get(binding) ||
+              (role === "employee" && !expansion.employeeQuotaAllows(space))) return false;
+          const member = addMember(space, role, name);
           if (!member) return false;
           insertBinding.run(member.id, binding);
+          return true;
+        });
+      },
+      bindApprovedEmployee(owner, memberId, binding) {
+        return transaction(() => {
+          const space = ownerSpace(owner);
+          if (space === undefined || !findUnboundEmployee.get(space, memberId) || findBindingKey.get(binding)) return false;
+          insertBinding.run(memberId, binding);
           return true;
         });
       },

@@ -1,3 +1,4 @@
+import { validExpansion } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -6,7 +7,7 @@ import {
 } from "./auth.js";
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, tasksPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -212,6 +213,36 @@ export function createPlatformServer(store, approvals = []) {
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor });
   }
 
+  function expansionData(spaceId) {
+    return readCollection(id => ({
+      capacity: store.employeeQuotaForSpace(id),
+      requests: store.expansionRequestsForSpace(id)
+    }), spaceId);
+  }
+
+  function showExpansion({ response, principal }) {
+    const data = expansionData(principal.spaceId);
+    return html(response, data ? 200 : 500, expansionPage(principal, data));
+  }
+
+  async function submitExpansion({ request, response, principal }) {
+    const form = await readForm(request, 4096);
+    const input = Object.fromEntries(["name", "role", "purpose"].map(key => [key, form?.get(key) ?? ""]));
+    if (form?.size === 3 && validExpansion(input)) {
+      try {
+        const state = store.createExpansionRequest(principal.spaceId, input);
+        if (state === "created" || state === "already-pending") return redirect(response, "/team/expansion");
+      } catch (error) {
+        console.error("增员申请保存失败", error);
+        return html(response, 503, expansionPage(principal, expansionData(principal.spaceId), input,
+          "暂时无法保存申请，请稍后重试。"));
+      }
+    }
+    return html(response, 400, expansionPage(principal, expansionData(principal.spaceId), {
+      name: input.name.slice(0, 120), role: input.role, purpose: input.purpose.slice(0, 600)
+    }, "请填写员工名称、岗位和用途，名称不超过 60 字，用途不超过 300 字。"));
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -230,8 +261,10 @@ export function createPlatformServer(store, approvals = []) {
     ...browserAssets,
     ["/space", { GET: requireSession(({ response, principal }) =>
       html(response, 200, spacePage(principal, currentSpace(principal)))) }],
-    ["/team", { GET: requireSession(({ response, principal }) =>
-      html(response, 200, teamPage(principal, store.membersForSpace(principal.spaceId)))) }],
+    ["/team", { GET: workspaceCollection(teamPage, spaceId => ({
+      members: store.membersForSpace(spaceId), capacity: store.employeeQuotaForSpace(spaceId)
+    })) }],
+    ["/team/expansion", { GET: requireSession(showExpansion), POST: requireSession(submitExpansion) }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.dispatchDraftsForSpace) }],
     ["/conversations", {
       GET: workspaceCollection(conversationPage, store.conversationsForSpace),

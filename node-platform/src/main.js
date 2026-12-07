@@ -5,6 +5,7 @@ import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { readDispatchApprovals } from "./dispatch-approvals.js";
 import { createPlatformServer } from "./server.js";
 import { openStore, readMemberBinding } from "./store.js";
+import { validEmployeeQuota } from "./team-expansion.js";
 import { probeVikaBridge } from "./vika-health.js";
 import { validBindingKey } from "./vika-identifiers.js";
 import { bridgeFromVikaInventory, checkVikaInventory } from "./vika-inventory.js";
@@ -58,12 +59,49 @@ async function run() {
     const store = openStore(filename);
     try {
       if (!store.registerMember(owner, role, name.trim(), binding)) {
-        throw new Error("登记失败：账号不存在、实例标识已占用，或空间已有领导");
+        throw new Error("登记失败：请检查账号、实例标识、员工额度或现有领导");
       }
     } finally {
       store.close();
     }
     console.log("已登记成员，实例待验证");
+    return;
+  }
+  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee"].includes(command)) {
+    const [owner, value, option, ...extra] = args;
+    const integer = /^\d{1,15}$/.test(value ?? "") ? Number(value) : NaN;
+    if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
+    const store = openStore(filename);
+    try {
+      switch (command) {
+        case "set-employee-quota":
+          if (option !== undefined || !validEmployeeQuota(integer) || !store.setEmployeeQuota(owner, integer)) {
+            throw new Error("额度必须为 0–1000，且不得低于账号现有员工数");
+          }
+          console.log("已设置员工额度");
+          break;
+        case "list-expansion": {
+          if (value !== undefined) throw new Error("只需指定账号");
+          const requests = store.pendingExpansionRequests(owner);
+          if (!requests) throw new Error("账号不存在");
+          console.log(JSON.stringify(requests));
+          break;
+        }
+        case "decide-expansion": {
+          const result = store.decideExpansion(owner, integer, option);
+          if (!result) throw new Error("申请不存在、已处理，或审批参数/额度无效");
+          console.log(JSON.stringify(result));
+          break;
+        }
+        case "bind-approved-employee":
+          if (!Number.isSafeInteger(integer) || integer <= 0 || !validBindingKey(option) ||
+              !store.bindApprovedEmployee(owner, integer, option)) throw new Error("员工不是该账号的待绑定员工，或实例已占用");
+          console.log("已登记实例，仍需独立验证");
+          break;
+      }
+    } finally {
+      store.close();
+    }
     return;
   }
   if (command === "check-member-bridge") {
