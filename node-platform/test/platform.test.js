@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer, request } from "node:http";
@@ -272,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -301,6 +302,60 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   app = await start(t, file, port);
   assert.match(await (await getTeam(cookies[0])).text(), /甲方领导/);
+});
+
+test("团队仅为当前空间的已批准员工提供会话入口，撤销授权后旧地址失效", { timeout: 20_000 }, async t => {
+  const file = databaseFixture(t);
+  const [owner, outsider] = ["owner", "outside"].map(name => ({
+    username: name + ".team",
+    displayName: name,
+    password: randomBytes(18).toString("hex")
+  }));
+  for (const account of [owner, outsider]) assert.equal(addAccount(file, account).status, 0);
+  const store = openStore(file);
+  try {
+    for (const [username, role, name, key] of [
+      [owner.username, "employee", "可用员工", "owner-approved"],
+      [owner.username, "employee", "待批准员工", "owner-pending"],
+      [owner.username, "employee", "归档员工", "owner-past"],
+      [owner.username, "leader", "独立领导", "owner-lead"],
+      [outsider.username, "employee", "另一个账号的员工", "other-active"]
+    ]) assert.equal(store.registerMember(username, role, name, key), true);
+  } finally { store.close(); }
+  const db = new DatabaseSync(file);
+  try { db.prepare("UPDATE vika_bindings SET state = 'archived' WHERE member_id = 3").run(); }
+  finally { db.close(); }
+  const approvalFile = join(dirname(file), "team-approvals.json");
+  const token = randomBytes(32).toString("hex"), expectedBinding = randomUUID();
+  writeFileSync(approvalFile, JSON.stringify([{ spaceId: 1, memberId: 1, generation: 1,
+    bindingKey: "owner-approved", port: 49123, expectedBinding, token }]), { mode: 0o600 });
+  let app = await start(t, file, "0", approvalFile);
+  const [ownerCookie, otherCookie] = await Promise.all([owner, outsider].map(async x => readCookie(await app.login(x))));
+  const roster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.match(roster, /可用员工.*可派工.*href="\/conversations\?employee=1"/s);
+  assert.match(roster, /待批准员工.*待验证/s);
+  assert.match(roster, /归档员工.*已归档/s);
+  assert.match(roster, /独立领导.*领导协作待接入/s);
+  assert.equal((roster.match(/\/conversations\?employee=/g) ?? []).length, 1);
+  for (const hidden of [token, expectedBinding, "owner-approved", "另一个账号的员工"]) {
+    assert.equal(roster.includes(hidden), false);
+  }
+  const direct = "/conversations?employee=1";
+  let reply = await app.http(direct, { cookie: ownerCookie });
+  assert.equal(reply.status, 200);
+  assert.match(await reply.text(), /<option value="1" selected>可用员工/);
+  reply = await app.http(direct, { cookie: otherCookie });
+  assert.equal(reply.status, 404);
+  assert.doesNotMatch(await reply.text(), /可用员工/);
+  assert.equal((await app.http("/conversations?employee=2", { cookie: ownerCookie })).status, 404);
+  assert.equal((await app.http("/conversations?employee=1&space=1", { cookie: ownerCookie })).status, 400);
+  assert.equal((await app.http(direct, { cookie: ownerCookie, method: "POST" })).status, 400);
+  const port = app.url.port;
+  await app.stop();
+  app = await start(t, file, port);
+  const freshRoster = await (await app.http("/team", { cookie: ownerCookie })).text();
+  assert.doesNotMatch(freshRoster, /\/conversations\?employee=/);
+  assert.equal((await app.http(direct, { cookie: ownerCookie })).status, 404);
 });
 
 test("任务看板从会话派生归属，显示最近草稿但不带执行内容", { timeout: 20_000 }, async t => {
@@ -479,7 +534,7 @@ test("会话派工动态只显示本人已有接收回执的记录", { timeout: 
 });
 
 for (const [path, method, label, empty] of [
-  ["/tasks", "dispatchDraftsForSpace", "任务看板", "目前没有派工草稿。"],
+  ["/tasks", "taskBoardForSpace", "任务看板", "目前没有派工草稿。"],
   ["/conversations", "conversationsForSpace", "会话", "暂无派工记录。"]
 ]) {
   test(label + "读取失败时返回 500，保留导航并能通过刷新恢复", async t => {
@@ -493,7 +548,7 @@ for (const [path, method, label, empty] of [
       [method](spaceId) {
         assert.equal(spaceId, session.spaceId);
         if (failing) throw new Error(secret);
-        return [];
+        return path === "/tasks" ? { drafts: [], records: [] } : [];
       }
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
@@ -525,7 +580,7 @@ test("外观切换资源遵循静态路由和 CSP，登录与工作台共用唯�
   const server = createPlatformServer({
     principalForSession: () => session,
     membersForSpace: () => [],
-    dispatchDraftsForSpace: () => [],
+    taskBoardForSpace: () => ({ drafts: [], records: [] }),
     conversationsForSpace: () => []
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -620,6 +675,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
     });
     const receipt = await result.json();
     if (mode === "timeout") { mode = "forward"; return; }
+    if (mode === "wrong-file") { mode = "forward"; receipt.attachmentDigest = "0".repeat(64); }
     if (mode === "wrong-receipt") { mode = "forward"; receipt.binding = randomUUID(); }
     res.writeHead(result.status, { "Content-Type": "application/json" }).end(JSON.stringify(receipt));
   }));
@@ -640,7 +696,7 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   });
   const form = await page(cookies[0]);
   assert.match(form, /<option value="1">批准员工/);
-  assert.doesNotMatch(form, /其他员工|type="file"/);
+  assert.doesNotMatch(form, /其他员工/);
   const values = { memberId: 1, requestId: /name="requestId" value="([^"]+)"/.exec(form)[1],
     instruction: "摘录 <合成文档>\n保留正文" };
   assert.doesNotMatch(await page(cookies[1]), /<textarea|批准员工/);
@@ -729,6 +785,72 @@ test("会话经批准映射向隔离桥真实入队，只以匹配回执确认�
   assert.doesNotMatch(await page(cookies[0]), /<textarea/);
   assert.equal((await retry(cookies[0], pendingAnchor)).status, 403);
   assert.equal(forwarded.length, 3);
+
+  await t.test("附件随派工入队，回执必须匹配；隔离 Connector 可读取原始字节", async () => {
+    await app.stop();
+    setApproval(approval);
+    app = await start(t, file, port, approvalFile);
+    const bytes = Buffer.from("附件交付验证\n<中文>");
+    const fields = { memberId: 1, requestId: randomUUID(), instruction: "附带文件",
+      attachmentName: "验收.txt", attachmentContent: bytes.toString("base64") };
+    assert.equal((await send(cookies[1], fields)).status, 403);
+    assert.equal((await send(cookies[0], { ...fields, attachmentName: "demo.pdf" })).status, 400);
+    assert.equal((await send(cookies[0], {
+      ...fields, attachmentContent: Buffer.alloc(4097, 65).toString("base64")
+    })).status, 400);
+    assert.equal(forwarded.length, 3);
+
+    mode = "wrong-file";
+    assert.equal((await send(cookies[0], fields)).status, 502);
+    const attachmentPage = await page(cookies[0]);
+    const links = [...attachmentPage.matchAll(/href="\/conversations\/detail\?anchor=(dispatch-[\w-]{43})"/g)];
+    const attachmentAnchor = links[0][1];
+    assert.equal((await app.http("/conversations/detail?anchor=" + attachmentAnchor, { cookie: cookies[1] })).status, 404);
+    const ownDetail = await app.http("/conversations/detail?anchor=" + attachmentAnchor, { cookie: cookies[0] });
+    assert.match(await ownDetail.text(), /验收\.txt/);
+    await app.stop();
+    app = await start(t, file, port, approvalFile);
+    assert.equal((await retry(cookies[0], attachmentAnchor)).status, 303);
+    assert.deepEqual(forwarded[4], forwarded[3]);
+    assert.equal((await send(cookies[0], { ...fields, attachmentContent: Buffer.from("changed").toString("base64") })).status, 409);
+    assert.equal(forwarded.length, 5);
+    const env = { DEP_STATE_DIR: join(dir, "dep-state"), DEP_CONNECTOR_NAME: "dep" };
+    const connector = new URL("../../tools/dep-connector-poc/connector.mjs", import.meta.url);
+    const key = forwarded[3].key;
+    const keyMatch = createHash("sha256").update(bytes).digest("hex");
+    const eventId = "dep-task-" + key + "-a1";
+    const frames = child => {
+      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+      return async predicate => {
+        for (;;) {
+          const { value, done } = await lines.next();
+          assert.equal(done, false, "Connector exited before returning evidence");
+          const frame = JSON.parse(value);
+          if (predicate(frame)) return frame;
+        }
+      };
+    };
+    const child = spawn(process.execPath, [fileURLToPath(connector)], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const done = once(child, "exit");
+    t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await done; });
+    const next = frames(child);
+    const command = (id, operation, payload) => child.stdin.write(JSON.stringify({ id, type: "REQUEST", operation, payload }) + "\n");
+    command("spec", "spec");
+    const spec = await next(frame => frame.request_id === "spec");
+    assert.ok(spec.result.manifest.queries.includes("message.media"));
+    command("start", "start");
+    const event = await next(frame => frame.type === "EVENT" && frame.id === eventId);
+    assert.deepEqual(event.content.attachments, [{ id: keyMatch, type: "file", name: "验收.txt", size: bytes.length }]);
+    assert.doesNotMatch(JSON.stringify(event), new RegExp(fields.attachmentContent));
+    command("read", "action", { name: "message.media", input: { message_id: event.message.id, key: keyMatch } });
+    const result = await next(frame => frame.request_id === "read");
+    assert.equal(result.ok, true);
+    assert.deepEqual(readFileSync(result.result.media[0].path), bytes);
+    command("bad", "action", { name: "message.media", input: { message_id: event.message.id, key: "0".repeat(64) } });
+    assert.equal((await next(frame => frame.request_id === "bad")).ok, false);
+    command("stop", "stop");
+    await done;
+  });
 });
 
 test("未确认详情只向所属空间显示对应原文，同标题和长正文仍可区分", { timeout: 20_000 }, async t => {
