@@ -22,7 +22,11 @@ export function readLeaderAccess(filename) {
   } catch { throw new Error("领导工具授权需要独立凭据和有效的当前领导绑定"); }
 }
 
-export function createLeaderReadOnly(store, listApprovedEmployees, grants) {
+export function createLeaderReadOnly(store, listApprovedEmployees, grants, reservedTokens = []) {
+  const usedByOtherServices = new Set(reservedTokens);
+  if (grants.some(grant => usedByOtherServices.has(grant.token))) {
+    throw new Error("领导工具必须使用单独令牌，不得复用员工桥接或知识库凭据");
+  }
   const byToken = new Map(grants.map(({ token, ...binding }) => [tokenDigest(token), binding]));
   return {
     list(authorization) {

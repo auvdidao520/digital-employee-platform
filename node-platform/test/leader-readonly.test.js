@@ -41,8 +41,13 @@ test("leader read-only MCP calls the bound space, rejects worker identities and 
   const leaderToken=randomBytes(35).toString("base64url"), wrongRole=randomBytes(35).toString("base64url");
   const approval={spaceId:1,memberId:2,generation:1,bindingKey:"worker-alpha",port:32001,
     token:randomBytes(35).toString("hex"),expectedBinding:randomUUID()};
+  const leader = {spaceId:1,memberId:1,generation:1,bindingKey:"leader-alpha",token:leaderToken};
+  assert.throws(() => createPlatformServer(store,[approval],null,[{...leader,token:approval.token}]),
+    /不得复用员工桥接或知识库凭据/);
+  assert.throws(() => createPlatformServer(store,[],{port:3000,spaces:[{spaceId:2,user:"bravo",account:"ov",apiKey:leaderToken}]},[leader]),
+    /不得复用员工桥接或知识库凭据/);
   const server=createPlatformServer(store,[approval],null,[
-    {spaceId:1,memberId:1,generation:1,bindingKey:"leader-alpha",token:leaderToken},
+    leader,
     {spaceId:2,memberId:4,generation:1,bindingKey:"worker-bravo",token:wrongRole}
   ]);
   await once(server.listen(0,"127.0.0.1"),"listening");
@@ -52,6 +57,7 @@ test("leader read-only MCP calls the bound space, rejects worker identities and 
   const list=(token,suffix="")=>fetch(root+suffix,{headers:token?{Authorization:"Bearer "+token}:{}});
   assert.equal((await list()).status,401);
   assert.equal((await list(wrongRole)).status,403);
+  assert.equal((await list(approval.token)).status,401);
   assert.equal((await list(leaderToken,"?spaceId=2")).status,400);
   const response=await list(leaderToken);
   assert.equal(response.status,200);

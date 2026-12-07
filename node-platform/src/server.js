@@ -106,7 +106,9 @@ async function credentials(request) {
 export function createPlatformServer(store, approvals = [], knowledgeAccess = null, leaderAccess = []) {
   const knowledge = createPrivateKnowledge(knowledgeAccess);
   const dispatch = conversationDispatch(store, approvals);
-  const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess);
+  const leaderRead = createLeaderReadOnly(store, dispatch.employees, leaderAccess, [
+    ...approvals.map(row => row.token), ...(knowledgeAccess?.spaces ?? []).map(row => row.apiKey)
+  ]);
   let loginWindowEnd = 0;
   let loginAttempts = 0;
   let activeLogins = 0;
