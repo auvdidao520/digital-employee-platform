@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as wait } from "node:timers/promises";
+import { createPrivateKnowledge } from "../../node-platform/src/private-knowledge.js";
+
+const executable = process.argv[2];
+assert.ok(executable, "Pass the tested openviking-server executable");
+const path = mkdtempSync(join(tmpdir(),"dep-ov-private-"));
+const fixtureKey = () => randomUUID()+randomUUID();
+const rootKey = fixtureKey();
+const models = createServer(async (request, response) => {
+  try {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    let result;
+    if (request.url === "/v1/embeddings") {
+      const values = Array.isArray(input.input) ? input.input : [input.input];
+      result = { object:"list", model:input.model, data:values.map((item,index)=>{
+        const bytes=createHash("sha256").update(JSON.stringify(item)).digest();
+        return {object:"embedding",index,embedding:Array.from({length:16},(_,i)=>(bytes[i]+1)/256)};
+      }), usage:{prompt_tokens:1,total_tokens:1} };
+    } else if (request.url === "/v1/chat/completions") {
+      result = { id:"fixture", object:"chat.completion", created:0, model:input.model,
+        choices:[{index:0,message:{role:"assistant",content:"Synthetic test summary."},finish_reason:"stop"}],
+        usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2} };
+    } else { response.writeHead(404).end(); return; }
+    response.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(result));
+  } catch { response.writeHead(400).end(); }
+});
+await once(models.listen(0,"127.0.0.1"),"listening");
+const portProbe = createServer();
+await once(portProbe.listen(0,"127.0.0.1"),"listening");
+const port = portProbe.address().port;
+await new Promise(resolve=>portProbe.close(resolve));
+const url = "http://127.0.0.1:" + port;
+const apiBase = "http://127.0.0.1:"+models.address().port+"/v1";
+const configPath = join(path,"ov.conf");
+writeFileSync(configPath,JSON.stringify({
+  storage:{workspace:join(path,"storage"),vectordb:{name:"context",backend:"local"},agfs:{backend:"local"}},
+  server:{ host:"127.0.0.1",port,auth_mode:"api_key",root_api_key:rootKey },
+  embedding:{dense:{provider:"openai",api_base:apiBase,api_key:"fixture-not-a-model-key",dimension:16,model:"text-embedding-3-small"}},
+  vlm:{provider:"openai",api_base:apiBase,api_key:"fixture-not-a-model-key",model:"fixture-chat"}
+}),{mode:0o600});
+const child=spawn(executable,["--config",configPath],{cwd:path,env:{...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/_proxy$/i.test(name))),OPENVIKING_CONFIG_FILE:configPath,NO_PROXY:"127.0.0.1,localhost",no_proxy:"127.0.0.1,localhost"},stdio:["ignore","pipe","pipe"]});
+let logs="";
+for(const stream of [child.stdout,child.stderr])stream.on("data", b=>{logs=(logs+b).slice(-16000)});
+const exit=once(child,"exit");
+async function request(route, key, data) {
+  const response=await fetch(url+route,{method:data===undefined?"GET":"POST",
+    headers:{...(key?{"X-API-Key":key}:{}),...(data===undefined?{}:{"Content-Type":"application/json"})},
+    body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(20000)});
+  let result; try{ result=await response.json(); }catch{}
+  return { status:response.status, body:result };
+}
+function success(result, name) {
+  assert.ok(result.status>=200&&result.status<300&&result.body?.status==="ok",name+": "+result.status+" "+JSON.stringify(result.body?.error));
+  return result.body.result;
+}
+const read=(key,uri)=>request("/api/v1/content/read?"+new URLSearchParams({uri}),key);
+try{
+  let ready=false;
+  for(let attempt=0;attempt<120;attempt++){
+    if(child.exitCode!==null)break;
+    try{ready=(await request("/health")).status===200;}catch{}
+    if(ready)break;
+    await wait(250);
+  }
+  if(!ready)throw Error("OpenViking is not ready: "+logs.replaceAll(rootKey,"[test key]"));
+  success(await request("/api/v1/admin/accounts",rootKey,{account_id:"dep_fixture",admin_user_id:"fixture_admin"}),"account creation");
+  async function user(user_id){
+    const result=success(await request("/api/v1/admin/accounts/dep_fixture/users",rootKey,{user_id,role:"user"}),"user creation");
+    assert.equal(typeof result.user_key,"string","normal user's own key returned");
+    return result.user_key;
+  }
+  const a=await user("alice"), b=await user("bob");
+  const folder="viking://~/resources/digital-employee", uri=folder+"/private.md";
+  const explicit="viking://user/alice/resources/digital-employee/private.md";
+  const aNote="A-only synthetic receipt "+randomUUID();
+  const bNote="B-only synthetic receipt "+randomUUID();
+  for(const [key,note] of [[a,aNote],[b,bNote]]){
+    success(await request("/api/v1/fs/mkdir",key,{uri:folder}),"create private directory");
+    success(await request("/api/v1/content/write",key,{uri,content:note,mode:"replace",wait:true}),"write own private file");
+    assert.equal(success(await read(key,uri),"read own file").trim(),note);
+  }
+  assert.equal(success(await read(a,explicit),"owner can read explicit path").trim(),aNote);
+  const bLookup=await read(b,explicit);
+  assert.ok([403,404].includes(bLookup.status),"same-account user must not read Alice's explicit path: "+bLookup.status);
+  assert.doesNotMatch(JSON.stringify(bLookup.body),new RegExp(aNote));
+  for (const [key,owner] of [[a,"alice"],[b,"bob"]]) {
+    const result=success(await request("/api/v1/search/find",key,{query:"synthetic receipt",target_uri:folder,limit:10,score_threshold:0}),"scoped search");
+    const hits=result.resources ?? [];
+    assert.ok(hits.some(hit=>hit.uri.includes("/"+owner+"/")), "owner search must have actual indexed candidates");
+    const opposite=owner==="alice"?"bob":"alice";
+    assert.ok(hits.every(hit=>!hit.uri.includes("/"+opposite+"/")),"no cross-user search results");
+    console.log(owner+" search has "+hits.length+" same-owner hits");
+  }
+  const knowledge=createPrivateKnowledge({port,spaces:[
+    {spaceId:1,user:"alice",apiKey:a}, {spaceId:2,user:"bob",apiKey:b}
+  ]});
+  for (const [space,body] of [[1,aNote],[2,bNote]]) {
+    const listing=await knowledge.list(space);
+    assert.equal(listing.state,"ready");
+    assert.ok(listing.files.some(file=>file.name==="private.md"));
+    const search=await knowledge.list(space,"synthetic receipt");
+    assert.equal(search.state,"ready");
+    assert.ok(search.files.some(file=>file.name==="private.md"));
+    const own=await knowledge.read(space,"private.md");
+    assert.equal(own.state,"ready");
+    assert.equal(own.body.trim(),body);
+  }
+  assert.equal((await knowledge.list(3)).state,"disabled");
+  assert.equal((await knowledge.read(2,explicit)).state,"missing");
+  const wrong=createPrivateKnowledge({port,spaces:[{spaceId:8,user:"alice",apiKey:b}]});
+  assert.equal((await wrong.read(8,"private.md")).state,"missing");
+  console.log("Node adapter smoke: authorized lists, indexed searches, escaped path boundary, explicit wrong-key denial and no quota reviewer binding.");
+  const anonymous=await read(undefined,explicit);
+  assert.ok([401,403].includes(anonymous.status),"server is not in unauthenticated mode");
+  console.log("OpenViking private-resource smoke: distinct same-account user keys, same relative URI private content, direct unauthorized explicit read rejected.");
+} finally{
+  if(child.exitCode===null)child.kill();
+  await exit;
+  await new Promise(resolve=>models.close(resolve));
+  rmSync(path,{recursive:true,force:true});
+}

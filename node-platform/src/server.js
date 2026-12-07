@@ -1,3 +1,4 @@
+import { createPrivateKnowledge, validKnowledgeFile } from "./private-knowledge.js";
 import { expansionFormByteLimit, expansionTextLimits, validExpansion, validExpansionDecision } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, knowledgePage, knowledgeFilePage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -77,7 +78,8 @@ async function credentials(request) {
   return validCredentials(username, password) ? { username, password } : null;
 }
 
-export function createPlatformServer(store, approvals = []) {
+export function createPlatformServer(store, approvals = [], knowledgeAccess = null) {
+  const knowledge = createPrivateKnowledge(knowledgeAccess);
   const dispatch = conversationDispatch(store, approvals);
   let loginWindowEnd = 0;
   let loginAttempts = 0;
@@ -355,6 +357,27 @@ export function createPlatformServer(store, approvals = []) {
     return redirect(response, "/tasks/detail?anchor=" + anchor + "&notice=" + id);
   }
 
+  async function showKnowledge({ response, principal, url }) {
+    const params = url.searchParams;
+    const query = params.get("q")?.trim() ?? "";
+    if ((params.size && (params.size !== 1 || !params.has("q"))) || [...query].length > 160 ||
+        /[\p{Cc}]/u.test(query)) {
+      return html(response, 400, knowledgePage(principal, { state: "invalid" }));
+    }
+    const data = await knowledge.list(principal.spaceId, query);
+    return html(response, data.state === "unavailable" ? 503 : 200, knowledgePage(principal, data, query));
+  }
+
+  async function showKnowledgeFile({ response, principal, url }) {
+    const name = url.searchParams.get("file");
+    if (url.searchParams.size !== 1 || !validKnowledgeFile(name)) {
+      return html(response, 404, knowledgeFilePage(principal, null, { state: "missing" }));
+    }
+    const data = await knowledge.read(principal.spaceId, name);
+    const code = data.state === "ready" ? 200 : data.state === "unavailable" ? 503 : 404;
+    return html(response, code, knowledgeFilePage(principal, name, data));
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -384,6 +407,8 @@ export function createPlatformServer(store, approvals = []) {
       POST: requireSession(submitExpansionReview)
     }],
     ["/tasks", { GET: workspaceCollection(tasksPage, store.taskBoardForSpace) }],
+    ["/knowledge", { query: true, GET: requireSession(showKnowledge) }],
+    ["/knowledge/detail", { query: true, GET: requireSession(showKnowledgeFile) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/dispatch-status", { query: true, GET: requireSession(readDispatchStatuses, true) }],
