@@ -956,4 +956,12 @@ test("增员申请、满额审批和绑定只在各自空间，拒绝重复审�
   const team = await (await app.http("/team", { cookie })).text();
   assert.match(team, /员工额度 2 \/ 2/);
   assert.doesNotMatch(team, /驳回测试/);
+
+  const unicode = { name: "🧪".repeat(60), role: "engineering", purpose: "𠮷".repeat(300) };
+  assert.ok(String(new URLSearchParams(unicode)).length > 4096);
+  assert.equal((await send(cookie, unicode)).status, 303);
+  assert.match(await load(cookie), new RegExp(unicode.purpose));
+  assert.equal((await send(cookie, { ...input, name: "🧪".repeat(61) })).status, 400);
+  assert.equal((await send(cookie, { ...input, purpose: "𠮷".repeat(301) })).status, 400);
+  assert.equal((await send(cookie, { ...unicode, purpose: "𠮷".repeat(315) })).status, 413);
 });

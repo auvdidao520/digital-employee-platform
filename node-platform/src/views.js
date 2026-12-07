@@ -1,4 +1,4 @@
-import { employeeRoles } from "./team-expansion.js";
+import { employeeRoles, expansionTextLimits } from "./team-expansion.js";
 
 const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escape = text => String(text).replace(/[&<>"']/g, char => entities[char]);
@@ -134,7 +134,7 @@ export function expansionPage(principal, data, input = {}, error = "") {
   const contents = data ? `<p class="list-note">${quotaText(data.capacity)}，数字领导不计入。</p>
     <form class="dispatch-compose" method="post" action="/team/expansion">
       <div class="field"><label for="employee-name">员工名称</label>
-        <input id="employee-name" name="name" maxlength="60" value="${escape(input.name ?? "")}" required></div>
+        <input id="employee-name" name="name" pattern=".{1,${expansionTextLimits.name}}" title="最多 ${expansionTextLimits.name} 字" value="${escape(input.name ?? "")}" required></div>
       <div class="field"><label for="employee-role">岗位</label>
         <select id="employee-role" name="role" required>
           <option value="">请选择</option>
@@ -142,7 +142,7 @@ export function expansionPage(principal, data, input = {}, error = "") {
             `<option value="${key}"${input.role === key ? " selected" : ""}>${label}</option>`).join("")}
         </select></div>
       <div class="field"><label for="employee-purpose">具体用途</label>
-        <input id="employee-purpose" name="purpose" maxlength="300" value="${escape(input.purpose ?? "")}" required></div>
+        <input id="employee-purpose" name="purpose" pattern=".{1,${expansionTextLimits.purpose}}" title="最多 ${expansionTextLimits.purpose} 字" value="${escape(input.purpose ?? "")}" required></div>
       <button class="btn" type="submit">提交增员申请</button>
     </form>
     <h2>申请记录</h2>

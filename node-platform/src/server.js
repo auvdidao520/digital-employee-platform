@@ -1,4 +1,4 @@
-import { validExpansion } from "./team-expansion.js";
+import { expansionFormByteLimit, expansionTextLimits, validExpansion } from "./team-expansion.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -246,7 +246,7 @@ export function createPlatformServer(store, approvals = []) {
   }
 
   async function submitExpansion({ request, response, principal }) {
-    const form = await readForm(request, 4096);
+    const form = await readForm(request, expansionFormByteLimit);
     const input = Object.fromEntries(["name", "role", "purpose"].map(key => [key, form?.get(key) ?? ""]));
     if (form?.size === 3 && validExpansion(input)) {
       try {
