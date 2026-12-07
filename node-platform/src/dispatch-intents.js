@@ -56,8 +56,8 @@ export function dispatchIntentStore(db, transaction) {
   const byId = db.prepare(`SELECT ${columns} FROM dispatch_intents WHERE space_id = ? AND id = ?`);
   const nextId = db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM dispatch_intents");
   const insert = db.prepare(`
-    INSERT INTO dispatch_intents (id, space_id, member_id, binding_generation, request_id, attempt_nonce, title, instruction)
-    SELECT ?, m.space_id, m.id, b.generation, ?, ?, ?, ?
+    INSERT INTO dispatch_intents (id, space_id, member_id, binding_generation, request_id, attempt_nonce, title, instruction, created_at)
+    SELECT ?, m.space_id, m.id, b.generation, ?, ?, ?, ?, ?
     FROM team_members m JOIN vika_bindings b ON b.member_id = m.id
     WHERE m.space_id = ? AND m.id = ? AND m.role = 'employee' AND b.state = 'pending_verification'
     RETURNING ${columns}
@@ -148,7 +148,7 @@ export function dispatchIntentStore(db, transaction) {
         if (approval && serializeVikaOrder({ key: id + "-" + nonce, title, text: instruction, attachment }) === null) {
           return { state: "invalid-order" };
         }
-        const row = insert.get(id, requestId, nonce, title, instruction, spaceId, memberId);
+        const row = insert.get(id, requestId, nonce, title, instruction, Date.now(), spaceId, memberId);
         if (!row) return { state: "target-unavailable" };
         insertAnchor.run(row.id, dispatchAnchor(nonce));
         if (approval) pinDestination.run(row.id, approval.port, approval.expectedBinding);

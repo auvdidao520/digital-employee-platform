@@ -1,3 +1,4 @@
+import { conversationHistoryMigration, conversationHistoryStore } from "./conversation-history.js";
 import { employeeEvidenceStore } from "./employee-evidence.js";
 import { recordExportStore } from "./record-export.js";
 import { taskReviewMigration, taskReviewStore } from "./task-reviews.js";
@@ -59,7 +60,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -209,13 +210,14 @@ export function openStore(filename) {
       ...expansion,
       ...knowledgeImportStore(db, transaction),
       ...taskReviewStore(db, transaction),
+      ...conversationHistoryStore(db, transaction),
       employeeEvidenceForSpace: employeeEvidenceStore(db, transaction),
       accountRecordsForExport: recordExportStore(db),
       ...results,
       taskBoardForSpace(spaceId) {
         // The draft and receipt views must classify each attempt from the same read snapshot.
         return transaction(() => ({
-          drafts: intents.dispatchDraftsForSpace(spaceId), records: results.conversationsForSpace(spaceId)
+          drafts: intents.dispatchDraftsForSpace(spaceId), records: results.conversationsForSpace(spaceId, true)
         }), "read");
       },
       createAccount(username, displayName, { salt, hash }) {

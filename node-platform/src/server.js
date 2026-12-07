@@ -1,3 +1,4 @@
+import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
 import { parseEvidenceEmployee, evidenceFilterHref } from "./employee-evidence.js";
 import { recordExportLimit } from "./record-export.js";
 import { createLeaderReadOnly } from "./leader-readonly.js";
@@ -15,7 +16,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, taskEvidencePage, employeeEvidencePage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -349,25 +350,48 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return record?.report ? { ...record, ownerReview: store.taskReviewForSpace(spaceId, anchor) } : record;
   }
 
+  function taskBackLink(params) {
+    const employee = params?.get("evidenceEmployee") ?? null;
+    const history = params?.get("history") ?? null;
+    if (employee !== null && history !== null) throw new RequestError(400, "只允许一个返回入口");
+    if (employee !== null) {
+      if (!employee || params.getAll("evidenceEmployee").length !== 1 ||
+          parseEvidenceEmployee(employee) === undefined) throw new RequestError(400, "无效的员工筛选");
+      params.delete("evidenceEmployee");
+      return { name: "evidenceEmployee", value: employee, href: evidenceFilterHref(employee), label: "返回员工交付证据" };
+    }
+    if (history !== null) {
+      const filters = history.length <= 2048 && historyFilters(new URLSearchParams(history));
+      if (!filters || params.getAll("history").length !== 1) throw new RequestError(400, "无效的历史筛选");
+      params.delete("history");
+      return { name: "history", value: historyQuery(filters), href: historyHref(filters), label: "返回会话历史" };
+    }
+    return null;
+  }
+
+  function taskDetailHref(anchor, back, notice) {
+    const params = new URLSearchParams({ anchor });
+    if (back) params.set(back.name, back.value);
+    if (notice) params.set("notice", notice);
+    return "/tasks/detail?" + params;
+  }
+
   function showTaskEvidence({ response, principal, url, digest }) {
     const noticeId = url.searchParams.get("notice");
     const params = new URLSearchParams(url.searchParams);
     if (params.getAll("notice").length > 1) throw new RequestError(400, "无效的报告回执");
     params.delete("notice");
-    const backEmployee = params.get("evidenceEmployee");
-    if (backEmployee !== null && (!backEmployee || params.getAll("evidenceEmployee").length !== 1 ||
-        parseEvidenceEmployee(backEmployee) === undefined)) throw new RequestError(400, "无效的员工筛选");
-    params.delete("evidenceEmployee");
+    const back = taskBackLink(params);
     const anchor = dispatchRequestAnchor(params);
     try {
       const record = taskWithOwnerReview(principal.spaceId, anchor);
       const notice = noticeId && reportNotices.get(noticeId);
       const message = record?.accepted && !record.hasReport && notice &&
         notice.digest === digest && notice.anchor === anchor && notice.until > Date.now() ? notice.message : "";
-      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message, null, backEmployee));
+      return html(response, record ? 200 : 404, taskEvidencePage(principal, record, false, message, null, back));
     } catch (error) {
       console.error("任务详情读取失败", error);
-      return html(response, 500, taskEvidencePage(principal, null, true, "", null, backEmployee));
+      return html(response, 500, taskEvidencePage(principal, null, true, "", null, back));
     }
   }
 
@@ -376,20 +400,15 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const anchor = dispatchRequestAnchor(new URLSearchParams({ anchor: form?.get("anchor") ?? "" }));
     const decision = form?.get("decision");
     const note = form?.get("note") ?? "";
-    const backEmployee = form?.get("evidenceEmployee") ?? null;
-    if (backEmployee !== null && (!backEmployee || parseEvidenceEmployee(backEmployee) === undefined)) {
-      throw new RequestError(400, "无效的员工筛选");
-    }
-    const target = "/tasks/detail?" + new URLSearchParams({
-      anchor, ...(backEmployee === null ? {} : { evidenceEmployee: backEmployee })
-    });
+    const back = taskBackLink(form);
+    const target = taskDetailHref(anchor, back);
     const edit = { decision, note: note.slice(0, taskReviewNoteLimit) };
     const spaceId = principal.spaceId;
     const current = taskWithOwnerReview(spaceId, anchor);
     const reviewFailure = (status, message, record = current) => html(response, status,
-      taskEvidencePage(principal, record, false, "", { ...edit, message }, backEmployee));
-    if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false));
-    if (form?.size !== (backEmployee === null ? 3 : 4) || !form.has("note") || !taskReviewInput(decision, note)) {
+      taskEvidencePage(principal, record, false, "", { ...edit, message }, back));
+    if (!current?.report) return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
+    if (form?.size !== 3 || !form.has("note") || !taskReviewInput(decision, note)) {
       return reviewFailure(400, "请选择验收或退回。退回必须填写原因，最多 400 字符。");
     }
     let result;
@@ -405,17 +424,19 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       catch { return reviewFailure(503, "该报告可能已处理，暂时无法核对。已保留本次填写的理由。"); }
       return reviewFailure(409, "该报告已由本账号处理，不能覆盖原记录。", latest);
     }
-    return html(response, 404, taskEvidencePage(principal, null, false));
+    return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
   }
 
   async function refreshTaskReport({ request, response, principal, digest }) {
-    const anchor = dispatchRequestAnchor(await readForm(request, 1024));
+    const params = await readForm(request, 8192);
+    const back = taskBackLink(params);
+    const anchor = dispatchRequestAnchor(params);
     const { spaceId } = principal;
     const result = await dispatch.refreshReport(spaceId, anchor);
     if (result === "recorded" || result === "already-recorded") {
-      return redirect(response, "/tasks/detail?anchor=" + anchor);
+      return redirect(response, taskDetailHref(anchor, back));
     }
-    if (result === "not-found") return html(response, 404, taskEvidencePage(principal, null, false));
+    if (result === "not-found") return html(response, 404, taskEvidencePage(principal, null, false, "", null, back));
     const notices = {
       "target-unavailable": "原员工实例不可用，未查询其他员工。",
       "in-progress": "原员工仍在处理，没有最终报告。",
@@ -430,7 +451,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const message = notices[result] ?? "暂时未能核实最终报告，未修改工单状态。";
     if (reportNotices.size >= 128) reportNotices.delete(reportNotices.keys().next().value);
     reportNotices.set(id, { digest, anchor, message, until: Date.now() + 60_000 });
-    return redirect(response, "/tasks/detail?anchor=" + anchor + "&notice=" + id);
+    return redirect(response, taskDetailHref(anchor, back, id));
   }
 
   async function showKnowledge({ response, principal, url }) {
@@ -551,6 +572,39 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     return json(response, 200, result.value);
   }
 
+  function renderHistory(response, principal, filters, status = 200, message = "") {
+    if (!filters) return html(response, 400, conversationHistoryPage(principal, null, null, "无效的历史筛选。"));
+    let data;
+    try { data = store.conversationHistoryForSpace(principal.spaceId, filters); }
+    catch (error) {
+      console.error("会话历史读取失败", error);
+      return html(response, 503, conversationHistoryPage(principal, null, filters, "暂时无法读取会话历史，请稍后重试。"));
+    }
+    return html(response, data ? status : 404,
+      conversationHistoryPage(principal, data, filters, data ? message : "员工或会话页不存在，或不可访问。"));
+  }
+
+  async function archiveConversation({ request, response, principal }) {
+    const params = await readForm(request, 8192);
+    const anchor = params?.get("anchor"), action = params?.get("action");
+    if (!params || params.getAll("anchor").length !== 1 || params.getAll("action").length !== 1 || !validDispatchAnchor(anchor)) {
+      return renderHistory(response, principal, null);
+    }
+    params.delete("anchor");
+    params.delete("action");
+    const filters = historyFilters(params);
+    if (!filters || !["archive","restore"].includes(action)) return renderHistory(response, principal, null);
+    let result;
+    try { result = store.setConversationArchive(principal, anchor, action, Date.now()); }
+    catch (error) {
+      console.error("会话归档保存失败", error);
+      return renderHistory(response, principal, filters, 503, "暂时无法保存归档状态，请稍后重试。");
+    }
+    if (result === "done") return redirect(response, historyHref(filters));
+    return renderHistory(response, principal, filters, result === "missing" ? 404 : 409,
+      result === "missing" ? "会话不存在或不可访问。" : "只有验收通过的会话可以归档；待处理记录仍会保留。");
+  }
+
   function currentSpace({ spaceId, displayName }) {
     return { id: spaceId, name: displayName + "的个人空间" };
   }
@@ -612,6 +666,9 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
         return postConversation(context);
       }
     }],
+    ["/conversations/history", { query: true, GET: requireSession(({ response, principal, url }) =>
+      renderHistory(response, principal, historyFilters(url.searchParams))) }],
+    ["/conversations/history/archive", { POST: requireSession(archiveConversation) }],
     ["/conversations/detail", { query: true, GET: requireSession(pendingDispatchDetail) }],
     ["/conversations/retry", { POST: requireSession(retryConversation) }],
     ["/api/session", { GET: requireSession(({ response, principal: { accountId, username, displayName } }) =>

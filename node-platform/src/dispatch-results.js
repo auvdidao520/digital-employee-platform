@@ -37,7 +37,8 @@ export function dispatchResultStore(db, transaction, findIntent) {
   `);
   const insertResult = db.prepare("INSERT INTO dispatch_results VALUES (?, ?, ?, ?, ?, ?)");
   const history = `SELECT i.id, k.anchor, i.title, m.name AS assignee, f.name AS attachmentName,
-        a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport
+        a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport,
+        c.intent_id IS NOT NULL AS archived
       FROM dispatch_public_anchors k
       JOIN dispatch_intents i ON i.id = k.intent_id
       JOIN team_members m ON m.space_id = i.space_id AND m.id = i.member_id
@@ -45,6 +46,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
       LEFT JOIN dispatch_destinations p ON p.intent_id = i.id
       LEFT JOIN dispatch_results r ON r.intent_id = a.intent_id
       LEFT JOIN dispatch_attachments f ON f.intent_id = i.id
+      LEFT JOIN conversation_archives c ON c.intent_id = i.id
       WHERE i.space_id = ? AND (a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL)`;
   const evidenceForAnchor = db.prepare(history + " AND k.anchor = ?");
   const statusesForAnchors = db.prepare(`
@@ -58,7 +60,7 @@ export function dispatchResultStore(db, transaction, findIntent) {
     WHERE a.intent_id IS NOT NULL OR p.intent_id IS NOT NULL
   `);
   const conversations = db.prepare(`
-    WITH history AS (${history}), recent AS (
+    WITH source AS (${history}), history AS (SELECT * FROM source WHERE ? OR NOT archived), recent AS (
       SELECT * FROM history WHERE accepted ORDER BY id DESC LIMIT 50
     )
     SELECT anchor, title, assignee, attachmentName, accepted, hasReport FROM (
@@ -74,9 +76,9 @@ export function dispatchResultStore(db, transaction, findIntent) {
   }
 
   return {
-    conversationsForSpace(spaceId) {
+    conversationsForSpace(spaceId, includeArchived = false) {
       // Always keep unresolved attempts visible, even when newer receipts fill the archive.
-      return conversations.all(spaceId).map(row => ({ ...row }));
+      return conversations.all(spaceId, Number(includeArchived === true)).map(row => ({ ...row }));
     },
     dispatchStatusesForSpace(spaceId, anchors) {
       const statuses = Object.create(null);
