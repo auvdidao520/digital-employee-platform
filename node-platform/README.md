@@ -47,7 +47,7 @@ npm run member:add -- demo.user employee '技术助理' demo-tech
 本机管理员可检查已登记在指定账号下的实例标识。先按宿主部署记录独立核对桥接端口、预期标记和令牌；不要把刚从健康响应读出来的值当作预期值。令牌由宿主向命令进程提供为 `DEP_BRIDGE_TOKEN`，不要写入文档、仓库或命令参数。
 
 ```bash
-npm run member:check-bridge -- <账号> <实例标识> <桥接端口> <预期标记>
+npm run --silent member:check-bridge -- <账号> <实例标识> <桥接端口> <预期标记>
 ```
 
 `bridge-confirmed` 只表示本机桥接通过认证、就绪且标记匹配。端口不从网页接受，检查不发送任务、不改绑定状态，不替代宿主身份、独立存储、OpenViking 权限和 #69 实例端到端验证。浏览器仍显示「待验证」。
@@ -69,7 +69,7 @@ npm run member:check-bridge -- <账号> <实例标识> <桥接端口> <预期标
 在同一 Linux 宿主上，建议使用本机管理员维护的最新完整清单。不要使用聊天附件、网页输入或来历不明的清单。
 
 ```bash
-npm run member:check-inventory -- <账号> <实例标识> <部署清单.json>
+npm run --silent member:check-inventory -- <账号> <实例标识> <部署清单.json>
 ```
 
 命令先确认账号仍拥有这条待验证绑定，再检查整份清单的端口、标记和存储目录是否冲突，最后只从清单选取这一条记录的端口和预期标记访问本机桥接。仍由宿主单独提供**该实例**的 `DEP_BRIDGE_TOKEN`。成功后再确认绑定仍有效；不保存、打印或转发令牌，不改变绑定或派工状态，也不证明运行进程实际使用清单中的目录。

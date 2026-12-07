@@ -69,7 +69,7 @@ async function run() {
     const [owner, binding, port, expectedBinding, ...extra] = args;
     if (!validUsername(owner) || !validBindingKey(binding) ||
         !/^\d{1,5}$/.test(port ?? "") || !expectedBinding || extra.length) {
-      throw new Error("用法：npm run member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
+      throw new Error("用法：npm run --silent member:check-bridge -- <账号> <实例标识> <本机桥接端口> <预期标记>");
     }
     requirePendingBinding(owner, binding);
     return checkMemberBridge(owner, binding, { port: Number(port), expectedBinding });
@@ -77,7 +77,7 @@ async function run() {
   if (command === "check-member-inventory") {
     const [owner, binding, inventory, ...extra] = args;
     if (!validUsername(owner) || !validBindingKey(binding) || !inventory || extra.length) {
-      throw new Error("用法：npm run member:check-inventory -- <账号> <实例标识> <部署清单.json>");
+      throw new Error("用法：npm run --silent member:check-inventory -- <账号> <实例标识> <部署清单.json>");
     }
     requirePendingBinding(owner, binding);
     return checkMemberBridge(owner, binding, bridgeFromVikaInventory(inventory, binding));

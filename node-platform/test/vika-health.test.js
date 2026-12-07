@@ -161,12 +161,13 @@ test("inventory preflight selects only the registered instance and refuses stale
     return { bindingKey: "worker." + suffix, runtimeId: suffix + "-runtime", workspace, dataDir, bridgePort, expectedBinding };
   });
   const save = (instances = rows) => writeFileSync(inventory, JSON.stringify({ version: 1, instances }));
-  const run = (owner = "owner.a", credential = token) => promisify(execFile)(process.execPath,
-    [fileURLToPath(new URL("../src/main.js", import.meta.url)), "check-member-inventory", owner, "worker.a", inventory],
-    { env: { ...process.env, DEP_NODE_DB: filename, DEP_BRIDGE_TOKEN: credential } });
+  const run = (owner = "owner.a", credential = token) => promisify(execFile)("npm",
+    ["run", "--silent", "member:check-inventory", "--", owner, "worker.a", inventory],
+    { cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: { ...process.env, DEP_NODE_DB: filename, DEP_BRIDGE_TOKEN: credential } });
   const safe = (output, forbidden) => forbidden.every(raw => !output.includes(raw));
-  const absent = await run("owner.b").catch(error => error);
-  assert.match(absent.stderr, /该账号没有登记此实例标识/);
+  await assert.rejects(run("owner.b"), error => /该账号没有登记此实例标识/.test(error.stderr) &&
+    safe(error.stdout + error.stderr, [inventory, "owner.b", "worker.a", token]));
   assert.deepEqual(observed, []);
 
   save([rows[0]]);
