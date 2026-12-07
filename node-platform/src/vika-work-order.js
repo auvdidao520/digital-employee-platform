@@ -1,3 +1,4 @@
+import { validFollowupSequence, validFollowupText } from "./work-followups.js";
 import { artifactIdPattern, checkedArtifactBytes, declaredArtifacts, validArtifactMetadata } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { requestVikaBridgeJson, validateVikaBridgeConfig } from "./vika-bridge-http.js";
 import { validBridgeBinding, validNativeTaskId, positiveSafeInteger, validDispatchAttemptKey } from "./vika-identifiers.js";
@@ -50,20 +51,46 @@ export async function readVikaRoundResult(config, key, { timeoutMs = 2500 } = {}
     route: "/work-order-results/", acceptsPayload: value => isObject(value.result), timeoutMs
   });
   if (response.state !== "verified") return response;
-  const result = response.value.result;
-  const state = result?.state;
-  if (roundStatesWithoutEvidence.has(state)) return noResult(state);
-  if ((state !== "result" && state !== "no-result") ||
-      !validNativeTaskId(result.taskId) || !positiveSafeInteger(result.round) || !positiveSafeInteger(result.reportId)) {
-    return noResult("unavailable");
-  }
-  const { taskId, round, reportId } = result;
-  if (state === "no-result") return { state, taskId, round, reportId };
-  const { summary, draft } = result;
-  if (typeof summary !== "string" || typeof draft !== "string" || (!summary.trim() && !draft.trim())) {
-    return noResult("unavailable");
-  }
-  return { state, taskId, round, reportId, summary, draft };
+  return validatedRoundResult(response.value.result);
+}
+
+function validatedRoundResult(result, includeIdentity = false) {
+  const {state,taskId,round,reportId}=result ?? {};
+  const hasIdentity=validNativeTaskId(taskId) && positiveSafeInteger(round);
+  if (roundStatesWithoutEvidence.has(state)) return includeIdentity && hasIdentity ?
+    {state,taskId,round} : noResult(state);
+  if ((state!=="result" && state!=="no-result") || !hasIdentity || !positiveSafeInteger(reportId)) return noResult("unavailable");
+  if (state==="no-result") return {state,taskId,round,reportId};
+  const {summary,draft}=result;
+  if (typeof summary!=="string" || typeof draft!=="string" || (!summary.trim() && !draft.trim())) return noResult("unavailable");
+  return {state,taskId,round,reportId,summary,draft};
+}
+
+export async function readVikaFollowup(config,key,item,{timeoutMs=2500}={}) {
+  if (!validFollowupSequence(item.seq)) return noResult("unavailable");
+  const response=await readBoundAttempt(config,key,{
+    route:"/work-order-followups/",suffix:"/"+item.seq,timeoutMs,
+    acceptsPayload:value=>value.seq===item.seq && isObject(value.result)
+  });
+  if (response.state!=="verified") return noResult(response.state);
+  const status=validatedRoundResult(response.value.result,true);
+  if (status.taskId && (status.taskId!==item.taskId || status.round<=item.baseRound)) return noResult("mismatch");
+  return status;
+}
+
+export async function submitVikaFollowup(config,key,item,{timeoutMs=6000}={}) {
+  validateVikaBridgeConfig(config);
+  if(!validDispatchAttemptKey(key) || !validFollowupSequence(item.seq) || !validFollowupText(item.instruction)) return noResult("rejected");
+  const {status,value}=await requestVikaBridgeJson(config,"/work-order-followups/"+encodeURIComponent(key),{
+    timeoutMs,maxBytes:4096,expectedBinding:config.expectedBinding,successStatus:202,
+    body:JSON.stringify({seq:item.seq,baseSeq:item.baseSeq,taskId:item.taskId,
+      round:item.baseRound,reportId:item.baseReport,text:item.instruction})
+  });
+  if(status===409) return noResult("conflict");
+  if(status===400 || status===413) return noResult("rejected");
+  if(status!==202 || value?.queued!==true || value.binding!==config.expectedBinding || value.key!==key ||
+      value.seq!==item.seq) return noResult("unconfirmed");
+  return noResult("queued");
 }
 
 

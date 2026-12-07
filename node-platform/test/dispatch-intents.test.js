@@ -88,7 +88,7 @@ test("v3 database gains the dispatch ledger and retains the roster", async t => 
   const legacy = new DatabaseSync(file);
   try {
     legacy.exec(`
-      DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents;
+      DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents;
       DROP INDEX team_members_space;
       CREATE INDEX team_members_space ON team_members (space_id, id);
       PRAGMA user_version = 3;
@@ -102,7 +102,7 @@ test("v3 database gains the dispatch ledger and retains the roster", async t => 
   } finally { store.close(); }
   const migrated = new DatabaseSync(file, { readOnly: true });
   try {
-    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 16);
+    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 17);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(migrated.prepare("SELECT DISTINCT state FROM vika_bindings").all().map(row => row.state),
       ["pending_verification"]);
@@ -172,7 +172,7 @@ test("v4 migration preserves the draft, creates empty evidence, and enforces rec
   const previous = setupStore.recordDispatchIntent(1, input(1)).intent;
   setupStore.close();
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; PRAGMA user_version = 4"); }
+  try { old.exec("DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; PRAGMA user_version = 4"); }
   finally { old.close(); }
   const upgraded = openStore(file);
   try {
@@ -182,7 +182,7 @@ test("v4 migration preserves the draft, creates empty evidence, and enforces rec
   } finally { upgraded.close(); }
   const db = new DatabaseSync(file);
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 16);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 17);
     assert.throws(() => db.prepare("INSERT INTO dispatch_results VALUES (?, 't1', 1, 1, 's', 'd')").run(previous.id),
       /FOREIGN KEY constraint failed/);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -205,7 +205,7 @@ test("indexed anchors survive migration, reject other spaces and appear with the
     assert.deepEqual({ ...s.dispatchStatusesForSpace(1, [mine.anchor, other.anchor]) }, { [mine.anchor]: "unconfirmed" });
   } finally { s.close(); }
   const old = new DatabaseSync(file);
-  try { old.exec("DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; PRAGMA user_version = 10"); }
+  try { old.exec("DROP TABLE dispatch_followups; DROP TABLE daily_runs; DROP TABLE daily_schedules; DROP TABLE dispatch_terminal_observations; DROP TABLE conversation_archives; ALTER TABLE dispatch_intents DROP COLUMN created_at; DROP TABLE task_owner_reviews; DROP TABLE knowledge_imports; DROP TABLE dispatch_public_anchors; PRAGMA user_version = 10"); }
   finally { old.close(); }
   const current = openStore(file);
   try {

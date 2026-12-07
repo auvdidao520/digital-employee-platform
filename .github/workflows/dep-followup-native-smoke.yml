@@ -1,0 +1,33 @@
+name: Disposable Vika follow-up smoke
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dep-followup-native-smoke.yml"
+      - "tools/dep-connector-poc/**"
+      - "node-platform/src/work-followups.js"
+      - "node-platform/src/vika-work-order.js"
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install pinned Vika runtime dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Reopen the same task in the pinned TaskManager
+        run: node tools/dep-connector-poc/test/real-followup-smoke.mjs pinned-upstream/superagent

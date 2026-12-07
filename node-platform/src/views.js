@@ -1,3 +1,4 @@
+import { workFollowupHref } from "./work-followups.js";
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
@@ -447,6 +448,50 @@ function artifactHref(anchor,back,fileId) {
   return "/tasks/artifacts?"+params;
 }
 
+const followupLabels={
+  reserved:"接收未确认",queued:"已入队，尚未核实续接",running:"已在原工单续接",
+  ended:"原工单本轮已结束，未有成功报告",mismatch:"无法证明属于原工单，本轮结果未归入",
+  conflict:"原工单发生变化，未改投",result:"已保存原工单的本轮结果"
+};
+
+function followupFields(anchor,back,operation) {
+  return `<input type="hidden" name="anchor" value="${escape(anchor)}">
+    <input type="hidden" name="operation" value="${operation}">${taskBackField(back)}`;
+}
+
+export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
+  const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
+    : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
+      ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
+        <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
+        <details class="dispatch-original"><summary>查看本次追问</summary><pre>
+${escape(item.instruction)}</pre></details>
+        ${item.state==="result" ? `<details class="dispatch-original" open><summary>原员工本轮报告</summary>
+          <p>${escape(item.summary)}</p><pre>
+${escape(item.draft)}</pre></details>` : ""}
+        ${data.available && ["reserved","queued","running"].includes(item.state) ?
+          `<form method="post" action="/tasks/followups/action">
+            ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
+            <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
+        ${data.available && item.state==="reserved" ? `<form method="post" action="/tasks/followups/action">
+          ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
+          <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
+      </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
+      ${data.available && (!data.rows.length || data.rows[0].state==="result") ?
+        `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
+          ${followupFields(anchor,back,"send")}
+          <input type="hidden" name="requestId" value="${escape(requestId)}">
+          <div class="field"><label for="followup-text">向原员工追问</label>
+          <textarea id="followup-text" name="instruction" rows="4" maxlength="6000" required>
+${escape(instruction)}</textarea></div>
+          <button class="btn" type="submit">发送追问</button>
+        </form>` : ""}`;
+  return workspacePage(principal,"/tasks","原工单追问",`<section class="panel">
+    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${parts}
+    <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
+  </section>`);
+}
+
 export function taskArtifactsPage(principal, anchor, data, back, detailHref) {
   const contents=data.state==="missing" ? '<p class="empty-state">交付文件不存在、已失效或不可访问。</p>'
     : data.state!=="ready" ? `<p class="error" role="alert">暂时无法核实原实例中的交付文件。</p>
@@ -504,7 +549,8 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
         ${record.report.summary ? `<p>${escape(record.report.summary)}</p>` : ""}
         ${record.report.draft ? `<pre>\n${escape(record.report.draft)}</pre>` : ""}
       </details>
-      ${declaredArtifacts(record.report).length ? `<p><a class="conversation-link" href="${escape(artifactHref(record.anchor,back))}">查看交付文件</a></p>` : ""}` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
+      ${declaredArtifacts(record.report).length ? `<p><a class="conversation-link" href="${escape(artifactHref(record.anchor,back))}">查看交付文件</a></p>` : ""}
+      <p><a class="conversation-link" href="${escape(workFollowupHref(record.anchor,back))}">追问原员工</a></p>` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
         ${notice ? `<p role="status">${escape(notice)}</p>` : ""}
         ${record.accepted ? `<form method="post" action="/tasks/refresh-report">
           <input type="hidden" name="anchor" value="${escape(record.anchor)}">

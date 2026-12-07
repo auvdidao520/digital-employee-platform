@@ -3,7 +3,7 @@ import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachme
 import { dispatchAnchor } from "./dispatch-anchors.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
-import { readVikaArtifacts, readVikaRoundResult } from "./vika-work-order.js";
+import { readVikaArtifacts, readVikaFollowup, readVikaRoundResult, submitVikaFollowup } from "./vika-work-order.js";
 import { dispatchTitle, submitVikaWorkOrder } from "./vika-submit-order.js";
 
 export function conversationDispatch(store, approvals) {
@@ -79,7 +79,74 @@ export function conversationDispatch(store, approvals) {
     return outcome === "recorded" || outcome === "already-recorded" ? outcome : "unavailable";
   }
 
+  function followupTarget(spaceId, anchor) {
+    const intent=store.reservedDispatchForAnchor(spaceId,anchor);
+    if (!intent?.accepted || !store.dispatchResultForSpace(spaceId,intent.id)) return null;
+    const pinned=store.dispatchReportDestination(spaceId,intent.id);
+    return {intent,pinned,approval:reportTarget(spaceId,intent,pinned)};
+  }
+
+  const pendingFollowups=new Map();
+  function singleFollowup(key,run) {
+    if (pendingFollowups.has(key)) return pendingFollowups.get(key);
+    if (pendingFollowups.size>=8) return Promise.resolve("busy");
+    const action=run().finally(()=>pendingFollowups.delete(key));
+    pendingFollowups.set(key,action);
+    return action;
+  }
+
+  function enqueueFollowup(spaceId,target,item) {
+    if (!target.approval) return "target-unavailable";
+    if (item.state!=="reserved") return item.state;
+    const {intent,pinned,approval}=target;
+    return singleFollowup(intent.attemptKey+":"+item.seq,async()=>{
+      const result=await submitVikaFollowup(approval,intent.attemptKey,item);
+      if (reportTarget(spaceId,intent,pinned)!==approval) return "target-unavailable";
+      if (result.state==="queued" || result.state==="conflict") {
+        if (!store.markWorkFollowup(spaceId,intent.id,item.seq,result)) return "unconfirmed";
+      }
+      return result.state;
+    });
+  }
+
   return {
+    followups(spaceId,anchor) {
+      const source=followupTarget(spaceId,anchor);
+      if (!source) return null;
+      const rows=store.workFollowupsForSpace(spaceId,source.intent.id);
+      return rows ? { rows, available:Boolean(source.approval) } : null;
+    },
+    async startFollowup(spaceId,anchor,requestId,instruction) {
+      const source=followupTarget(spaceId,anchor);
+      if (!source) return "missing";
+      if (!source.approval) return "target-unavailable";
+      const result=store.reserveWorkFollowup(spaceId,source.intent.id,requestId,instruction);
+      return result.item ? enqueueFollowup(spaceId,source,result.item) : result.state;
+    },
+    async retryFollowup(spaceId,anchor,seq) {
+      const source=followupTarget(spaceId,anchor);
+      if (!source) return "missing";
+      const item=store.workFollowupForSpace(spaceId,source.intent.id,seq);
+      return item ? enqueueFollowup(spaceId,source,item) : "missing";
+    },
+    async refreshFollowup(spaceId,anchor,seq) {
+      const source=followupTarget(spaceId,anchor);
+      if (!source) return "missing";
+      const {intent,pinned,approval}=source;
+      if (!approval) return "target-unavailable";
+      const item=store.workFollowupForSpace(spaceId,intent.id,seq);
+      if (!item) return "missing";
+      if (["result","ended","mismatch"].includes(item.state)) return item.state;
+      const status=await readVikaFollowup(approval,intent.attemptKey,item);
+      if (reportTarget(spaceId,intent,pinned)!==approval) return "target-unavailable";
+      const {state,taskId}=status;
+      const mark={
+        "in-progress":"running","awaiting-report":"running","handed-back":"ended",
+        "ended-without-result":"ended","no-result":"ended","result":"result","mismatch":"mismatch"
+      }[state];
+      if (!mark || (mark!=="mismatch" && !taskId)) return state;
+      return store.markWorkFollowup(spaceId,intent.id,seq,{...status,state:mark}) ? mark : "unconfirmed";
+    },
     async artifacts(spaceId, anchor, fileId) {
       const intent=store.reservedDispatchForAnchor(spaceId,anchor);
       if (!intent?.accepted) return {state:"missing"};
