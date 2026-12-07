@@ -2,6 +2,7 @@ import { parseTextAttachment } from "../../tools/dep-connector-poc/text-attachme
 import { dispatchAnchor } from "./dispatch-results.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
+import { readVikaRoundResult } from "./vika-work-order.js";
 import { submitVikaWorkOrder, validVikaOrderText } from "./vika-submit-order.js";
 
 export function conversationDispatch(store, approvals) {
@@ -38,7 +39,41 @@ export function conversationDispatch(store, approvals) {
     return pending;
   }
 
+  function reportTarget(spaceId, intent, pinned) {
+    if (!pinned) return null;
+    const binding = store.dispatchBindingsForSpace(spaceId).find(row => row.memberId === intent.memberId);
+    if (!binding || binding.generation !== intent.bindingGeneration) return null;
+    return targets(spaceId).find(approval => matches(approval, binding) &&
+      approval.port === pinned.port && approval.expectedBinding === pinned.bridgeBinding) ?? null;
+  }
+
+  const pendingReports = new Map();
+  async function pullReport(spaceId, intent, pinned, approval) {
+    const result = await readVikaRoundResult(approval, intent.attemptKey);
+    if (reportTarget(spaceId, intent, pinned) !== approval) return "target-unavailable";
+    if (result.state !== "result") return result.state;
+    const outcome = store.recordDispatchResult(spaceId, {
+      intentId: intent.id, bindingGeneration: intent.bindingGeneration,
+      attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
+    }, result);
+    return outcome === "recorded" || outcome === "already-recorded" ? outcome : "unavailable";
+  }
+
   return {
+    async refreshReport(spaceId, anchor) {
+      const intent = store.reservedDispatchForAnchor(spaceId, anchor);
+      if (!intent?.accepted) return "not-found";
+      if (store.dispatchResultForSpace(spaceId, intent.id)) return "already-recorded";
+      const pinned = store.dispatchReportDestination(spaceId, intent.id);
+      const approval = reportTarget(spaceId, intent, pinned);
+      if (!approval) return "target-unavailable";
+      const key = intent.attemptKey;
+      if (pendingReports.has(key)) return pendingReports.get(key);
+      if (pendingReports.size >= 8) return "busy";
+      const attempt = pullReport(spaceId, intent, pinned, approval).finally(() => pendingReports.delete(key));
+      pendingReports.set(key, attempt);
+      return attempt;
+    },
     employees(spaceId) {
       const allowed = targets(spaceId);
       if (!allowed.length) return [];

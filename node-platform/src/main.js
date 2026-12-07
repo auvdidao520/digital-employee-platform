@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { passwordRecord, validCredentials, validUsername } from "./auth.js";
 import { readDispatchApprovals } from "./dispatch-approvals.js";
 import { createPlatformServer } from "./server.js";
-import { openStore, readMemberBinding } from "./store.js";
+import { openStore, readMemberBinding, readTeamAdminAudit } from "./store.js";
+import { validEmployeeQuota } from "./team-expansion.js";
 import { probeVikaBridge } from "./vika-health.js";
 import { validBindingKey } from "./vika-identifiers.js";
 import { bridgeFromVikaInventory, checkVikaInventory } from "./vika-inventory.js";
@@ -40,6 +41,8 @@ async function checkMemberBridge(owner, binding, config) {
   if (result !== "bridge-confirmed") process.exitCode = 1;
 }
 
+const adminNumber = value => /^\d{1,16}$/.test(value ?? "") ? Number(value) : NaN;
+
 async function run() {
   process.umask(0o077);
   if (command === "check-vika-inventory") {
@@ -49,6 +52,17 @@ async function run() {
     return;
   }
   if (filename === legacyDatabase) throw new Error("Node 平台必须使用独立数据库");
+  if (command === "list-admin-audit") {
+    const [owner, cursor, ...extra] = args;
+    const before = cursor === undefined ? undefined : adminNumber(cursor);
+    if (!validUsername(owner) || extra.length || (cursor !== undefined && (!Number.isSafeInteger(before) || before < 1))) {
+      throw new Error("只需指定有效账号和可选分页游标");
+    }
+    const audit = readTeamAdminAudit(filename, owner, before);
+    if (!audit) throw new Error("账号不存在");
+    console.log(JSON.stringify(audit));
+    return;
+  }
   if (command === "register-member") {
     const [owner, role, name, binding, ...extra] = args;
     if (!owner || !validUsername(owner) || !["leader", "employee"].includes(role) ||
@@ -58,12 +72,54 @@ async function run() {
     const store = openStore(filename);
     try {
       if (!store.registerMember(owner, role, name.trim(), binding)) {
-        throw new Error("登记失败：账号不存在、实例标识已占用，或空间已有领导");
+        throw new Error("登记失败：请检查账号、实例标识、员工额度或现有领导");
       }
     } finally {
       store.close();
     }
     console.log("已登记成员，实例待验证");
+    return;
+  }
+  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
+    const [owner, value, option, ...extra] = args;
+    const integer = adminNumber(value);
+    if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
+    const store = openStore(filename);
+    try {
+      switch (command) {
+        case "set-employee-quota":
+          if (option !== undefined || !validEmployeeQuota(integer) || !store.setEmployeeQuota(owner, integer)) {
+            throw new Error("额度必须为 0–1000，且不得低于账号现有员工数");
+          }
+          console.log("已设置员工额度");
+          break;
+        case "list-expansion": {
+          if (value !== undefined) throw new Error("只需指定账号");
+          const requests = store.pendingExpansionRequests(owner);
+          if (!requests) throw new Error("账号不存在");
+          console.log(JSON.stringify(requests));
+          break;
+        }
+        case "decide-expansion": {
+          const result = store.decideExpansion(owner, integer, option);
+          if (!result) throw new Error("申请不存在、已处理，或审批参数/额度无效");
+          console.log(JSON.stringify(result));
+          break;
+        }
+        case "set-expansion-reviewer":
+          if (option !== undefined || !["grant", "revoke"].includes(value) ||
+              !store.setExpansionReviewer(owner, value === "grant")) throw new Error("请指定存在的账号和 grant 或 revoke");
+          console.log(value === "grant" ? "已授权增员审批" : "已撤销增员审批");
+          break;
+        case "bind-approved-employee":
+          if (!Number.isSafeInteger(integer) || integer <= 0 || !validBindingKey(option) ||
+              !store.bindApprovedEmployee(owner, integer, option)) throw new Error("员工不是该账号的待绑定员工，或实例已占用");
+          console.log("已登记实例，仍需独立验证");
+          break;
+      }
+    } finally {
+      store.close();
+    }
     return;
   }
   if (command === "check-member-bridge") {
