@@ -65,4 +65,27 @@ test("each owner can pause or resume the current worker without a sidebar shift"
       assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     } finally {await a.close();await b.close();}
   }
+  assert.ok(store.setMemberDispatchPaused(users[0],1,1,true,Date.now()));
+  assert.equal(store.rotateEmployeeBinding("alpha",1,1,"replacement-alpha").state,"unresolved");
+  const attempt=store.reservedDispatchForAnchor(1,original);
+  const proof={intentId:attempt.id,bindingGeneration:1,attemptKey:attempt.attemptKey,bridgeBinding:approval.expectedBinding};
+  assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
+  assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t6",round:1,reportId:1,
+    summary:"Recorded old-generation report",draft:"Synthetic completed work"}),"recorded");
+  assert.deepEqual(store.rotateEmployeeBinding("alpha",1,1,"replacement-alpha"),{state:"pending_verification",generation:2});
+  for(const width of [320,390,681,1280]){
+    const ctx=await browser.newContext({viewport:{width,height:900}});
+    try{
+      await ctx.addCookies([{name:sessionCookieName(port),value:users[0].session,url:base}]);
+      const owner=await ctx.newPage();
+      assert.equal((await owner.goto(base+"/team")).status(),200);
+      assert.match(await owner.locator("main").innerText(),/待验证/);
+      assert.match(await owner.locator("main").innerText(),/当前实例为第 2 代/);
+      assert.equal(await owner.getByRole("link",{name:"向alpha worker发起派工"}).count(),0);
+      assert.doesNotMatch(await owner.locator("main").innerText(),/replacement-alpha/);
+      assert.equal((await owner.goto(base+"/tasks/detail?anchor="+original)).status(),200);
+      assert.match(await owner.locator("main").innerText(),/Recorded old-generation report/);
+    } finally{await ctx.close();}
+  }
+
 });

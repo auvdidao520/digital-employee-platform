@@ -134,6 +134,21 @@ async function run() {
     }
     return;
   }
+  if (command === "rotate-employee-binding") {
+    const [owner, member, generation, binding, ...extra]=args;
+    if (!validUsername(owner)||extra.length)throw new Error("用法：member:rotate -- <账号> <员工编号> <当前代际> <新实例标识>");
+    const store=openStore(filename);
+    try {
+      const result=store.rotateEmployeeBinding(owner,adminNumber(member),adminNumber(generation),binding);
+      if(result.state!=="pending_verification"){
+        const errors={"must-pause":"先暂停该员工的新派工。",unresolved:"先核对旧工单与已发追问，仍有未确认结果。",
+          "binding-already-used":"实例标识已使用，不能复用。"};
+        throw new Error(errors[result.state]??"员工、绑定代际或参数不匹配。");
+      }
+      console.log(JSON.stringify(result));
+    } finally {store.close();}
+    return;
+  }
   if (command === "check-member-bridge") {
     const [owner, binding, port, expectedBinding, ...extra] = args;
     if (!validUsername(owner) || !validBindingKey(binding) ||
