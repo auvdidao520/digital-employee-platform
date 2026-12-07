@@ -36,6 +36,7 @@ h1, h2, p { margin: 0; overflow-wrap: anywhere; }
 .sidebar {
   display: flex; flex-direction: column; position: sticky; top: 0;
   height: 100vh; height: 100dvh; padding: 22px 0 14px;
+  overflow-y: auto;
   background: var(--sidebar); border-right: 1px solid var(--line);
   backdrop-filter: blur(20px) saturate(180%);
 }
@@ -105,7 +106,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .workspace { display: block; }
   .sidebar {
-    position: static; height: auto; padding: 8px 12px;
+    position: static; height: auto; overflow: visible; padding: 8px 12px;
     display: grid; grid-template-columns: minmax(0,1fr) auto;
     align-items: center; border-right: 0; border-bottom: 1px solid var(--line);
   }
