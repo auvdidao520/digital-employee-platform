@@ -28,7 +28,8 @@ const binding = readFileSync(marker, "utf8").trim();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const eventKey = /^[1-9][0-9]*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 if (!uuid.test(binding)) throw new Error("Invalid binding marker");
-let readRoundResult, outputReader;
+let readRoundResult;
+const outputReader=localOutputReader(process.env.DEP_ARTIFACT_WORKSPACE,native);
 const eventIdFor = key => "dep-task-" + key + "-a1";
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
 function authorized(request) {
@@ -125,7 +126,7 @@ function queueTextAttachment({ key, title, text }, attachment) {
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 
-createServer(async (request, response) => {
+const bridge=createServer(async (request, response) => {
   try {
     if (!authorized(request)) return send(response, 401, { error: "Unauthorized" });
     const route = new URL(request.url, "http://localhost").pathname;
@@ -172,14 +173,13 @@ createServer(async (request, response) => {
     const output = /^\/work-order-artifacts\/([^/]+)(?:\/([a-f0-9]{64}))?$/.exec(route);
     if (output && request.method === "GET" && eventKey.test(output[1])) {
       const [,key,id] = output;
-      if (outputReader === undefined) outputReader=localOutputReader(process.env.DEP_ARTIFACT_WORKSPACE,native);
       if (!outputReader) return send(response,404,{ error:"No published output" });
       readRoundResult ??= prepareRoundResult(native);
       const report=readRoundResult(eventIdFor(key));
       if (report.state!=="result") return send(response,404,{ error:"No published output" });
       return send(response,200,{ binding,key,
         report:{ taskId:report.taskId,round:report.round,reportId:report.reportId },
-        files:outputReader(report,id) });
+        files:outputReader.forReport(report,id) });
     }
     const result = /^\/work-order-results\/([^/]+)$/.exec(route);
     if (result && request.method === "GET" && eventKey.test(result[1])) {
@@ -198,4 +198,6 @@ createServer(async (request, response) => {
   } catch {
     send(response, 503, { error: "Vika bridge request unavailable" });
   }
-}).listen(port, "127.0.0.1");
+});
+bridge.once("close",()=>outputReader?.close());
+bridge.listen(port,"127.0.0.1");

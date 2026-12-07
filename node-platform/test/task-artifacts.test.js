@@ -16,7 +16,8 @@ import { artifactDigest, artifactId } from "../../tools/dep-connector-poc/output
 
 test("only exact final-report publications download through the original owner and runtime", {skip:process.platform!=="linux"}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),"dep-output-"));
-  const workspace=join(dir,"workspace"),workdir=join(workspace,"tasks","t1"),published=join(workdir,"dep-exports");
+  const workspaceParent=join(dir,"workspace-parent"),workspace=join(workspaceParent,"workspace");
+  const workdir=join(workspace,"tasks","t1"),published=join(workdir,"dep-exports");
   mkdirSync(published,{recursive:true});
   const contents=Buffer.from("仅这条记录可下载\n");
   const sha=artifactDigest(contents), id=artifactId("result.txt",sha);
@@ -119,7 +120,20 @@ test("only exact final-report publications download through the original owner a
   assert.equal((await get(listing+"&file="+id)).status,404);
   rmSync(published);
   renameSync(moved,published);
-  writeFileSync(join(published,"result.txt"),"New draft in the same file path");
-  assert.equal((await get(listing+"&file="+id)).status,404);
+  const movedParent=join(dir,"moved-parent");
+  renameSync(workspaceParent,movedParent);
+  const replacement=join(dir,"replacement-parent");
+  const fakeExports=join(replacement,"workspace","tasks","t1","dep-exports");
+  mkdirSync(fakeExports,{recursive:true});
+  writeFileSync(join(fakeExports,"result.txt"),contents);
+  symlinkSync(replacement,workspaceParent);
+  const pinnedPath=join(movedParent,"workspace","tasks","t1","dep-exports","result.txt");
+  writeFileSync(pinnedPath,"The original workspace's file is now different");
+  assert.equal((await get(listing+"&file="+id)).status,404); // Matching bytes in the replacement root cannot qualify.
   assert.match(await (await get(listing)).text(),/没有已核验的下载文件/);
+  writeFileSync(pinnedPath,contents);
+  rmSync(join(fakeExports,"result.txt"));
+  const originalOnly=await get(listing+"&file="+id);
+  assert.equal(originalOnly.status,200);
+  assert.deepEqual(Buffer.from(await originalOnly.arrayBuffer()),contents);
 });

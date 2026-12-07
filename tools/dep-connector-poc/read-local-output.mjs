@@ -4,12 +4,24 @@ import { declaredArtifacts, maxArtifactBytes, verifiedTextArtifact } from "./out
 
 export function localOutputReader(folder, native) {
   if (process.platform!=="linux" || !folder || !isAbsolute(folder)) return null;
-  let workspace;
-  try { workspace=realpathSync(folder); }
-  catch { return null; }
   const directoryFlags=constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_DIRECTORY;
   const fileFlags=constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK;
-  const byTask=native.prepare("SELECT workdir FROM tasks WHERE id=?");
+  let workspace, rootFd, byTask;
+  try {
+    workspace=realpathSync(folder);
+    byTask=native.prepare("SELECT workdir FROM tasks WHERE id=?");
+    // Pin the configured root once, walking from '/' without following links
+    // in any ancestor. Later reads never reopen the root by its pathname.
+    rootFd=openSync("/",directoryFlags);
+    for (const component of workspace.split("/").filter(Boolean)) {
+      const next=openSync("/proc/self/fd/"+rootFd+"/"+component,directoryFlags);
+      closeSync(rootFd);
+      rootFd=next;
+    }
+  } catch {
+    if (rootFd!==undefined) closeSync(rootFd);
+    return null;
+  }
 
   function forReport(report, requestedId) {
     if (report?.state!=="result" || typeof report.taskId!=="string" || !/^t[1-9][0-9]{0,6}$/.test(report.taskId)) return [];
@@ -19,9 +31,8 @@ export function localOutputReader(folder, native) {
     if (!candidates.length) return [];
     const result=[], dirs=[];
     try {
-      dirs.push(openSync(workspace,directoryFlags));
       for (const name of ["tasks",report.taskId,"dep-exports"]) {
-        dirs.push(openSync("/proc/self/fd/"+dirs.at(-1)+"/"+name,directoryFlags));
+        dirs.push(openSync("/proc/self/fd/"+(dirs.at(-1) ?? rootFd)+"/"+name,directoryFlags));
       }
       for (const spec of candidates) {
         let fd;
@@ -47,5 +58,5 @@ export function localOutputReader(folder, native) {
     finally { for (const fd of dirs.reverse()) closeSync(fd); }
     return result;
   }
-  return forReport;
+  return {forReport,close:()=>closeSync(rootFd)};
 }
