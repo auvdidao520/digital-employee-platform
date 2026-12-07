@@ -8,7 +8,8 @@ import { loginPage, spacePage, teamPage, tasksPage } from "./views.js";
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
   ["theme-dark.css", "text/css; charset=utf-8"],
-  ["theme.js", "text/javascript; charset=utf-8"]
+  ["theme.js", "text/javascript; charset=utf-8"],
+  ["tasks-filter.js", "text/javascript; charset=utf-8"]
 ].map(([name, mime]) => {
   const contents = readFileSync(new URL(name, import.meta.url));
   return ["/" + name, { GET: ({ response }) => send(response, 200, mime, contents) }];
@@ -152,7 +153,7 @@ export function createPlatformServer(store) {
   }, async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Security-Policy",
-      "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     response.setHeader("X-Content-Type-Options", "nosniff");
     // 让浏览器的同源表单保留 Origin，供下方的来源校验使用。
     response.setHeader("Referrer-Policy", "same-origin");

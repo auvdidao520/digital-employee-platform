@@ -337,6 +337,11 @@ test("任务看板从会话派生归属，显示最近草稿但不带执行内�
   assert.equal(res.headers.get("Cache-Control"), "no-store");
   const html = await res.text();
   assert.match(html, /href="\/tasks" aria-current="page"/);
+  assert.match(html, /id="draft-filter"[^>]* hidden/);
+  assert.match(html, /<script src="\/tasks-filter\.js" defer><\/script>/);
+  const filterScript = await app.http("/tasks-filter.js", { cookie: cookieA });
+  assert.match(filterScript.headers.get("Content-Type"), /^text\/javascript/);
+  assert.match(await filterScript.text(), /addEventListener\("input", update\)/);
   assert.match(html, /甲方 &lt;最新草稿&gt;.*甲方 &lt;员工&gt;.*未发送/s);
   assert.doesNotMatch(html, /甲方草稿_01|乙方|私有执行指令|fixture-a/);
   assert.equal(html.includes(newest.attemptKey), false);
