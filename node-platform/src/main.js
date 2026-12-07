@@ -67,7 +67,7 @@ async function run() {
     console.log("已登记成员，实例待验证");
     return;
   }
-  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee"].includes(command)) {
+  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
     const [owner, value, option, ...extra] = args;
     const integer = /^\d{1,15}$/.test(value ?? "") ? Number(value) : NaN;
     if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
@@ -93,6 +93,11 @@ async function run() {
           console.log(JSON.stringify(result));
           break;
         }
+        case "set-expansion-reviewer":
+          if (option !== undefined || !["grant", "revoke"].includes(value) ||
+              !store.setExpansionReviewer(owner, value === "grant")) throw new Error("请指定存在的账号和 grant 或 revoke");
+          console.log(value === "grant" ? "已授权增员审批" : "已撤销增员审批");
+          break;
         case "bind-approved-employee":
           if (!Number.isSafeInteger(integer) || integer <= 0 || !validBindingKey(option) ||
               !store.bindApprovedEmployee(owner, integer, option)) throw new Error("员工不是该账号的待绑定员工，或实例已占用");

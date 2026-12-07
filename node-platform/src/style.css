@@ -215,3 +215,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .expansion-record { padding: 10px 0; overflow-wrap: anywhere; }
 .expansion-record p { margin: 4px 0; }
 .expansion-record strong { margin-right: 8px; }
+
+.review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

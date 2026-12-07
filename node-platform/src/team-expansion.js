@@ -29,11 +29,20 @@ export const teamExpansionMigration = `
     WHERE state = 'pending';
 `;
 
+export const teamExpansionReviewMigration = `
+  CREATE TABLE team_expansion_reviewers (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id)
+  ) STRICT;
+`;
+
+export const validExpansionDecision = value => value === "approved" || value === "rejected";
+
 export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }) {
-  const capacity = db.prepare(`
-    SELECT q.quota, (SELECT COUNT(*) FROM team_members m WHERE m.space_id = s.id AND m.role = 'employee') AS used
-    FROM spaces s LEFT JOIN team_employee_quotas q ON q.space_id = s.id WHERE s.id = ?
-  `);
+  const capacityColumns = `q.quota, (
+    SELECT COUNT(*) FROM team_members m WHERE m.space_id = s.id AND m.role = 'employee'
+  ) AS used`;
+  const quotaJoin = "LEFT JOIN team_employee_quotas q ON q.space_id = s.id";
+  const capacity = db.prepare(`SELECT ${capacityColumns} FROM spaces s ${quotaJoin} WHERE s.id = ?`);
   const setQuota = db.prepare(`
     INSERT INTO team_employee_quotas VALUES (?, ?) ON CONFLICT (space_id) DO UPDATE SET quota = excluded.quota
   `);
@@ -51,6 +60,40 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
     WHERE space_id = ? AND state = 'pending' ORDER BY id LIMIT 50
   `);
   const finish = db.prepare("UPDATE team_expansion_requests SET state = ?, member_id = ? WHERE space_id = ? AND id = ?");
+  const reviewer = db.prepare("SELECT 1 FROM team_expansion_reviewers WHERE account_id = ?");
+  const reviewerForSpace = db.prepare("SELECT owner_id AS accountId FROM spaces WHERE id = ?");
+  const grant = db.prepare("INSERT OR IGNORE INTO team_expansion_reviewers VALUES (?)");
+  const revoke = db.prepare("DELETE FROM team_expansion_reviewers WHERE account_id = ?");
+  const queue = db.prepare(`
+    SELECT r.id, a.username, r.name, r.role_tag AS role, r.purpose, ${capacityColumns}
+    FROM team_expansion_requests r JOIN spaces s ON r.space_id = s.id
+    JOIN accounts a ON a.id = s.owner_id ${quotaJoin}
+    WHERE r.state = 'pending' AND s.owner_id <> ?
+      AND EXISTS (SELECT 1 FROM team_expansion_reviewers WHERE account_id = ?)
+    ORDER BY r.id LIMIT 50
+  `);
+  const reviewTarget = db.prepare(`
+    SELECT r.id, r.space_id AS spaceId, r.name, r.state
+    FROM team_expansion_requests r JOIN spaces s ON r.space_id = s.id
+    WHERE r.id = ? AND s.owner_id <> ?
+  `);
+  const canReview = accountId => Boolean(reviewer.get(accountId));
+  function applyDecision(request, spaceId, decision) {
+    if (!request || request.state !== "pending") return null;
+    let memberId = null;
+    if (decision === "approved") {
+      const { used, quota } = capacity.get(spaceId);
+      // Approval grants one slot if necessary. Consume it by creating only this employee in the same transaction.
+      if (quota !== null && used >= quota) {
+        if (!validEmployeeQuota(used + 1)) return null;
+        setQuota.run(spaceId, used + 1);
+      }
+      memberId = insertMember(spaceId, "employee", request.name).id;
+    }
+    finish.run(decision, memberId, spaceId, request.id);
+    return { state: decision, memberId };
+  }
+  const validDecisionInput = (id, decision) => Number.isSafeInteger(id) && id > 0 && validExpansionDecision(decision);
   return {
     employeeQuotaForSpace: spaceId => capacity.get(spaceId) ?? null,
     employeeQuotaAllows(spaceId) {
@@ -80,23 +123,34 @@ export function teamExpansionStore(db, transaction, { ownerSpace, insertMember }
       });
     },
     decideExpansion(owner, id, decision) {
-      if (!Number.isSafeInteger(id) || id <= 0 || !["approved", "rejected"].includes(decision)) return null;
+      if (!validDecisionInput(id, decision)) return null;
       return transaction(() => {
         const spaceId = ownerSpace(owner);
         const request = spaceId === undefined ? null : byId.get(spaceId, id);
-        if (!request || request.state !== "pending") return null;
-        let memberId = null;
-        if (decision === "approved") {
-          const { used, quota } = capacity.get(spaceId);
-          // Approval grants one slot if necessary. Consume it by creating only this employee in the same transaction.
-          if (quota !== null && used >= quota) {
-            if (!validEmployeeQuota(used + 1)) return null;
-            setQuota.run(spaceId, used + 1);
-          }
-          memberId = insertMember(spaceId, "employee", request.name).id;
-        }
-        finish.run(decision, memberId, spaceId, id);
-        return { state: decision, memberId };
+        return applyDecision(request, spaceId, decision);
+      });
+    },
+    canReviewExpansion: canReview,
+    setExpansionReviewer(owner, enabled) {
+      if (typeof enabled !== "boolean") return false;
+      return transaction(() => {
+        const spaceId = ownerSpace(owner);
+        if (spaceId === undefined) return false;
+        const { accountId } = reviewerForSpace.get(spaceId);
+        (enabled ? grant : revoke).run(accountId);
+        return true;
+      });
+    },
+    expansionReviewQueue(accountId) {
+      return canReview(accountId) ? queue.all(accountId, accountId) : null;
+    },
+    reviewExpansion(accountId, id, decision) {
+      if (!validDecisionInput(id, decision)) return "invalid";
+      return transaction(() => {
+        // Recheck the dedicated grant while holding the same write lock as the approval.
+        if (!canReview(accountId)) return "forbidden";
+        const request = reviewTarget.get(id, accountId);
+        return applyDecision(request, request?.spaceId, decision)?.state ?? "unavailable";
       });
     }
   };

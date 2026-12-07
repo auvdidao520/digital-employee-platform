@@ -102,7 +102,7 @@ function quotaText(capacity) {
 export function teamPage(principal, data) {
   if (!data) return workspacePage(principal, "/team", "我的团队",
     '<section class="panel"><p class="error" role="alert">暂时无法加载团队，请稍后刷新。</p></section>');
-  const { members, capacity } = data;
+  const { members, capacity, canReview } = data;
   const contents = members.length ? `<ul class="board-grid">${members.map(member => `
   <li class="panel emp-card">
     <span class="avatar">${icon("bot")}</span>
@@ -113,6 +113,7 @@ export function teamPage(principal, data) {
   return workspacePage(principal, "/team", "我的团队", `<section class="panel">
     <div class="panel-header"><h2>员工名额</h2><a class="conversation-link" href="/team/expansion">增员申请</a></div>
     <p class="list-note">${quotaText(capacity)}，数字领导不计入。</p>
+    ${canReview ? '<a class="conversation-link" href="/team/review">增员审批</a>' : ""}
   </section>${contents}`);
 }
 
@@ -138,6 +139,24 @@ export function expansionPage(principal, data, input = {}, error = "") {
       <span>${employeeRoles[item.role]} · ${requestStates[item.state]}</span><p>${escape(item.purpose)}</p></div></li>`).join("")}</ul>`
       : '<p class="empty-state">暂无增员申请。</p>'}` : '<p class="error" role="alert">暂时无法读取增员申请。</p>';
   return workspacePage(principal, "/team", "增员申请", `<section class="panel">
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    ${contents}
+    <a class="conversation-link" href="/team">返回我的团队</a>
+  </section>`);
+}
+
+export function expansionReviewPage(principal, requests, error = "") {
+  const controls = item => `<form class="review-actions" method="post" action="/team/review" aria-label="审批 ${escape(item.name)}">
+    <input type="hidden" name="id" value="${item.id}">
+    <button class="btn" type="submit" name="decision" value="approved">批准</button>
+    <button class="mini" type="submit" name="decision" value="rejected">驳回</button>
+  </form>`;
+  const contents = requests.length ? `<ul class="conversation-entries">${requests.map(item =>
+    `<li><div class="expansion-record"><strong>${escape(item.name)}</strong> <span>${employeeRoles[item.role]}</span>
+    <p>申请账号：${escape(item.username)}</p><p>${quotaText(item)}</p><p>用途：${escape(item.purpose)}</p>
+    ${controls(item)}</div></li>`).join("")}</ul>` : '<p class="empty-state">没有待审批的增员申请。</p>';
+  return workspacePage(principal, "/team", "增员审批", `<section class="panel">
+    <p class="list-note">批准只登记待绑定员工，不启动实例。自己的申请需由其他管理员处理。</p>
     ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
     ${contents}
     <a class="conversation-link" href="/team">返回我的团队</a>

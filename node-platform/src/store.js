@@ -1,4 +1,4 @@
-import { teamExpansionMigration, teamExpansionStore } from "./team-expansion.js";
+import { teamExpansionMigration, teamExpansionReviewMigration, teamExpansionStore } from "./team-expansion.js";
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -53,7 +53,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
