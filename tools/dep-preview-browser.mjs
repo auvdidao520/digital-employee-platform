@@ -14,6 +14,7 @@ const tests=[
   "tools/dep-team-profile-browser.mjs",
   "tools/dep-member-pause-browser.mjs",
   "tools/dep-theme-browser.mjs",
+  "tools/dep-account-password-browser.mjs",
   "node-platform/test/delivery-archive.test.js",
   "node-platform/test/runtime-owner.test.js"
 ];

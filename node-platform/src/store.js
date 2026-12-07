@@ -181,6 +181,14 @@ export function openStore(filename) {
     `);
     const insertSpace = db.prepare("INSERT INTO spaces (owner_id) VALUES (?)");
     const findUser = db.prepare("SELECT id, salt, hash FROM accounts WHERE username = ?");
+    const matchingCredentials = db.prepare("SELECT 1 FROM accounts WHERE id = ? AND salt = ? AND hash = ?");
+    const updatePassword = db.prepare(`
+      UPDATE accounts SET salt = ?, hash = ?
+      WHERE id = ? AND salt = ? AND hash = ? AND EXISTS (
+        SELECT 1 FROM sessions WHERE digest = ? AND account_id = accounts.id AND expires_at > ?
+      )
+    `);
+    const deleteAccountSessions = db.prepare("DELETE FROM sessions WHERE account_id = ?");
     const deleteSession = db.prepare("DELETE FROM sessions WHERE digest = ?");
     const deleteExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
     const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
@@ -278,11 +286,22 @@ export function openStore(filename) {
       },
       membersForSpace: spaceId => listMembers.all(spaceId),
       accountCredentials: username => findUser.get(username),
-      replaceSession(previousDigest, digest, accountId, now, expiresAt) {
-        transaction(() => {
+      replaceSession(previousDigest, digest, account, now, expiresAt) {
+        return transaction(() => {
+          // A sign-in that verified the old hash before a password change cannot recreate a session.
+          if (!matchingCredentials.get(account.id, account.salt, account.hash)) return false;
           if (previousDigest) deleteSession.run(previousDigest);
           deleteExpired.run(now);
-          insertSession.run(digest, accountId, expiresAt);
+          insertSession.run(digest, account.id, expiresAt);
+          return true;
+        });
+      },
+      changePassword(account, digest, next, now) {
+        return transaction(() => {
+          const result = updatePassword.run(next.salt, next.hash, account.id, account.salt, account.hash, digest, now);
+          if (!result.changes) return false;
+          deleteAccountSessions.run(account.id);
+          return true;
         });
       },
       revokeSession: digest => deleteSession.run(digest),

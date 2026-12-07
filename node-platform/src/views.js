@@ -102,7 +102,25 @@ export function spacePage(principal, space) {
     <div><dt>姓名</dt><dd>${escape(principal.displayName)}</dd></div>
     <div><dt>账号</dt><dd>${escape(principal.username)}</dd></div>
   </dl>
+<p><a class="conversation-link" href="/account/password">修改密码</a></p>
 <p><a class="conversation-link" href="/exports">导出个人记录</a></p></section>`);
+}
+
+export function changePasswordPage(principal, error = "") {
+  return workspacePage(principal, "/space", "修改密码", `<section class="panel">
+    <p>修改成功后，此账号的其他登录会话也会退出。请用新密码重新登录。</p>
+    ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+    <form method="post" action="/account/password">
+      <div class="field"><label for="currentPassword">当前密码</label>
+        <input id="currentPassword" name="currentPassword" type="password" autocomplete="current-password" maxlength="128" required></div>
+      <div class="field"><label for="newPassword">新密码</label>
+        <input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="128" required></div>
+      <div class="field"><label for="confirmPassword">确认新密码</label>
+        <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="128" required></div>
+      <button class="btn" type="submit">保存新密码</button>
+    </form>
+    <p><a class="conversation-link" href="/space">返回个人空间</a></p>
+  </section>`);
 }
 
 function quotaText(capacity) {
