@@ -67,13 +67,20 @@ async function run() {
     console.log("已登记成员，实例待验证");
     return;
   }
-  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer"].includes(command)) {
+  if (["set-employee-quota", "list-expansion", "decide-expansion", "bind-approved-employee", "set-expansion-reviewer", "list-admin-audit"].includes(command)) {
     const [owner, value, option, ...extra] = args;
     const integer = /^\d{1,15}$/.test(value ?? "") ? Number(value) : NaN;
     if (!validUsername(owner) || extra.length) throw new Error("请指定有效账号和参数");
     const store = openStore(filename);
     try {
       switch (command) {
+        case "list-admin-audit": {
+          if (option !== undefined) throw new Error("只需指定账号和可选分页游标");
+          const audit = store.adminAuditForOwner(owner, value === undefined ? undefined : integer);
+          if (!audit) throw new Error("账号或分页游标无效");
+          console.log(JSON.stringify(audit));
+          break;
+        }
         case "set-employee-quota":
           if (option !== undefined || !validEmployeeQuota(integer) || !store.setEmployeeQuota(owner, integer)) {
             throw new Error("额度必须为 0–1000，且不得低于账号现有员工数");

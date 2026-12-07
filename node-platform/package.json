@@ -11,6 +11,7 @@
     "team:requests": "node src/main.js list-expansion",
     "team:decide": "node src/main.js decide-expansion",
     "team:reviewer": "node src/main.js set-expansion-reviewer",
+    "team:audit": "node src/main.js list-admin-audit",
     "team:bind": "node src/main.js bind-approved-employee",
     "member:check-bridge": "node src/main.js check-member-bridge",
     "member:check-inventory": "node src/main.js check-member-inventory",

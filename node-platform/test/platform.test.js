@@ -273,7 +273,7 @@ test("团队登记只在所属空间可见，非破坏升级保留旧会话", { 
   await app.stop();
   // 恢复第一个发布版本的结构，保留原账号、空间和会话数据。
   const v1 = new DatabaseSync(file);
-  try { v1.exec("DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
+  try { v1.exec("DROP TABLE team_admin_audit; DROP TABLE team_expansion_reviewers; DROP TABLE team_expansion_requests; DROP TABLE team_employee_quotas; DROP TABLE dispatch_attachments; DROP TABLE dispatch_destinations; DROP TABLE dispatch_results; DROP TABLE dispatch_acceptances; DROP TABLE dispatch_intents; DROP TABLE vika_bindings; DROP TABLE team_members; PRAGMA user_version = 1;"); }
   finally { v1.close(); }
 
   function register(owner, role, name, key) {
@@ -876,6 +876,18 @@ test("增员申请、满额审批和绑定只在各自空间，拒绝重复审�
   const team = await (await app.http("/team", { cookie })).text();
   assert.match(team, /员工额度 2 \/ 2/);
   assert.doesNotMatch(team, /驳回测试/);
+  const raw = ok("list-admin-audit", owner.username);
+  assert.doesNotMatch(raw, /验证|驳回|new-owner-only|leader-expansion|employee-expansion/);
+  const ledger = JSON.parse(raw);
+  assert.deepEqual(ledger.entries.map(row => row.action), [
+    "request.rejected", "employee.bound", "request.approved", "member.registered", "member.registered", "quota.set"
+  ]);
+  assert.ok(ledger.entries.every(row => row.actor === "host" && row.actorKind === "host"));
+  assert.equal(ledger.entries[2].quota, 2);
+  assert.equal(ledger.entries[2].requestId, Number(id));
+  assert.equal(ledger.entries[1].memberId, member);
+  assert.deepEqual(JSON.parse(ok("list-admin-audit", other.username)).entries.map(row => row.action), ["quota.set"]);
+  assert.equal(cli("list-admin-audit", owner.username, "-1").status, 1);
 });
 
 test("网页增员审批需要独立授权，不能自审，撤权及并发提交不会越权", { timeout: 20_000 }, async t => {
@@ -943,4 +955,41 @@ test("网页增员审批需要独立授权，不能自审，撤权及并发提�
   assert.equal((await load(adminCookie)).status, 403);
   assert.equal((await submit(adminCookie, newId, "approved")).status, 403);
   assert.equal(store.pendingExpansionRequests(owner.username)[0].id, newId);
+  const ownerAudit = store.adminAuditForOwner(owner.username);
+  assert.deepEqual(ownerAudit.entries.map(row => [row.action, row.actor, row.actorKind]), [
+    ["request.rejected", admin.username, "account"], ["request.approved", admin.username, "account"], ["quota.set", "host", "host"]
+  ]);
+  assert.deepEqual(store.adminAuditForOwner(admin.username).entries.map(row => row.action), ["reviewer.revoked", "reviewer.granted"]);
+  assert.deepEqual(store.adminAuditForOwner(outsider.username).entries, []);
+  assert.equal((await app.http("/team/audit", { cookie: adminCookie })).status, 404);
+});
+
+
+test("宿主管理记录按账号分页，写入失败时业务变更一起回滚", t => {
+  const file = databaseFixture(t);
+  const [owner, other] = ["audit.owner", "audit.other"];
+  for (const username of [owner, other]) {
+    assert.equal(addAccount(file, { username, displayName: username, password: randomBytes(18).toString("hex") }).status, 0);
+  }
+  const store = openStore(file);
+  t.after(() => store.close());
+  for (let quota = 0; quota < 55; quota++) assert.equal(store.setEmployeeQuota(owner, quota), true);
+  assert.equal(store.setEmployeeQuota(owner, 54), true);
+  assert.equal(store.setEmployeeQuota(other, 999), true);
+  const first = store.adminAuditForOwner(owner);
+  assert.equal(first.entries.length, 50);
+  const second = store.adminAuditForOwner(owner, first.nextBefore);
+  assert.deepEqual(second.entries.map(row => row.quota), [4, 3, 2, 1, 0]);
+  assert.equal(second.nextBefore, null);
+  assert.equal(store.adminAuditForOwner(other).entries[0].quota, 999);
+  assert.equal(store.adminAuditForOwner("missing"), null);
+
+  const connection = new DatabaseSync(file);
+  try {
+    connection.exec(`CREATE TRIGGER fail_audit BEFORE INSERT ON team_admin_audit
+      BEGIN SELECT RAISE(ABORT, 'sample error'); END;`);
+    assert.throws(() => store.setEmployeeQuota(owner, 55), /sample error/);
+    assert.equal(store.employeeQuotaForSpace(1).quota, 54);
+    assert.equal(store.adminAuditForOwner(owner).entries[0].quota, 54);
+  } finally { connection.close(); }
 });

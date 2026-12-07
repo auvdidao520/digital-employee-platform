@@ -1,3 +1,4 @@
+import { teamAuditMigration, teamAuditStore } from "./team-audit.js";
 import { teamExpansionMigration, teamExpansionReviewMigration, teamExpansionStore } from "./team-expansion.js";
 import { closeSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
@@ -53,7 +54,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -175,10 +176,12 @@ export function openStore(filename) {
     const intents = dispatchIntentStore(db, transaction);
     const ownerSpace = owner => findOwnerSpace.get(owner)?.id;
     const addMember = (...args) => insertMember.get(...args);
-    const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember });
+    const audit = teamAuditStore(db, ownerSpace);
+    const expansion = teamExpansionStore(db, transaction, { ownerSpace, insertMember: addMember, audit });
     return {
       ...intents,
       ...expansion,
+      adminAuditForOwner: audit.adminAuditForOwner,
       ...dispatchResultStore(db, transaction, intents.dispatchIntentForSpace),
       createAccount(username, displayName, { salt, hash }) {
         return transaction(() => {
@@ -196,6 +199,7 @@ export function openStore(filename) {
           const member = addMember(space, role, name);
           if (!member) return false;
           insertBinding.run(member.id, binding);
+          audit.record("member.registered", space, { memberId: member.id });
           return true;
         });
       },
@@ -204,6 +208,7 @@ export function openStore(filename) {
           const space = ownerSpace(owner);
           if (space === undefined || !findUnboundEmployee.get(space, memberId) || findBindingKey.get(binding)) return false;
           insertBinding.run(memberId, binding);
+          audit.record("employee.bound", space, { memberId });
           return true;
         });
       },
