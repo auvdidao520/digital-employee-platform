@@ -1,3 +1,4 @@
+import { artifactIdPattern } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleFields } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
 import { historyFilters, historyHref, historyQuery } from "./conversation-history.js";
@@ -18,7 +19,7 @@ import { dispatchStatusBatchSize, validDispatchAnchor } from "./dispatch-state.j
 import { conversationDispatch } from "./conversation-dispatch.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 import { validDispatchRequestId } from "./dispatch-intents.js";
-import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
+import { loginPage, spacePage, teamPage, expansionPage, expansionReviewPage, tasksPage, tasksTriagePage, schedulesPage, taskArtifactsPage, taskEvidencePage, employeeEvidencePage, leaderSummaryPage, knowledgePage, knowledgeFilePage, knowledgeImportPage, recordExportPage, conversationHistoryPage, conversationsPage, pendingDispatchPage } from "./views.js";
 
 const browserAssets = [
   ["style.css", "text/css; charset=utf-8"],
@@ -506,6 +507,32 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }
   }
 
+  async function showTaskArtifacts({ response,principal,url }) {
+    const params = new URLSearchParams(url.searchParams);
+    const fileId=params.get("file");
+    if (params.getAll("file").length>1 || (fileId!==null && !artifactIdPattern.test(fileId))) {
+      throw new RequestError(400,"无效的交付文件");
+    }
+    params.delete("file");
+    const back=taskBackLink(params);
+    const anchor=dispatchRequestAnchor(params);
+    let result;
+    try { result=await dispatch.artifacts(principal.spaceId,anchor,fileId); }
+    catch (error) {
+      console.error("核对任务交付文件失败",error);
+      result={state:"unavailable"};
+    }
+    if (result.state==="ready" && fileId!==null) {
+      response.writeHead(200,{ "Content-Type":"application/octet-stream",
+        "Content-Disposition":'attachment; filename="'+result.name+'"',
+        "Content-Length":result.bytes.length });
+      response.end(result.bytes);
+      return;
+    }
+    const status=result.state==="ready" ? 200 : result.state==="missing" ? 404 : 503;
+    return html(response,status,taskArtifactsPage(principal,anchor,result,back,taskDetailHref(anchor,back)));
+  }
+
   async function submitTaskReview({ request, response, principal }) {
     const form = await readForm(request, 8192);
     const anchor = dispatchRequestAnchor(new URLSearchParams({ anchor: form?.get("anchor") ?? "" }));
@@ -793,6 +820,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     }), POST: requireSession(submitKnowledgeImport) }],
     ["/knowledge/import/retry", { POST: requireSession(retryKnowledgeImport) }],
     ["/tasks/detail", { query: true, GET: requireSession(showTaskEvidence) }],
+    ["/tasks/artifacts", { query: true, GET: requireSession(showTaskArtifacts) }],
     ["/tasks/review", { POST: requireSession(submitTaskReview) }],
     ["/tasks/refresh-report", { POST: requireSession(refreshTaskReport) }],
     ["/api/leader/employees", { GET: ({ request, response }) =>

@@ -1,3 +1,4 @@
+import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
 import { knowledgeHref } from "./private-knowledge.js";
@@ -439,6 +440,26 @@ function statusLabel(record, kind = "summary", live = true) {
   return `<span data-dispatch-status="${escape(record.anchor)}" data-dispatch-status-kind="${kind}">${label}</span>`;
 }
 
+function artifactHref(anchor,back,fileId) {
+  const params=new URLSearchParams({anchor});
+  if (back) params.set(back.name,back.value);
+  if (fileId) params.set("file",fileId);
+  return "/tasks/artifacts?"+params;
+}
+
+export function taskArtifactsPage(principal, anchor, data, back, detailHref) {
+  const contents=data.state==="missing" ? '<p class="empty-state">交付文件不存在、已失效或不可访问。</p>'
+    : data.state!=="ready" ? `<p class="error" role="alert">暂时无法核实原实例中的交付文件。</p>
+      <a class="conversation-link" href="${escape(artifactHref(anchor,back))}">重新核实</a>`
+    : data.files.length ? `<ul class="conversation-entries">${data.files.map(file=>`<li><div class="expansion-record">
+      <strong>${escape(file.name)}</strong><p>${file.size} 字节</p>
+      <a class="conversation-link" href="${escape(artifactHref(anchor,back,file.id))}" aria-label="下载 ${escape(file.name)}">下载文件</a>
+    </div></li>`).join("")}</ul>` : '<p class="empty-state">这份报告没有已核验的下载文件。</p>';
+  return workspacePage(principal,"/tasks","员工交付文件",`<section class="panel">${contents}
+    <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
+  </section>`);
+}
+
 function taskBackField(back) {
   return back ? `<input type="hidden" name="${escape(back.name)}" value="${escape(back.value)}">` : "";
 }
@@ -482,7 +503,8 @@ export function taskEvidencePage(principal, record, failed, notice = "", reviewE
       ${record.report ? `<details class="dispatch-original" open><summary>员工报告</summary>
         ${record.report.summary ? `<p>${escape(record.report.summary)}</p>` : ""}
         ${record.report.draft ? `<pre>\n${escape(record.report.draft)}</pre>` : ""}
-      </details>` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
+      </details>
+      ${declaredArtifacts(record.report).length ? `<p><a class="conversation-link" href="${escape(artifactHref(record.anchor,back))}">查看交付文件</a></p>` : ""}` : `<p class="list-note">平台未记录结果，不能据此判断任务已完成。</p>
         ${notice ? `<p role="status">${escape(notice)}</p>` : ""}
         ${record.accepted ? `<form method="post" action="/tasks/refresh-report">
           <input type="hidden" name="anchor" value="${escape(record.anchor)}">
