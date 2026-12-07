@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { artifactDigest,artifactId } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { openStore } from "../src/store.js";
+import { taskArtifactsPage } from "../src/views.js";
 import { createPlatformServer } from "../src/server.js";
 import { sessionCookieName,tokenDigest } from "../src/auth.js";
 
@@ -126,4 +127,13 @@ test("protects all-or-nothing artifact copies and serves those same bytes after 
   }
   await verifyBrowser(true);
   assert.equal(calls,before,"copied bytes are served without reading the old, retired binding");
+});
+
+
+test("preserves the original links and gives one accurate quota message",()=>{
+  const page=taskArtifactsPage({username:"alpha",displayName:"Alpha"},"dispatch-original",
+    {state:"unavailable"},null,"/tasks/detail?anchor=dispatch-original",{message:"个人交付副本已到 25 MiB 上限"});
+  assert.match(page,/个人交付副本已到 25 MiB 上限/);
+  assert.doesNotMatch(page,/暂时无法核实原实例/);
+  assert.match(page,/\/tasks\/artifacts\?anchor=dispatch-original/);
 });

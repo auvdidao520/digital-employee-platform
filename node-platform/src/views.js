@@ -606,8 +606,8 @@ export function taskStopPage(principal,{anchor,back,state,detailHref}) {
 
 export function taskArtifactsPage(principal, anchor, data, back, detailHref, {canArchive=false,message=""}={}) {
   const contents=data.state==="missing" ? '<p class="empty-state">交付文件不存在、已失效或不可访问。</p>'
-    : data.state!=="ready" ? `<p class="error" role="alert">暂时无法核实原实例中的交付文件。</p>
-      <a class="conversation-link" href="${escape(artifactHref(anchor,back))}">重新核实</a>`
+    : data.state!=="ready" ? `${message ? "" : '<p class="error" role="alert">暂时无法核实原实例中的交付文件。</p>'}
+      <a class="conversation-link" href="${escape(artifactHref(anchor,back))}">${message ? "返回交付文件" : "重新核实"}</a>`
     : data.files.length ? `<ul class="conversation-entries">${data.files.map(file=>`<li><div class="expansion-record">
       <strong>${escape(file.name)}</strong><p>${file.size} 字节</p>
       <a class="conversation-link" href="${escape(artifactHref(anchor,back,file.id))}" aria-label="下载 ${escape(file.name)}">下载文件</a>
