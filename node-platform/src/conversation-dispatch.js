@@ -12,7 +12,13 @@ export function conversationDispatch(store, approvals) {
   const matches = (approval, binding) => approval.memberId === binding.memberId &&
     approval.bindingKey === binding.bindingKey && approval.generation === binding.generation;
   const targets = spaceId => approvals.filter(approval => approval.spaceId === spaceId);
-  const paused = (spaceId,binding)=>store.isDispatchPaused(spaceId,binding.memberId,binding.generation);
+  function deliveryRestriction(spaceId,approval) {
+    const {memberId,generation,expectedBinding}=approval;
+    if (store.isDispatchPaused(spaceId,memberId,generation)) return "paused";
+    if (store.dispatchRuntimeConflict(spaceId,memberId,generation,expectedBinding)) return "runtime-conflict";
+    return null;
+  }
+  const eligible = (spaceId,binding,approval)=>matches(approval,binding)&&!deliveryRestriction(spaceId,approval);
 
   async function deliver(spaceId, approval, intent, anchor, attachment) {
     const reply = await submitVikaWorkOrder(approval, {
@@ -52,7 +58,7 @@ export function conversationDispatch(store, approvals) {
 
   function scheduleTarget(spaceId, memberId) {
     const binding=store.dispatchBindingsForSpace(spaceId).find(row => row.memberId===memberId);
-    return binding && !paused(spaceId,binding) ? targets(spaceId).find(approval => matches(approval,binding)) ?? null : null;
+    return binding ? targets(spaceId).find(approval => eligible(spaceId,binding,approval)) ?? null : null;
   }
 
   const pendingReports = new Map();
@@ -100,7 +106,7 @@ export function conversationDispatch(store, approvals) {
   }
 
   function enqueueFollowup(spaceId,target,item) {
-    if (!target.approval || paused(spaceId,target.approval)) return "target-unavailable";
+    if (!target.approval || deliveryRestriction(spaceId,target.approval)) return "target-unavailable";
     if (item.state!=="reserved") return item.state;
     const {intent,pinned,approval}=target;
     return singleFollowup(intent.attemptKey+":"+item.seq,async()=>{
@@ -142,12 +148,12 @@ export function conversationDispatch(store, approvals) {
       if (!source) return null;
       const rows=store.workFollowupsForSpace(spaceId,source.intent.id);
       return rows ? { rows, available:Boolean(source.approval),
-        newWorkPaused:Boolean(source.approval && paused(spaceId,source.approval)) } : null;
+        newWorkBlocked:source.approval ? deliveryRestriction(spaceId,source.approval) : null } : null;
     },
     async startFollowup(spaceId,anchor,requestId,instruction) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return "missing";
-      if (!source.approval || paused(spaceId,source.approval)) return "target-unavailable";
+      if (!source.approval || deliveryRestriction(spaceId,source.approval)) return "target-unavailable";
       const result=store.reserveWorkFollowup(spaceId,source.intent.id,requestId,instruction);
       return result.item ? enqueueFollowup(spaceId,source,result.item) : result.state;
     },
@@ -228,7 +234,7 @@ export function conversationDispatch(store, approvals) {
       const allowed = targets(spaceId);
       if (!allowed.length) return [];
       return store.dispatchBindingsForSpace(spaceId)
-        .filter(binding => !paused(spaceId,binding) && allowed.some(approval => matches(approval, binding)))
+        .filter(binding => allowed.some(approval => eligible(spaceId,binding,approval)))
         .map(({ memberId, name }) => ({ memberId, name }));
     },
     scheduleTarget,

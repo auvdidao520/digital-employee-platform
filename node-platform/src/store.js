@@ -1,3 +1,4 @@
+import { runtimeOwnedByOtherBinding, runtimeOwnerIndexMigration } from "./runtime-owner.js";
 import { deliveryArchiveMigration, deliveryArchiveStore } from "./delivery-archive.js";
 import { memberBindingRotateStore } from "./member-binding-rotate.js";
 import { memberDispatchControlMigration, memberDispatchControlStore } from "./member-dispatch-control.js";
@@ -70,7 +71,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration, deliveryArchiveMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration, deliveryArchiveMigration, runtimeOwnerIndexMigration];
 
 function checkDatabaseHeader(filename) {
   let file;
@@ -107,14 +108,16 @@ function withCurrentReadDatabase(filename, action) {
   } finally { db.close(); }
 }
 
-export function readMemberBinding(filename, owner, binding) {
+export function readMemberBinding(filename, owner, binding, marker=null) {
   return withCurrentReadDatabase(filename, db => {
     const query = db.prepare(`
-      SELECT 1 FROM vika_bindings b JOIN team_members m ON m.id = b.member_id
+      SELECT m.space_id AS spaceId,m.id AS memberId,b.generation FROM vika_bindings b JOIN team_members m ON m.id = b.member_id
       JOIN spaces s ON s.id = m.space_id JOIN accounts a ON a.id = s.owner_id
       WHERE a.username = ? AND b.binding_key = ? AND b.state = 'pending_verification'
     `);
-    return Boolean(query.get(owner, binding));
+    const current=query.get(owner,binding);
+    return Boolean(current && (marker===null ||
+      !runtimeOwnedByOtherBinding(db)(current.spaceId,current.memberId,current.generation,marker)));
   });
 }
 
