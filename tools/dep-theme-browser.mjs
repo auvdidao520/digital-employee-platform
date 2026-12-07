@@ -99,6 +99,7 @@ test("theme follows the system or a stored choice across sign in, routes and bro
       await page.waitForURL(base + "/team");
       await verifyTheme(page, "light", "light");
 
+      await page.bringToFront();
       await appearance.getByRole("radio", { name: "浅色", exact: true }).focus();
       await page.keyboard.press("ArrowLeft");
       assert.ok(await appearance.getByRole("radio", { name: "跟随系统" }).evaluate(input =>
