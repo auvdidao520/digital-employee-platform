@@ -12,14 +12,13 @@ import { passwordRecord } from "../node-platform/src/auth.js";
 import { createOriginalLeaderRoutes } from "../node-platform/src/original-leader-routes.mjs";
 import { createOriginalAppSessionVerifier } from "../node-platform/src/original-app-session.mjs";
 import { createOriginalUploadServer, originalUploadStore } from "../node-platform/src/original-upload.mjs";
-import { readPrivateJsonFile } from "../node-platform/src/private-json.js";
 import { openStore } from "../node-platform/src/store.js";
-import { requestVikaBridgeJson, validateVikaBridgeConfig } from "../node-platform/src/vika-bridge-http.js";
+import { requestVikaBridgeJson } from "../node-platform/src/vika-bridge-http.js";
 import { validDispatchAttemptKey } from "../node-platform/src/vika-identifiers.js";
 import { readVikaRoundResult } from "../node-platform/src/vika-work-order.js";
 
 const host = "127.0.0.1";
-const usage = "Usage: node tools/dep-original-leader-real-read.mjs TOMCAT_HOME WAR [PRIVATE_ISOLATED_VIKA_APPROVAL_JSON]";
+const usage = "Usage (upload-only until isolated model policy is enforced): node tools/dep-original-leader-real-read.mjs TOMCAT_HOME WAR";
 const attachmentRoute = "/api/attachments";
 const leaderRoute = "/api/chat/leader/attachments";
 const pending = new Set(["not-observed", "in-progress", "awaiting-report"]);
@@ -33,27 +32,6 @@ function check(condition, message) {
 
 function report(stage, details = {}) {
   console.log(JSON.stringify({ stage, ...details }));
-}
-
-function readApproval(filename) {
-  try {
-    const approval = readPrivateJsonFile(resolve(filename), 4096);
-    // Recorded Router settings do not pin the running process or the Worker.
-    // Do not arm Codex delivery until the isolated launch enforces both.
-    if (approval.runtime === "codex") throw new Blocked(
-      "Codex 仅支持离线审核记录；未证明隔离 Router 和 Worker 都锁定获准模型及禁用回退，不执行投递");
-    const { scope, approvalRef, model, port, token, expectedBinding, nativeDb } = approval;
-    const safeLabel = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value);
-    if (Object.keys(approval).length !== 7 || scope !== "dep194-isolated-real-leader" ||
-        !safeLabel(approvalRef) || !safeLabel(model) || typeof nativeDb !== "string" ||
-        !isAbsolute(nativeDb) || basename(nativeDb) !== "superagent.sqlite3") throw new Error();
-    const bridge = { port, token, expectedBinding };
-    validateVikaBridgeConfig(bridge);
-    return { approvalRef, model, bridge, nativeDb: resolve(nativeDb) };
-  } catch (error) {
-    if (error instanceof Blocked) throw error;
-    throw new Blocked("需要有效的隔离领导和真实模型授权文件");
-  }
 }
 
 function request(origin, path, options = {}) {
@@ -426,8 +404,13 @@ if (args.length === 1 && args[0] === "--help") {
 } else {
   try {
     const [tomcat, war, approvalFile] = args;
-    const approval = approvalFile ? readApproval(approvalFile) : null;
-    process.exitCode = await run(resolve(tomcat), resolve(war), approval);
+    // Neither an approval file nor an omitted runtime proves which live
+    // Router and Worker will run the order. Keep the CLI on its upload-only
+    // path until a controlled launch enforces both model selections and no
+    // fallback. Reject even an explicit Pi file before reading credentials.
+    if (approvalFile) throw new Blocked(
+      "真实领导验收只支持无发单预检；未证明隔离 Router 和 Worker 锁定获准模型及禁用回退，不读取授权文件也不执行投递");
+    process.exitCode = await run(resolve(tomcat), resolve(war), null);
   } catch (error) {
     report(error instanceof Blocked ? "blocked" : "failed", {
       at: "setup-or-cleanup", reason: error instanceof Blocked ? error.message : "临时环境初始化或清理失败"

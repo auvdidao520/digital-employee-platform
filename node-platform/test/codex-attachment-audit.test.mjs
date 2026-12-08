@@ -95,26 +95,34 @@ test("rejects every turn with an additional OS command, even when cat and the re
   assert.equal(codexAttachmentTrace(trace, audit), null);
 });
 
-test("live Codex request fails closed with no Tomcat, upload, or work order started", () => {
-  const root = mkdtempSync(join(tmpdir(), "dep-codex-read-blocked-"));
+test("any live approval argument is rejected before reading credentials or starting services", () => {
+  const root = mkdtempSync(join(tmpdir(), "dep-live-read-blocked-"));
   try {
-    const approval = join(root, "approval.json");
-    writeFileSync(approval, JSON.stringify({
-      scope: "dep194-isolated-real-leader", approvalRef: "isolated-offline-unit",
-      runtime: "codex", model: "gpt-6.2-sol", port: 19898, token: "x".repeat(64),
-      expectedBinding: "4a132091-abcd-43b1-b293-ffffffffffff",
-      nativeDb: join(root, "superagent.sqlite3")
-    }), { mode: 0o600 });
     const script = fileURLToPath(new URL("../../tools/dep-original-leader-real-read.mjs", import.meta.url));
-    const child = spawnSync(process.execPath, [script, join(root, "tomcat"), join(root, "app.war"), approval],
-      { encoding: "utf8", timeout: 5000 });
-    assert.ifError(child.error);
-    assert.equal(child.status, 2);
-    const lines = child.stdout.trim().split("\n");
-    assert.equal(lines.length, 1);
-    const output = JSON.parse(lines[0]);
-    assert.equal(output.stage, "blocked");
-    assert.equal(output.at, "setup-or-cleanup");
-    assert.match(output.reason, /仅支持离线审核记录/);
+    const approval = join(root, "approval.json");
+    for (const runtime of [undefined, "codex", "pi"]) {
+      writeFileSync(approval, JSON.stringify({
+        scope: "dep194-isolated-real-leader", approvalRef: "isolated-offline-unit",
+        runtime, model: "gpt-6.2-sol", port: 19898, token: "x".repeat(64),
+        expectedBinding: "4a132091-abcd-43b1-b293-ffffffffffff",
+        nativeDb: join(root, "superagent.sqlite3")
+      }), { mode: 0o600 });
+      checkBlocked(approval);
+    }
+    // A missing file still yields the same guard, rather than an I/O error.
+    checkBlocked(join(root, "does-not-exist.json"));
+
+    function checkBlocked(file) {
+      const child = spawnSync(process.execPath, [script, join(root, "tomcat"), join(root, "app.war"), file],
+        { encoding: "utf8", timeout: 5000 });
+      assert.ifError(child.error);
+      assert.equal(child.status, 2);
+      const lines = child.stdout.trim().split("\n");
+      assert.equal(lines.length, 1);
+      const output = JSON.parse(lines[0]);
+      assert.equal(output.stage, "blocked");
+      assert.equal(output.at, "setup-or-cleanup");
+      assert.match(output.reason, /不读取授权文件也不执行投递/);
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
