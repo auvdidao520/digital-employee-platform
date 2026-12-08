@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+
+// Called by the fresh loopback fixture runner; never connects to a live Vika
+// service or modifies an existing installation. The reply checks UI, not inference.
+export async function verifyOriginalChat(origin, javaDb) {
+  const { chromium } = createRequire(import.meta.url)("playwright");
+  const browser = await chromium.launch();
+  const prefix = new URL(origin).origin;
+  const scenarios = [];
+  try {
+    for (const width of [390, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 860 } });
+      const page = await context.newPage();
+      await page.route("**/*", route => new URL(route.request().url()).origin === prefix
+        ? route.continue() : route.abort());
+      await page.goto(origin + "/chat");
+      assert.equal(page.url(), origin + "/login", "anonymous chat must redirect to sign-in");
+      await page.locator('input[name="username"]').fill("admin");
+      await page.locator('input[name="password"]').fill("123456");
+      await Promise.all([
+        page.waitForURL(origin + "/chat"),
+        page.locator('button[type="submit"]').click()
+      ]);
+      const input = page.locator("#composerInput");
+      await page.locator(".chat-welcome").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "拆解一个任务", exact: true }).click();
+      assert.match(await input.inputValue(), /目标：/);
+      await input.fill("我的草稿");
+      await page.getByRole("button", { name: "整理一份摘要", exact: true }).click();
+      assert.equal(await input.inputValue(), "我的草稿", "starter must not replace a draft");
+      assert.equal(await input.evaluate(element => document.activeElement === element), true);
+      scenarios.push(page);
+    }
+
+    const taskTitle = "浏览器验收工单";
+    const report = "已收到测试回复\n\n- 可读的 Markdown\n\n| 项目 | 结果 |\n| --- | --- |\n| 工作 | 已检查 |\n\n" +
+      "~~~text\n" + "long-code-line-".repeat(80) + "\n~~~";
+    const db = new DatabaseSync(javaDb);
+    let id;
+    try {
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leader_chat_turn").get().n, 0,
+        "prompt starter must never send a message");
+      const user = db.prepare("SELECT id FROM sys_user WHERE username=?").get("admin");
+      const key = randomUUID();
+      db.exec("BEGIN IMMEDIATE");
+      id = Number(db.prepare("INSERT INTO task(title, content, status, creator_id) VALUES (?, ?, ?, ?)")
+        .run(taskTitle, "测试内容", "待核对", user.id).lastInsertRowid);
+      db.prepare("INSERT INTO leader_chat_turn(request_id, user_id, user_message, reply, status) VALUES (?, ?, ?, ?, 'complete')")
+        .run(key, user.id, "测试一下会话展示", "**[工单 #" + id + "](task/detail/" + id +
+          ")**\n\nVika 原生回报（工单送达仍待核对）\n\n" + report);
+      db.prepare("INSERT INTO native_vika_order(platform_task_id, chat_request_id, stage, finished, queued_at_ms) VALUES (?, ?, 'delivery-unconfirmed', 0, ?)")
+        .run(id, key, Date.now());
+      db.prepare("INSERT INTO task_step(task_id, content, source) VALUES (?, ?, ?)")
+        .run(id, "浏览器验收步骤", "平台");
+      db.prepare("INSERT INTO leader_chat_turn(request_id, user_id, user_message, reply, status) VALUES (?, ?, ?, ?, 'failed')")
+        .run(randomUUID(), user.id, "失败显示检查", "请稍后重试");
+      db.exec("COMMIT");
+    } finally {
+      db.close();
+    }
+
+    for (const page of scenarios) {
+      await page.reload();
+      const reply = page.locator(".markdown-reply").filter({ hasText: "已收到测试回复" });
+      const card = page.locator('details.chat-order[data-order-id="' + id + '"]');
+      const summary = card.locator("summary");
+      await reply.waitFor({ state: "visible" });
+      assert.equal(await reply.locator("table").count(), 1);
+      assert.equal(await card.locator(".markdown-reply").count(), 0, "the report must not be inside the card");
+      assert.equal(await card.evaluate(element => element.open), false);
+      assert.match(await summary.innerText(), /待核对/);
+      assert.equal(await page.getByText("请稍后重试", { exact: true }).isVisible(), true);
+      await summary.press("Enter");
+      const inspect = card.getByRole("button", { name: "查看工单", exact: true });
+      await inspect.waitFor({ state: "visible" });
+      assert.equal(await reply.isVisible(), true);
+      const dimensions = await page.locator("#chatFlow").evaluate(flow => ({
+        viewport: document.documentElement.clientWidth,
+        page: document.documentElement.scrollWidth,
+        flow: flow.clientWidth,
+        contents: flow.scrollWidth
+      }));
+      assert.ok(dimensions.page <= dimensions.viewport + 1 && dimensions.contents <= dimensions.flow + 1,
+        JSON.stringify(dimensions));
+      await summary.press("Enter");
+      assert.equal(await card.evaluate(element => element.open), false);
+      assert.equal(await reply.isVisible(), true);
+      await summary.press("Enter");
+      await inspect.click();
+      await page.getByRole("heading", { name: taskTitle, exact: true }).waitFor({ state: "visible" });
+      await page.getByText("浏览器验收步骤", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(page.url(), origin + "/chat", "task inspection stays in the existing workspace");
+      await page.getByRole("button", { name: "返回会话", exact: true }).click();
+      await reply.waitFor({ state: "visible" });
+      assert.equal(await page.locator("#headTitle").innerText(), "数字领导");
+      assert.equal(await page.locator("#composerInput").isVisible(), true);
+    }
+    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return passed.");
+  } finally {
+    await browser.close();
+  }
+}

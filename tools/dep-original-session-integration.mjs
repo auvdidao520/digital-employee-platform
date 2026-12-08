@@ -15,8 +15,11 @@ import { createOriginalAppSessionVerifier } from "../node-platform/src/original-
 import { passwordRecord } from "../node-platform/src/auth.js";
 import { openStore } from "../node-platform/src/store.js";
 
-if (process.argv.length !== 4) throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR");
-const [tomcat, war] = process.argv.slice(2).map(path => resolve(path));
+const chatBrowserMode = process.argv.length === 5 && process.argv[4] === "--chat-browser";
+if (process.argv.length !== 4 && !chatBrowserMode) {
+  throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR [--chat-browser]");
+}
+const [tomcat, war] = process.argv.slice(2, 4).map(path => resolve(path));
 const contextPath = "/dep-ident-" + randomBytes(6).toString("hex");
 const token = randomBytes(32).toString("base64url");
 async function reservePort() {
@@ -33,6 +36,7 @@ const origin = "http://127.0.0.1:" + port + contextPath;
 const endpoint = "/api/internal/original-app/session";
 const uploadEntrypoint = fileURLToPath(new URL("../node-platform/src/start-original-upload.mjs", import.meta.url));
 let java, store, uploadProcess, output = "";
+const options = { redirect: "manual" };
 
 function launch(command, args, options) {
   const child = spawn(command, args, options);
@@ -90,7 +94,7 @@ try {
 vika.enabled=false
 dep.vika.bridge-url=
 dep.vika.bridge-token=
-dep.vika.username=
+dep.vika.username=${chatBrowserMode ? "admin" : ""}
 `);
   await cp(war, join(base, "webapps", contextPath.slice(1) + ".war"));
   java = launch(join(tomcat, "bin", "catalina.sh"), ["run"], {
@@ -105,13 +109,35 @@ dep.vika.username=
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  const options = { redirect: "manual" };
   await waitReady(java, 45_000, async () => {
     const response = await fetch(origin + "/login", { ...options, signal: AbortSignal.timeout(1500) });
     await response.arrayBuffer();
     return response.ok;
   }, "isolated Java app");
 
+  if (chatBrowserMode) {
+    const { verifyOriginalChat } = await import("./dep-original-chat-browser.mjs");
+    await verifyOriginalChat(origin, javaDb);
+  } else {
+    await verifyOriginalUpload(javaDb);
+  }
+} catch (error) {
+  console.error(output);
+  throw error;
+} finally {
+  try {
+    await stopProcess(uploadProcess);
+  } finally {
+    try {
+      await stopProcess(java);
+    } finally {
+      try { store?.close(); }
+      finally { await rm(base, { recursive: true, force: true }); }
+    }
+  }
+}
+
+async function verifyOriginalUpload(javaDb) {
   async function login(username) {
     const response = await fetch(origin + "/login", {
       ...options, method: "POST", body: new URLSearchParams({ username, password: "123456" })
@@ -270,18 +296,4 @@ dep.vika.username=
   assert.equal(numberOfUploads(), 2);
   console.log("Real Java login → standalone Node entrypoint (isolated): A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
   console.log("Real Java→Node identity: two Java owners, separate private Node ownership, peer secret, no secondary login, ops/unpaired/duplicate rejected, logout and live revocation verified.");
-} catch (error) {
-  console.error(output);
-  throw error;
-} finally {
-  try {
-    await stopProcess(uploadProcess);
-  } finally {
-    try {
-      await stopProcess(java);
-    } finally {
-      try { store?.close(); }
-      finally { await rm(base, { recursive: true, force: true }); }
-    }
-  }
 }
