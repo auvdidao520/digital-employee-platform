@@ -134,6 +134,14 @@ export function readTeamAdminAudit(filename, owner, before) {
   });
 }
 
+export function ownerPrincipalReader(db) {
+  const find = db.prepare(`
+    SELECT a.id AS accountId, s.id AS spaceId FROM accounts a
+    JOIN spaces s ON s.owner_id = a.id WHERE a.id = ?
+  `);
+  return accountId => Number.isSafeInteger(accountId) && accountId > 0 ? find.get(accountId) ?? null : null;
+}
+
 export function openStore(filename) {
   checkDatabaseHeader(filename);
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
@@ -181,6 +189,7 @@ export function openStore(filename) {
     `);
     const insertSpace = db.prepare("INSERT INTO spaces (owner_id) VALUES (?)");
     const findUser = db.prepare("SELECT id, salt, hash FROM accounts WHERE username = ?");
+    const findOwnerPrincipal = ownerPrincipalReader(db);
     const matchingCredentials = db.prepare("SELECT 1 FROM accounts WHERE id = ? AND salt = ? AND hash = ?");
     const updatePassword = db.prepare(`
       UPDATE accounts SET salt = ?, hash = ?
@@ -306,6 +315,7 @@ export function openStore(filename) {
       },
       revokeSession: digest => deleteSession.run(digest),
       principalForSession: (digest, now) => findPrincipal.get(digest, now),
+      ownerPrincipalForAccount: findOwnerPrincipal,
       close: () => db.close()
     };
   } catch (error) {
