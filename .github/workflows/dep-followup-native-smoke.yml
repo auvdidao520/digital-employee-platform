@@ -4,8 +4,7 @@ on:
     paths:
       - ".github/workflows/dep-followup-native-smoke.yml"
       - "tools/dep-connector-poc/**"
-      - "node-platform/src/work-followups.js"
-      - "node-platform/src/vika-work-order.js"
+      - "node-platform/src/**"
 permissions:
   contents: read
 jobs:
@@ -33,3 +32,5 @@ jobs:
         run: node tools/dep-connector-poc/test/real-followup-smoke.mjs pinned-upstream/superagent
       - name: Check two isolated Vika fixture instances and cleanup
         run: node tools/dep-connector-poc/test/vika-instance-fixture-smoke.mjs pinned-upstream/superagent
+      - name: Verify separate web dispatch and original-round reports
+        run: node tools/dep-connector-poc/test/vika-web-dispatch-smoke.mjs pinned-upstream/superagent
