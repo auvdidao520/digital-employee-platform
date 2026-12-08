@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +17,6 @@ import { openStore } from "../node-platform/src/store.js";
 
 if (process.argv.length !== 4) throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR");
 const [tomcat, war] = process.argv.slice(2).map(path => resolve(path));
-const base = await mkdtemp(join(tmpdir(), "dep-original-session-real-"));
 const contextPath = "/dep-ident-" + randomBytes(6).toString("hex");
 const token = randomBytes(32).toString("base64url");
 async function reservePort() {
@@ -29,24 +28,49 @@ async function reservePort() {
 }
 
 const port = await reservePort();
+const base = await mkdtemp(join(await realpath(tmpdir()), "dep-original-session-real-"));
 const origin = "http://127.0.0.1:" + port + contextPath;
 const endpoint = "/api/internal/original-app/session";
 const uploadEntrypoint = fileURLToPath(new URL("../node-platform/src/start-original-upload.mjs", import.meta.url));
-let java, stopped, store, uploadProcess, uploadStopped, output = "";
+let java, store, uploadProcess, output = "";
 
-async function stopUpload() {
-  if (!uploadProcess) return;
-  if (uploadProcess.exitCode === null && uploadProcess.signalCode === null) {
-    uploadProcess.kill("SIGTERM");
+function launch(command, args, options) {
+  const child = spawn(command, args, options);
+  const run = { child, error: null, closed: null };
+  // Spawn failures still emit close. Track it without a rejecting error race
+  // so both processes and the temporary SQLite files can always be cleaned up.
+  child.on("error", error => { run.error ??= error; });
+  run.closed = new Promise(resolve => child.once("close", (code, signal) => resolve([code, signal])));
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on("data", chunk => { output = (output + String(chunk)).slice(-20000); });
   }
-  const killer = setTimeout(() => uploadProcess.kill("SIGKILL"), 5000);
-  try { return await uploadStopped; }
-  finally {
-    clearTimeout(killer);
-    uploadProcess = undefined;
-    uploadStopped = undefined;
-  }
+  return run;
 }
+
+function isRunning(run) {
+  return !run.error && run.child.exitCode === null && run.child.signalCode === null;
+}
+
+async function stopProcess(run) {
+  if (!run) return;
+  const { child } = run;
+  if (!child.pid || !isRunning(run)) return run.closed;
+  child.kill("SIGTERM");
+  const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  try { return await run.closed; } finally { clearTimeout(killer); }
+}
+
+async function waitReady(run, timeout, probe, label) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until && isRunning(run)) {
+    try {
+      if (await probe() && isRunning(run)) return;
+    } catch { /* The isolated process is still starting. */ }
+    if (isRunning(run)) await delay(100);
+  }
+  throw new Error(label + " never became ready", { cause: run.error ?? undefined });
+}
+
 try {
   for (const path of ["conf", "logs", "temp", "webapps", "work", "home"]) await mkdir(join(base, path));
   for (const name of ["catalina.properties", "context.xml", "web.xml", "logging.properties"]) {
@@ -69,7 +93,7 @@ dep.vika.bridge-token=
 dep.vika.username=
 `);
   await cp(war, join(base, "webapps", contextPath.slice(1) + ".war"));
-  java = spawn(join(tomcat, "bin", "catalina.sh"), ["run"], {
+  java = launch(join(tomcat, "bin", "catalina.sh"), ["run"], {
     cwd: base,
     env: {
       PATH: process.env.PATH,
@@ -81,22 +105,12 @@ dep.vika.username=
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  stopped = once(java, "exit");
-  for (const stream of [java.stdout, java.stderr]) stream.on("data", chunk => {
-    output = (output + String(chunk)).slice(-20000);
-  });
   const options = { redirect: "manual" };
-  const readyLimit = Date.now() + 45_000;
-  let ready = false;
-  while (Date.now() < readyLimit && java.exitCode === null) {
-    try {
-      const r = await fetch(origin + "/login", { ...options, signal: AbortSignal.timeout(1500) });
-      await r.arrayBuffer();
-      if (r.ok) { ready = true; break; }
-    } catch { /* The fresh servlet container is still loading. */ }
-    await delay(250);
-  }
-  assert(ready, "isolated Java app never became ready");
+  await waitReady(java, 45_000, async () => {
+    const response = await fetch(origin + "/login", { ...options, signal: AbortSignal.timeout(1500) });
+    await response.arrayBuffer();
+    return response.ok;
+  }, "isolated Java app");
 
   async function login(username) {
     const response = await fetch(origin + "/login", {
@@ -166,22 +180,16 @@ dep.vika.username=
       javaPort: port, contextPath, token, pairs: config.pairs, port: uploadPort,
       ownerDb: ownerDbPath, uploadDb: uploads, uploadOrigin
     }), { mode: 0o600 });
-    uploadProcess = spawn(process.execPath, [uploadEntrypoint, uploadConfigPath], {
+    uploadProcess = launch(process.execPath, [uploadEntrypoint, uploadConfigPath], {
       stdio: ["ignore", "ignore", "pipe"],
     });
-    uploadStopped = once(uploadProcess, "close");
-    uploadProcess.stderr.on("data", chunk => { output = (output + String(chunk)).slice(-20000); });
-    const until = Date.now() + 8_000;
-    while (Date.now() < until && uploadProcess.exitCode === null && uploadProcess.signalCode === null) {
-      try {
-        const probe = await fetch(uploadBase + "/00000000-0000-0000-0000-000000000000", {
-          ...options, signal: AbortSignal.timeout(1000)
-        });
-        if (probe.status === 401 && (await probe.json()).error === "sign-in-required") return;
-      } catch { /* The upload process is still starting. */ }
-      await delay(100);
-    }
-    assert.fail("standalone Node upload service never became ready");
+    await waitReady(uploadProcess, 8_000, async () => {
+      const probe = await fetch(uploadBase + "/00000000-0000-0000-0000-000000000000", {
+        ...options, signal: AbortSignal.timeout(1000)
+      });
+      const body = await probe.json();
+      return probe.status === 401 && body.error === "sign-in-required";
+    }, "standalone Node upload service");
   }
   function numberOfUploads() {
     const database = new DatabaseSync(uploads, { readOnly: true });
@@ -235,7 +243,7 @@ dep.vika.username=
   assert.equal(numberOfUploads(), 2);
 
   // Restart just the Node server/store; reuse the actual Java login session.
-  assert.deepEqual(await stopUpload(), [0, null], "Node process should stop cleanly");
+  assert.deepEqual(await stopProcess(uploadProcess), [0, null], "Node process should stop cleanly");
   await startUpload();
   await verifyBytes(ownerA, savedA, bytesA);
   await verifyBytes(ownerB, savedB, bytesB);
@@ -266,12 +274,14 @@ dep.vika.username=
   console.error(output);
   throw error;
 } finally {
-  await stopUpload();
-  if (java && java.exitCode === null && java.signalCode === null) {
-    java.kill("SIGTERM");
-    const killer = setTimeout(() => java.kill("SIGKILL"), 5000);
-    try { await stopped; } finally { clearTimeout(killer); }
+  try {
+    await stopProcess(uploadProcess);
+  } finally {
+    try {
+      await stopProcess(java);
+    } finally {
+      try { store?.close(); }
+      finally { await rm(base, { recursive: true, force: true }); }
+    }
   }
-  store?.close();
-  await rm(base, { recursive: true, force: true });
 }
