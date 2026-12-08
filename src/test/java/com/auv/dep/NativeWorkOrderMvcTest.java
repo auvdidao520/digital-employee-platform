@@ -33,6 +33,7 @@ public class NativeWorkOrderMvcTest {
     private static final AtomicInteger submissions=new AtomicInteger();
     private static volatile boolean delivered;
     private static volatile String nativeReportTaskId;
+    private static volatile String nativeDraft="native-result: forty-three";
     private static volatile String currentBinding=BINDING;
     private static HttpServer server;
     private static ClassPathXmlApplicationContext root;
@@ -64,8 +65,14 @@ public class NativeWorkOrderMvcTest {
                     else {
                         data.put("binding",currentBinding);
                         data.put("key",path.substring(path.lastIndexOf('/')+1));
-                        data.put("result",Map.of("state","result","taskId",taskId,"round",1,
-                            "reportId",1,"draft","native-result: forty-three"));
+                        Map<String,Object> report=new LinkedHashMap<>();
+                        report.put("state","result");
+                        report.put("taskId",taskId);
+                        report.put("round",1);
+                        report.put("reportId",1);
+                        report.put("draft",nativeDraft);
+                        report.put("summary","native-summary: forty-three");
+                        data.put("result",report);
                     }
                 } else {
                     String key=path.substring(path.lastIndexOf('/')+1);
@@ -106,7 +113,10 @@ public class NativeWorkOrderMvcTest {
         s.setAttribute(com.auv.dep.interceptor.LoginInterceptor.PWD_VERSION_ATTR,
             user.getPwdVersion()==null?0:user.getPwdVersion());return s;
     }
-    @After public void resetReportFixture() { nativeReportTaskId=null; }
+    @After public void resetReportFixture() {
+        nativeReportTaskId=null;
+        nativeDraft="native-result: forty-three";
+    }
     @Test public void controlledDemoAuthorizationAndEvidenceGates() throws Exception {
         delivered=false;
         int before=submissions.get();
@@ -141,6 +151,10 @@ public class NativeWorkOrderMvcTest {
         db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
         work.synchronize();
         assertTrue(chatReply(request).contains("native-result: forty-three"));
+        nativeDraft="\u3000 ";
+        db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
+        work.synchronize();
+        assertTrue(chatReply(request).contains("native-summary: forty-three"));
         assertEquals("delivery-unconfirmed",db.queryForObject(
             "SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,id));
         assertNull(db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));

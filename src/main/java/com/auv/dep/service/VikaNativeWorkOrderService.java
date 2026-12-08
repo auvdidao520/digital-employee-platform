@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
@@ -275,8 +276,8 @@ public class VikaNativeWorkOrderService {
                 || !result.path("round").isIntegralNumber() || result.path("round").asLong() < 1
                 || !result.path("reportId").isIntegralNumber() || result.path("reportId").asLong() < 1) return;
         String draft = result.path("draft").asText("");
-        String body = draft.isBlank() ? result.path("summary").asText("") : draft;
-        if (body.isBlank() || body.length() > 65536 || !authorizedOwner(item.owner)) return;
+        String body = StringUtils.hasText(draft) ? draft : result.path("summary").asText("");
+        if (body.length() > 65536 || !StringUtils.hasText(body) || !authorizedOwner(item.owner)) return;
         String reply = heading(item.id) + "Vika \u539f\u751f\u56de\u62a5\uff08\u5de5\u5355\u9001\u8fbe\u4ecd\u5f85\u6838\u5bf9\uff09\n\n" + body;
         db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=? AND user_id=? AND reply<>?"
                         + " AND EXISTS (SELECT 1 FROM native_vika_order n JOIN task t ON t.id=n.platform_task_id"
