@@ -39,23 +39,31 @@ export async function verifyOriginalChat(origin, javaDb) {
     const taskTitle = "浏览器验收工单";
     const report = "已收到测试回复\n\n- 可读的 Markdown\n\n| 项目 | 结果 |\n| --- | --- |\n| 工作 | 已检查 |\n\n" +
       "~~~text\n" + "long-code-line-".repeat(80) + "\n~~~";
+    // Use normal task creation to let the server assign ownership and record steps.
+    const request = scenarios[0].context().request;
+    async function postTaskData(path, data) {
+      const response = await request.post(origin + path, { headers: { Origin: prefix }, data });
+      assert.equal(response.status(), 200, path);
+      const result = await response.json();
+      assert.equal(result.code, 0, path + ": " + JSON.stringify(result));
+      return result.data;
+    }
+    const { id } = await postTaskData("/api/tasks", { title: taskTitle, content: "测试内容" });
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+    await postTaskData("/api/tasks/" + id + "/steps", { content: "浏览器验收步骤" });
     const db = new DatabaseSync(javaDb);
-    let id;
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leader_chat_turn").get().n, 0,
         "prompt starter must never send a message");
       const user = db.prepare("SELECT id FROM sys_user WHERE username=?").get("admin");
       const key = randomUUID();
       db.exec("BEGIN IMMEDIATE");
-      id = Number(db.prepare("INSERT INTO task(title, content, status, creator_id) VALUES (?, ?, ?, ?)")
-        .run(taskTitle, "测试内容", "待核对", user.id).lastInsertRowid);
+      db.prepare("UPDATE task SET status = ? WHERE id = ?").run("待核对", id);
       db.prepare("INSERT INTO leader_chat_turn(request_id, user_id, user_message, reply, status) VALUES (?, ?, ?, ?, 'complete')")
         .run(key, user.id, "测试一下会话展示", "**[工单 #" + id + "](task/detail/" + id +
           ")**\n\nVika 原生回报（工单送达仍待核对）\n\n" + report);
       db.prepare("INSERT INTO native_vika_order(platform_task_id, chat_request_id, stage, finished, queued_at_ms) VALUES (?, ?, 'delivery-unconfirmed', 0, ?)")
         .run(id, key, Date.now());
-      db.prepare("INSERT INTO task_step(task_id, content, source) VALUES (?, ?, ?)")
-        .run(id, "浏览器验收步骤", "平台");
       db.prepare("INSERT INTO leader_chat_turn(request_id, user_id, user_message, reply, status) VALUES (?, ?, ?, ?, 'failed')")
         .run(randomUUID(), user.id, "失败显示检查", "请稍后重试");
       db.exec("COMMIT");
