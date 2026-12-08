@@ -474,3 +474,31 @@ a.emp-cur:hover{background:var(--accent-soft)}
 .markdown-reply th,.markdown-reply td{padding:6px 9px;border:1px solid var(--line);text-align:left}
 .markdown-reply th{background:#edf2f8}
 .markdown-reply blockquote{padding-inline-start:10px;border-inline-start:3px solid #9db9d8;color:var(--muted)}
+
+
+/* The report stays readable when the separate work-order card is closed. */
+.chat-order{max-width:100%;margin-top:8px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface2)}
+.meta + .chat-order{margin-top:0}
+.chat-order summary{display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 12px;cursor:pointer;list-style:none;line-height:1.4;font-weight:600}
+.chat-order summary::-webkit-details-marker{display:none}
+.chat-order summary:focus-visible,.chat-order-action:focus-visible,.chat-starters button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.chat-order summary .lucide{margin-inline-start:auto;width:15px;height:15px;flex:none;color:var(--muted);transition:transform .18s ease}
+.chat-order[open] summary .lucide{transform:rotate(180deg)}
+.chat-order-detail{border-top:1px solid var(--line);padding:9px 12px 12px;color:var(--muted);overflow-wrap:anywhere;font-size:13px}
+.chat-order-detail p{white-space:pre-wrap;margin:0 0 7px}
+.chat-order-action{display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:var(--accent);padding:4px 0;cursor:pointer;font:inherit;font-weight:600}
+.chat-order-action .lucide{width:14px;height:14px}
+.chat-back[hidden]{display:none!important}
+.chat-starters{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:18px}
+.chat-starters button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:7px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface2);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.chat-starters button:hover,.chat-order summary:hover{background:var(--accent-soft)}
+.chat-starters .lucide{height:15px;width:15px;color:var(--accent)}
+.chat-welcome{width:min(100%,380px);margin:clamp(18px,8vh,92px) auto 20px;text-align:center}
+.chat-welcome-icon{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--accent-soft);color:var(--accent);margin-bottom:12px}
+.chat-welcome-icon .lucide{width:22px;height:22px}
+.chat-welcome h3{font-size:clamp(22px,4.5vw,30px);line-height:1.3;margin:0 0 8px;overflow-wrap:anywhere}
+.chat-welcome p{margin:0 auto;max-width:32ch;font-size:14px;line-height:1.7;color:var(--muted)}
+@media(max-width:600px){
+  .chat-flow .msg .body{max-width:calc(100% - 40px)}
+  .chat-flow .msg.me .body{max-width:min(100%,78vw)}
+}

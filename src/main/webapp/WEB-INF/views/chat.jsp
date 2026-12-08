@@ -41,6 +41,7 @@
   </aside>
   <section class="chat-main">
     <header class="chat-head" id="chatHead">
+      <button id="chatBack" type="button" class="panel-toggle chat-back" aria-label="返回会话" title="返回会话" hidden><i data-lucide="arrow-left" aria-hidden="true"></i></button>
       <h2 id="headTitle" tabindex="-1">会话</h2>
       <span id="headBadge"></span>
       <div class="progress-wrap" id="headProg" style="display:none"><div class="progress-track"><div class="pbar-fill" id="headProgFill"></div></div></div>
@@ -92,6 +93,7 @@ let lastMsgCount = 0;
 let pendingLabel = "";
 let historyRequest = 0;
 let historyTimer;
+let renderedHistory = null;
 const leaderPanel = document.getElementById("leaderPanel");
 const leaderToggle = document.getElementById("leaderToggle");
 const leaderClose = document.getElementById("leaderClose");
@@ -117,15 +119,29 @@ leaderPanel.addEventListener("keydown", event => {
   if (event.key === "Escape") closeLeaderPanel();
 });
 
-// 工单继续在中间打开，窄屏选中后收起右栏以腾出阅读空间。
+function selectTask(id) {
+  if (!Number.isSafeInteger(id) || id < 1) return;
+  if (!wideChat.matches) setLeaderPanel(false);
+  openTask(id);
+  document.getElementById("headTitle").focus({preventScroll:true});
+}
 document.getElementById("sessList").addEventListener("click", event => {
   const ticket = event.target.closest(".sess-item");
-  if (!ticket) return;
-  if (!wideChat.matches) {
-    setLeaderPanel(false);
-    document.getElementById("headTitle").focus();
-  }
-  openTask(Number(ticket.dataset.id));
+  if (ticket) selectTask(Number(ticket.dataset.id));
+});
+document.getElementById("chatBack").addEventListener("click", () => {
+  showHome();
+  document.getElementById("headTitle").focus({preventScroll:true});
+});
+document.getElementById("chatFlow").addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button || !homeMode) return;
+  if (button.dataset.chatOrder) return selectTask(Number(button.dataset.chatOrder));
+  const draft = STARTERS.find(starter => starter.id === button.dataset.starter)?.draft;
+  if (!draft) return;
+  const input = document.getElementById("composerInput");
+  if (!input.value.trim()) input.value = draft;
+  input.focus();
 });
 
 // 分隔线沿指针方向移动，宽度上下限为中间会话保留阅读空间。
@@ -241,6 +257,7 @@ async function loadSessions(selectId) {
 
 function showHome() {
   homeMode = true; currentId = null; currentTask = null;
+  document.getElementById("chatBack").hidden = true;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
   document.getElementById("headTitle").textContent = "数字领导";
   document.getElementById("headBadge").innerHTML = "";
@@ -249,6 +266,7 @@ function showHome() {
   updateLeaderStatus();
   const flow = document.getElementById("chatFlow");
   const composer = document.getElementById("composer");
+  renderedHistory = null;
   flow.innerHTML = '<div class="empty" role="status">正在加载会话…</div>';
   composer.style.display = "none";
   refreshHomeHistory(true);
@@ -263,7 +281,7 @@ async function refreshHomeHistory(followLatest) {
     if (version !== historyRequest || !homeMode) return;
     const scrollTop = flow.scrollTop;
     let waiting = false;
-    flow.innerHTML = turns.map(turn => {
+    const markup = turns.map(turn => {
       const user = textMessage("me", "我", turn.user);
       if (turn.status === "pending") {
         waiting = true;
@@ -271,12 +289,26 @@ async function refreshHomeHistory(followLatest) {
       }
       const response = turn.status === "failed"
         ? textMessage("bot", "回复失败", turn.assistant)
-        : markdownMessage(turn.assistant);
+        : leaderTurn(turn);
       return user + response;
-    }).join("") || '<div class="empty chat-empty">把任务交给数字领导，跟进员工执行</div>';
+    }).join("") || welcomeMessage();
+    if (renderedHistory !== markup) {
+      const focus = document.activeElement;
+      const focusOrder = focus?.closest(".chat-order")?.dataset.orderId;
+      const onAction = focus?.classList.contains("chat-order-action");
+      const opened = new Set(Array.from(flow.querySelectorAll(".chat-order[open]"), card => card.dataset.orderId));
+      flow.innerHTML = markup;
+      flow.querySelectorAll(".chat-order").forEach(card => {
+        card.open = opened.has(card.dataset.orderId);
+        if (card.dataset.orderId === focusOrder) {
+          card.querySelector(onAction && card.open ? ".chat-order-action" : "summary")?.focus({preventScroll:true});
+        }
+      });
+      renderedHistory = markup;
+      icons(flow);
+    }
     document.getElementById("composer").style.display = "block";
     document.getElementById("sendBtn").disabled = waiting || Boolean(pendingLabel);
-    icons(flow);
     if (followLatest) {
       const lastMessage = flow.lastElementChild;
       if (lastMessage && turns.length) flow.scrollTop = lastMessage.offsetTop - 12;
@@ -295,8 +327,42 @@ async function refreshHomeHistory(followLatest) {
   }
 }
 
-function markdownMessage(text, author = "数字领导") {
-  if (!window.marked || !window.DOMPurify) return textMessage("bot", author, text);
+const STARTERS = [
+  {id:"plan",icon:"list-checks",label:"拆解一个任务",draft:"帮我拆解这项任务：\n目标：\n已有材料：\n我希望拿到："},
+  {id:"brief",icon:"file-text",label:"整理一份摘要",draft:"帮我整理下面的内容，给出要点和待办：\n"}
+];
+
+function welcomeMessage() {
+  const name = ME.trim();
+  const starters = STARTERS.map(starter => '<button type="button" data-starter="' + starter.id +
+    '"><i data-lucide="' + starter.icon + '" aria-hidden="true"></i>' + starter.label + '</button>').join("");
+  return '<section class="chat-welcome chat-empty" aria-labelledby="chatWelcomeTitle">' +
+    '<span class="chat-welcome-icon" aria-hidden="true"><i data-lucide="bot"></i></span>' +
+    '<h3 id="chatWelcomeTitle">' + (name ? esc(name) + '，你好' : '你好') + '</h3>' +
+    '<p>想交给数字领导什么任务？可以直接写，也可以从下面开始。</p>' +
+    '<div class="chat-starters">' + starters + '</div>' +
+    '</section>';
+}
+
+function leaderTurn(turn) {
+  if (!turn.workOrder) return markdownMessage(turn.assistantMarkdown ?? turn.assistant);
+  const order = turn.workOrder;
+  const id = order.id;
+  if (!Number.isSafeInteger(id) || id < 1) return markdownMessage(turn.assistant);
+  const status = order.status ? badge(order.status) : "";
+  const card = '<details class="chat-order" data-order-id="' + id + '">' +
+    '<summary><span>工单 #' + id + '</span>' + status +
+    '<i data-lucide="chevron-down" aria-hidden="true"></i></summary>' +
+    '<div class="chat-order-detail"><p>' + esc(order.note || "") + '</p>' +
+    '<button class="chat-order-action" type="button" data-chat-order="' + id + '">查看工单<i data-lucide="arrow-right" aria-hidden="true"></i></button></div></details>';
+  return markdownMessage(turn.assistantMarkdown, "数字领导", card);
+}
+
+function markdownMessage(text, author = "数字领导", after = "") {
+  if (!text && after) return msgHtml("bot", author, after);
+  if (!window.marked || !window.DOMPurify) {
+    return msgHtml("bot", author, '<div class="bubble chat-text">' + esc(text) + '</div>' + after);
+  }
   // 回复由模型生成。渲染后仅允许 Markdown 所需标签，过滤链接协议和事件属性。
   const html = DOMPurify.sanitize(marked.parse(String(text || ""), {gfm: true, async: false}), {
     ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del",
@@ -304,7 +370,7 @@ function markdownMessage(text, author = "数字领导") {
     ALLOWED_ATTR: ["href", "title", "start", "colspan", "rowspan"],
     ALLOW_DATA_ATTR: false
   });
-  return msgHtml("bot", author, '<div class="bubble markdown-reply">' + html + '</div>');
+  return msgHtml("bot", author, '<div class="bubble markdown-reply">' + html + '</div>' + after);
 }
 
 function textMessage(kind, meta, text) {
@@ -319,6 +385,7 @@ function msgHtml(kind, meta, inner) {
 
 async function openTask(id) {
   homeMode = false;
+  document.getElementById("chatBack").hidden = false;
   clearTimeout(historyTimer);
   historyRequest++;
   currentId = id;
@@ -481,6 +548,7 @@ async function sendComment() {
     updateLeaderStatus();
     send.disabled = true;
     input.value = "";
+    renderedHistory = null;
     document.querySelector(".chat-empty")?.remove();
     appendBubble(textMessage("me", "我", text) + waitingMessage());
     try {
