@@ -11,6 +11,9 @@ import org.junit.ClassRule;
 import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import javax.sql.DataSource;
 
 import java.util.Calendar;
 import java.util.Date;
@@ -108,6 +111,28 @@ public class ScheduleSmokeTest {
         ScheduledTask reloaded = scheduleService.get(1, saved.getId());
         assertNotNull(reloaded.getLastRunAt());
         assertTrue(reloaded.getNextRunAt().after(new Date()));
+    }
+
+    @Test
+    public void quarantinedScheduleDoesNotRunOrAdvance() {
+        ScheduledTask saved = scheduleService.create(1, base("待认领定时任务-测试"));
+        Date due = new Date(System.currentTimeMillis() - 60_000);
+        scheduleMapper.updateRunTimes(saved.getId(), null, due);
+        JdbcTemplate db = new JdbcTemplate(ctx.getBean(DataSource.class));
+        // Same state as an enabled legacy schedule parked by the space migration.
+        db.update("UPDATE scheduled_task SET space_id = 0 WHERE id = ?", saved.getId());
+        try {
+            int before = taskService.list(0, null, null).size();
+            scheduleService.runDue();
+            assertEquals("a quarantined schedule must not create tasks",
+                    before, taskService.list(0, null, null).size());
+            assertTrue("a quarantined schedule must not record an execution",
+                    scheduleMapper.findRuns(saved.getId()).isEmpty());
+            ScheduledTask reloaded = scheduleMapper.findById(saved.getId());
+            assertEquals("the original due time is kept for manual claim", due, reloaded.getNextRunAt());
+        } finally {
+            scheduleMapper.deleteById(saved.getId());
+        }
     }
 
     @Test

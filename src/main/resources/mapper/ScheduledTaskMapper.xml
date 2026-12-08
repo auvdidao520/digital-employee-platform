@@ -21,7 +21,8 @@
         SELECT id, space_id, name, cron_expr, preset, task_title, task_content, required_skill,
                assignee_id, enabled, last_run_at, next_run_at, create_time
         FROM scheduled_task
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at &lt;= #{now}
+        <!-- Space 0 and NULL have no confirmed owner; wait for manual attribution. -->
+        WHERE space_id &gt; 0 AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at &lt;= #{now}
         ORDER BY next_run_at
     </select>
     <insert id="insert" parameterType="ScheduledTask" useGeneratedKeys="true" keyProperty="id">
