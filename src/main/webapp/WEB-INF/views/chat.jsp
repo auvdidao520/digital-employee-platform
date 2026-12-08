@@ -9,6 +9,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
@@ -54,7 +55,7 @@
     <div class="composer" id="composer" style="display:none">
       <div class="composer-box">
         <textarea id="composerInput" rows="1" maxlength="4000" placeholder="把任务交给数字领导…" aria-label="给数字领导发消息"></textarea>
-        <button class="send-btn" id="sendBtn" title="发送"><i data-lucide="send"></i></button>
+        <button class="send-btn" id="sendBtn" title="发送" aria-label="发送"><i data-lucide="arrow-up" aria-hidden="true"></i></button>
       </div>
     </div>
   </section>
@@ -335,11 +336,12 @@ const STARTERS = [
 function welcomeMessage() {
   const name = ME.trim();
   const starters = STARTERS.map(starter => '<button type="button" data-starter="' + starter.id +
-    '"><i data-lucide="' + starter.icon + '" aria-hidden="true"></i>' + starter.label + '</button>').join("");
+    '"><i data-lucide="' + starter.icon + '" aria-hidden="true"></i><span>' + starter.label +
+    '</span><i data-lucide="arrow-right" class="starter-arrow" aria-hidden="true"></i></button>').join("");
   return '<section class="chat-welcome chat-empty" aria-labelledby="chatWelcomeTitle">' +
     '<span class="chat-welcome-icon" aria-hidden="true"><i data-lucide="bot"></i></span>' +
-    '<h3 id="chatWelcomeTitle">' + (name ? esc(name) + '，你好' : '你好') + '</h3>' +
-    '<p>想交给数字领导什么任务？可以直接写，也可以从下面开始。</p>' +
+    '<h3 id="chatWelcomeTitle">今天想推进什么？</h3>' +
+    '<p>' + (name ? esc(name) + '，你好。' : '你好。') + '直接发给数字领导，或者从一个示例开始。</p>' +
     '<div class="chat-starters">' + starters + '</div>' +
     '</section>';
 }
@@ -351,8 +353,8 @@ function leaderTurn(turn) {
   if (!Number.isSafeInteger(id) || id < 1) return markdownMessage(turn.assistant);
   const status = order.status ? badge(order.status) : "";
   const card = '<details class="chat-order" data-order-id="' + id + '">' +
-    '<summary><span>工单 #' + id + '</span>' + status +
-    '<i data-lucide="chevron-down" aria-hidden="true"></i></summary>' +
+    '<summary><i data-lucide="clipboard-list" class="order-icon" aria-hidden="true"></i><span>工单 #' + id + '</span>' + status +
+    '<i data-lucide="chevron-down" class="order-chevron" aria-hidden="true"></i></summary>' +
     '<div class="chat-order-detail"><p>' + esc(order.note || "") + '</p>' +
     '<button class="chat-order-action" type="button" data-chat-order="' + id + '">查看工单<i data-lucide="arrow-right" aria-hidden="true"></i></button></div></details>';
   return markdownMessage(turn.assistantMarkdown, "数字领导", card);
