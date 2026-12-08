@@ -11,7 +11,7 @@ mvn -DskipTests package
 node tools/dep-original-leader-real-read.mjs /path/to/apache-tomcat-9 target/digital-employee-platform.war
 ```
 
-上述命令完成登录和上传后，在缺少模型授权的情况下以状态码 2 退出。要继续，在同一台获准使用的 Dot 云电脑上，由隔离环境的授权人提供已绑定的原数字领导、获准的真实模型、Vika 回环桥接和该实例可读的原生审计库。取证针对项目 CI 固定的 Vika `7143a7ea43cad958befb783e44a567ff9bb709a7` 的原生活动格式，默认验证 Pi Router；另支持下述尚待真实授权联验的 Codex Router 证据检查。使用隔离领导自己的存储目录和独占实例，保留原生活动的工具输入输出。生产、他人的领导、测试替身和宿主默认凭据均不属于此次授权。
+上述命令完成登录和上传后，在缺少模型授权的情况下以状态码 2 退出。要继续，在同一台获准使用的 Dot 云电脑上，由隔离环境的授权人提供已绑定的原数字领导、获准的真实模型、Vika 回环桥接和该实例可读的原生审计库。取证针对项目 CI 固定的 Vika `7143a7ea43cad958befb783e44a567ff9bb709a7` 的原生活动格式，实际投递仍只保留原 Pi Router 验收口径。Codex Router 仅有下述离线证据判定，当前不会投递。使用隔离领导自己的存储目录和独占实例，保留原生活动的工具输入输出。生产、他人的领导、测试替身和宿主默认凭据均不属于此次授权。
 
 将下面的占位值替换为授权人提供的配置，保存在仅本人可读写的文件（`chmod 600`）。`model` 是授权记录中的模型标识，脚本据此记录授权，实际执行需要所选 Router 的原生调用、输出和 token 记账共同佐证。`nativeDb` 必须是获准运行时私有目录下 `superagent.sqlite3` 的绝对路径。脚本只读这一数据库，并核对同目录的运行绑定标记与桥接健康响应。真实模型密钥应由授权方保管在隔离 Vika 中。
 
@@ -31,13 +31,13 @@ node tools/dep-original-leader-real-read.mjs /path/to/apache-tomcat-9 target/dig
 node tools/dep-original-leader-real-read.mjs /path/to/apache-tomcat-9 target/digital-employee-platform.war /absolute/private/approval.json
 ```
 
-### Codex Router（验收检查已补，真实模型尚未联验）
+### Codex Router（只做离线证据判定，不执行投递）
 
-在获准隔离实例的配置中将 Router 模型明确设为 `gpt-6.2-sol`，推理强度设为 `medium`，确认 Vika 已持久化这两项选择。脚本在投递前只读这三项运行状态，不把授权文件的声明当成生效配置。给审批文件额外写 `"runtime":"codex"` 并将 `model` 设为 `gpt-6.2-sol`；不复用其他环境的登录凭据。试验仅支持 Linux 受控路径：默认 `<dataDir>/dep-state/attachments`，且路径不含空格或特殊字符。不自动选择其它模型或读取路径。
+`dep-codex-attachment-audit.mjs` 根据 [Vika Codex 原生事件适配](https://github.com/volcengine/OpenViking/blob/7143a7ea43cad958befb783e44a567ff9bb709a7/superagent/packages/daemon/src/codex.mjs#L797-L873) 对记录做只读判定。它核对同一消息、线程、轮次，确认原领导用 `personal_agent.get_message_media` 获得预期路径，且只有一条受限的 `cat -- <该路径>`，退出码为零、实际输出等于文件原文；随后模型正文应引用同一随机标记。本模块不运行工具、不发送工单、不构成真实交付。
 
-依据 [Vika Codex 事件适配](https://github.com/volcengine/OpenViking/blob/7143a7ea43cad958befb783e44a567ff9bb709a7/superagent/packages/daemon/src/codex.mjs#L797-L873)，脚本要求同一入站、原始绑定、同一线程和轮次：开始事件明确记录模型和推理强度，`personal_agent.get_message_media` 针对原消息成功返回预期绝对路径，单条 `cat -- <该路径>` 工具执行退出码为 0 且输出等于本次文件原文，随后本轮模型和原始报告正文都引用随机标记。封装不能证明是这条只读命令、结果不完整、轮次不一致或模型字段缺失时，不判通过。工具调用事件与真实模型生成需分别验证。
+**解除投递阻断须另行验证受控启动。** 仅看 SQLite 的 Router 选项不能证明取件时实际使用的模型。隔离实例必须把 Router 和生成原轮报告的 Worker 都锁定为明确获准的 `gpt-6.2-sol / medium`，禁用两边切换到其他模型的回退，并证明配置在整个测试中不会修改。固定版 [Router 同运行时不做故障回退](https://github.com/volcengine/OpenViking/blob/7143a7ea43cad958befb783e44a567ff9bb709a7/superagent/packages/daemon/src/notices.mjs#L202-L206)，[Worker 有独立运行时、模型、档位，并可关闭回退](https://github.com/volcengine/OpenViking/blob/7143a7ea43cad958befb783e44a567ff9bb709a7/superagent/packages/daemon/src/worker-settings.mjs#L123-L193)。此处未验证启动时实际锁定，不用这些配置声明充当证据。审批文件若指定 `"runtime":"codex"`，命令会直接报未就绪、以状态码 2 退出。
 
-可独立跑 `node --test node-platform/test/codex-attachment-audit.test.mjs` 检查日志判定，不能把这些用例当作真实模型实读。
+`node --test node-platform/test/codex-attachment-audit.test.mjs` 只验证证据判定，不能当作实读。
 
 ## 证据判定
 

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { DatabaseSync } from "node:sqlite";
-import { codexAttachmentReadCommand, codexAttachmentTrace, hasPinnedCodexSelection } from "../../tools/dep-codex-attachment-audit.mjs";
+import { codexAttachmentReadCommand, codexAttachmentTrace } from "../../tools/dep-codex-attachment-audit.mjs";
 
 const root = "/isolated/dep-state/attachments";
 const path = root + "/one.txt";
@@ -80,21 +84,37 @@ test("rejects file path substitutes, generating the marker, failed or truncated 
   assert.equal(codexAttachmentReadCommand("/tmp/../other.txt"), null);
 });
 
-test("reads only the pinned runtime/model/effort from SQLite and fails closed if a field is absent or changed", () => {
-  const db = new DatabaseSync(":memory:");
+test("rejects every turn with an additional OS command, even when cat and the response match", () => {
+  const trace = rows();
+  const [ , , , read, readDone] = trace;
+  trace.push({ ...read, id: 24, eventKey: "codex:thread-1:turn-1:agent.tool_called:24",
+    detail: { ...read.detail, input: "pwd", toolId: "extra-1" } });
+  assert.equal(codexAttachmentTrace(trace, audit), null);
+  trace.push({ ...readDone, id: 25, eventKey: "codex:thread-1:turn-1:agent.tool:25",
+    detail: { ...readDone.detail, input: "pwd", toolId: "extra-1", output: "/isolated" } });
+  assert.equal(codexAttachmentTrace(trace, audit), null);
+});
+
+test("live Codex request fails closed with no Tomcat, upload, or work order started", () => {
+  const root = mkdtempSync(join(tmpdir(), "dep-codex-read-blocked-"));
   try {
-    db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    const put = db.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)");
-    assert.equal(hasPinnedCodexSelection(db, model), false);
-    put.run("active_runtime", "codex");
-    put.run("setting:codex_model", model);
-    assert.equal(hasPinnedCodexSelection(db, model), false);
-    put.run("setting:codex_effort", "medium");
-    assert.equal(hasPinnedCodexSelection(db, model), true);
-    put.run("setting:codex_effort", "high");
-    assert.equal(hasPinnedCodexSelection(db, model), false);
-    put.run("setting:codex_effort", "medium");
-    put.run("active_runtime", "pi");
-    assert.equal(hasPinnedCodexSelection(db, model), false);
-  } finally { db.close(); }
+    const approval = join(root, "approval.json");
+    writeFileSync(approval, JSON.stringify({
+      scope: "dep194-isolated-real-leader", approvalRef: "isolated-offline-unit",
+      runtime: "codex", model: "gpt-6.2-sol", port: 19898, token: "x".repeat(64),
+      expectedBinding: "4a132091-abcd-43b1-b293-ffffffffffff",
+      nativeDb: join(root, "superagent.sqlite3")
+    }), { mode: 0o600 });
+    const script = fileURLToPath(new URL("../../tools/dep-original-leader-real-read.mjs", import.meta.url));
+    const child = spawnSync(process.execPath, [script, join(root, "tomcat"), join(root, "app.war"), approval],
+      { encoding: "utf8", timeout: 5000 });
+    assert.ifError(child.error);
+    assert.equal(child.status, 2);
+    const lines = child.stdout.trim().split("\n");
+    assert.equal(lines.length, 1);
+    const output = JSON.parse(lines[0]);
+    assert.equal(output.stage, "blocked");
+    assert.equal(output.at, "setup-or-cleanup");
+    assert.match(output.reason, /仅支持离线审核记录/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

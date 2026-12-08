@@ -15,16 +15,6 @@ function matchesReadCommand(input, expected) {
     ["bash", "sh", "zsh"].some(shell => input === bin + "/" + shell + " -lc '" + expected + "'"));
 }
 
-export function hasPinnedCodexSelection(db, model) {
-  // Read only these non-secret pinned state fields; a missing/ambiguous
-  // selection is a blocker, not permission to try whichever model is active.
-  const rows = db.prepare(`SELECT key, value FROM meta
-    WHERE key IN ('active_runtime', 'setting:codex_model', 'setting:codex_effort')`).all();
-  const values = new Map(rows.map(row => [row.key, row.value]));
-  return values.get("active_runtime") === "codex" && values.get("setting:codex_model") === model &&
-    values.get("setting:codex_effort") === "medium";
-}
-
 export function codexAttachmentTrace(rows, { inbound, path, expectedText, marker, model }) {
   const command = codexAttachmentReadCommand(path);
   if (!command || typeof expectedText !== "string" || typeof marker !== "string" || !marker ||
@@ -49,6 +39,10 @@ export function codexAttachmentTrace(rows, { inbound, path, expectedText, marker
         !Number.isFinite(end.detail.outputTokens) || end.detail.outputTokens <= 0 ||
         start.detail.model !== model || start.detail.effort !== "medium" || start.id >= end.id) continue;
     const span = turn.filter(row => row.id > start.id && row.id < end.id);
+    const execRows = turn.filter(row => row.detail.itemType === "commandExecution");
+    // There must be exactly one command start and one completion, for the
+    // same read. Do not cherry-pick a matching cat out of a wider shell trace.
+    if (execRows.length !== 2) continue;
     const calls = span.filter(row => row.kind === "agent.tool_called" && row.status === "RUNNING" &&
       typeof row.detail.toolId === "string" && row.detail.toolId);
     const succeeded = call => span.find(row => row.id > call.id && row.kind === "agent.tool" &&
