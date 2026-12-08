@@ -1,0 +1,31 @@
+name: Disposable two-Vika Node integration
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/dep-two-vika-node-integration.yml', 'tools/dep-connector-poc/test/two-vika-node-integration.mjs']
+permissions:
+  contents: read
+jobs:
+  two-real-daemons:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned daemon dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check Unix socket and launch two disposable Vika instances
+        run: node tools/dep-connector-poc/test/two-vika-node-integration.mjs pinned-upstream/superagent
