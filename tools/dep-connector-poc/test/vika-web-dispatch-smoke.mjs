@@ -106,6 +106,41 @@ async function verifyOwnedPage(order, other, store) {
   assert.ok(!body.includes(other.instruction));
   assert.equal((await order.http("/tasks/detail?anchor=" + other.anchor)).status, 404);
   assert.equal((await order.http("/tasks/refresh-report", { anchor: other.anchor })).status, 404);
+  return saved.draft;
+}
+
+// Optional CI-only proof on an already-verified synthetic report, never on the
+// owner's actual data. The scorer does not participate in report persistence.
+async function verifyExactEvaluation(port, order, report, expected, shouldPass) {
+  const response = await fetch("http://127.0.0.1:" + port + "/evaluate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      task_ref: order.anchor, input: order.instruction, actual_output: report, expected_output: expected,
+      metrics: ["exact_match"], timeout_seconds: 5,
+    }),
+    redirect: "error", signal: AbortSignal.timeout(8000),
+  });
+  assert.equal(response.status, 200);
+  const { code, data } = await response.json();
+  assert.equal(code, 0);
+  assert.equal(data.status, "completed");
+  assert.equal(data.task_ref, order.anchor);
+  assert.equal(data.judge_configured, false);
+  assert.equal(data.results.length, 1);
+  const [metric] = data.results;
+  assert.equal(metric.metric_key, "exact_match");
+  assert.equal(metric.metric, "ExactMatchMetric");
+  assert.equal(metric.deepeval_version, "4.3.6");
+  assert.equal(metric.kind, "deterministic");
+  assert.equal(metric.status, "completed");
+  assert.equal(metric.score, shouldPass ? 1 : 0);
+  assert.equal(metric.success, shouldPass);
+}
+
+const evaluationPort = process.env.DEP_FIXTURE_EVAL_PORT;
+if (evaluationPort !== undefined) {
+  assert.match(evaluationPort, /^[1-9][0-9]{0,4}$/);
+  assert.ok(Number(evaluationPort) <= 65535);
 }
 
 assert.ok(process.argv[2], "Pass the pinned upstream superagent checkout");
@@ -132,7 +167,12 @@ await withVikaFixture(resolve(process.argv[2]), async ({ root, instance }) => {
     const origin = "http://127.0.0.1:" + server.address().port;
     const [a, b] = await Promise.all(accounts.map(account => sendOrder(origin, account, store)));
     assert.notEqual(a.anchor, b.anchor);
-    await Promise.all([verifyOwnedPage(a, b, store), verifyOwnedPage(b, a, store)]);
+    const results = await Promise.all([verifyOwnedPage(a, b, store), verifyOwnedPage(b, a, store)]);
+    if (evaluationPort) {
+      await verifyExactEvaluation(evaluationPort, a, results[0], "worker result: " + a.instruction, true);
+      await verifyExactEvaluation(evaluationPort, b, results[1], "worker result: deliberately different", false);
+      console.log("Real DeepEval exact_match completed a match and a nonmatch from separately verified reports.");
+    }
   } finally {
     if (server?.listening) await new Promise(r => { server.close(r); server.closeAllConnections(); });
     store.close();
