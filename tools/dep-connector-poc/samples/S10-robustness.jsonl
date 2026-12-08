@@ -1,0 +1,4 @@
+{"scenario":"S10-robustness","step":"survives garbage lines, spec still answers","ok":true,"detail":""}
+{"scenario":"S10-robustness","step":"unknown action returns RESULT ok=false","ok":true,"detail":"{\"protocol_version\":\"0.2\",\"type\":\"RESULT\",\"request_id\":\"fake-req-49\",\"ok\":false,\"error\":\"unsupported action: calendar.create\"}"}
+{"scenario":"S10-robustness","step":"unknown operation returns RESULT ok=false","ok":true,"detail":""}
+{"scenario":"S10-robustness","step":"stdout purity","ok":true,"detail":""}

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon, M = window.MOCK;
+  var main = DS.pageShell({ active: "knowledge", title: "知识库", user: M.me.name + " · " + M.me.role });
+  var cats = ["全部", "编码规范", "常见 Bug 模式", "接口约定", "复盘经验"];
+  var curCat = "全部", curKw = "";
+  var grid = h("div", { "class": "kb-grid" });
+  var chipsBox = h("span", { style: "display:flex;gap:8px;flex-wrap:wrap" });
+
+  function renderChips() {
+    chipsBox.textContent = "";
+    cats.forEach(function (c) {
+      chipsBox.appendChild(h("button", { "class": "kb-chip" + (c === curCat ? " on" : ""), onclick: function () { curCat = c; renderChips(); render(); } }, c));
+    });
+  }
+  function render() {
+    grid.textContent = "";
+    var list = M.knowledge.filter(function (e) {
+      return (curCat === "全部" || e.cat === curCat) && (!curKw || (e.title + e.body).indexOf(curKw) >= 0);
+    });
+    if (!list.length) {
+      grid.appendChild(h("div", { style: "grid-column:1/-1" },
+        DS.stateEmpty("暂无条目", "换个分类或关键词试试。",
+          h("button", { "class": "mini", onclick: function () { curCat = "全部"; curKw = ""; kwInput.value = ""; renderChips(); render(); } }, "清除筛选"))));
+    } else {
+      list.forEach(function (e) {
+        grid.appendChild(h("div", { "class": "kb-card rv on" },
+          h("span", { "class": "tag t-doing", text: e.cat }),
+          h("h4", { text: e.title }),
+          h("p", { text: e.body }),
+          h("div", { "class": "kb-src", text: e.src + " · 更新于 " + e.time })));
+      });
+    }
+    DS.icons();
+  }
+  var kwInput = h("input", { placeholder: "搜索标题或正文" });
+  var timer;
+  kwInput.addEventListener("input", function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { curKw = kwInput.value.trim(); render(); }, 250);
+  });
+  main.appendChild(h("div", { "class": "kb-toolbar" }, chipsBox,
+    h("label", { "class": "kb-search" }, icon("search"), kwInput)));
+  main.appendChild(grid);
+  renderChips(); render(); DS.icons();
+})();
+</script>
+</body>
+</html>

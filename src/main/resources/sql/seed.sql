@@ -2,10 +2,11 @@
 -- 空间归属（Issue #64）：全部种子业务数据归属种子空间主人 admin（sys_user.id=1），space_id=1
 
 -- 系统用户：admin/123456（空间主人），viewer/123456（查看者），opsadmin/123456（平台运营管理员，演示密码，上线须改，Issue #30）
+-- 密码列存的是上述口令的 PBKDF2 哈希（固定种子盐预计算，Issue #47），库中无明文
 INSERT INTO sys_user (id, username, password, real_name, role, account_type, status) VALUES
-(1, 'admin', '123456', 'auv', '主管', 'OWNER', '启用'),
-(2, 'viewer', '123456', '访客', '查看者', 'OWNER', '启用'),
-(3, 'opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用');
+(1, 'admin', 'pbkdf2$100000$ZGVwLXNlZWQtYWRtaW4tMDE=$egAxsgFFCGX/XWnU1Dr3sitklihPeN3/kX0eWijoz0U=', 'auv', '主管', 'OWNER', '启用'),
+(2, 'viewer', 'pbkdf2$100000$ZGVwLXNlZWQtdmlld2VyLTE=$GeVCtZY7Qyb2CuCcK3t06sxaEIy2ufddKZYWYdKhVGc=', '访客', '查看者', 'OWNER', '启用'),
+(3, 'opsadmin', 'pbkdf2$100000$ZGVwLXNlZWQtb3BzYWRtLTE=$HqOzYtDGdhKB2PPIxdOecI0EGbn8C7wYDq34Cy0IKQ4=', '平台运营', '平台管理员', 'OPS_ADMIN', '启用');
 
 -- 数字员工（vika_instance 为绑定的 Vika 实例标识：小研已绑定作演示，其余未绑定走平台内模拟流转）
 INSERT INTO digital_employee (id, space_id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score) VALUES

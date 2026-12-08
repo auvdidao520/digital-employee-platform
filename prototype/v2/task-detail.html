@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务详情（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon;
+  var M = window.MOCK;
+  var t = M.tasks[0]; /* 任务 101，执行中 */
+  var STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
+  var status = t.status;
+
+  var main = DS.pageShell({ active: "tasks", title: "任务详情", user: M.me.name + " · " + M.me.role });
+
+  var headBadge = h("span", null);
+  var actionBox = h("div", { "class": "actions" });
+  var progFill = h("div", { "class": "pbar-fill" });
+  var stepsBox = h("div", { "class": "progress-steps" });
+
+  function renderHead() {
+    headBadge.textContent = ""; headBadge.appendChild(DS.statusTag(status));
+    var idx = STAGES.indexOf(status);
+    stepsBox.textContent = "";
+    STAGES.forEach(function (s, i) { stepsBox.appendChild(h("span", { "class": i <= idx ? "on" : "", text: s })); });
+    requestAnimationFrame(function () { progFill.style.width = (idx * 25) + "%"; });
+    renderActions();
+  }
+  function renderActions() {
+    actionBox.textContent = "";
+    if (status === "执行中") {
+      actionBox.appendChild(h("button", { "class": "btn", onclick: function () {
+        status = "待审核"; renderHead(); DS.toast("已提交审核（原型模拟）");
+      } }, icon("send"), "提交审核"));
+      actionBox.appendChild(h("button", { "class": "btn ghost", onclick: function () { DS.toast("转交为原型模拟，未实际变更负责人"); } }, icon("arrow-right"), "转交"));
+    } else if (status === "待审核") {
+      actionBox.appendChild(h("button", { "class": "btn", onclick: function () {
+        status = "已完成"; renderHead(); DS.toast("审核通过，绩效已结算（原型模拟）");
+      } }, icon("badge-check"), "审核通过并结算绩效"));
+      actionBox.appendChild(h("button", { "class": "btn ghost", onclick: confirmBack }, icon("rotate-ccw"), "打回重做"));
+    } else if (status === "已完成") {
+      actionBox.appendChild(h("button", { "class": "btn", onclick: function () { DS.toast("已沉淀到知识库（原型模拟）"); } }, icon("library"), "沉淀到知识库"));
+    }
+    DS.icons();
+  }
+  function confirmBack() {
+    var mask = h("div", { "class": "dialog-mask" },
+      h("div", { "class": "dialog" },
+        h("h3", { text: "打回重做？" }),
+        h("p", { text: "任务将回到执行中，负责人会收到打回通知。本次提交的产出物保留在协作记录中。" }),
+        h("div", { "class": "form-actions" },
+          h("button", { "class": "btn secondary", onclick: function () { mask.remove(); } }, "取消"),
+          h("button", { "class": "btn danger", onclick: function () { mask.remove(); status = "执行中"; renderHead(); DS.toast("已打回（原型模拟）"); } }, "打回"))));
+    document.body.appendChild(mask); DS.icons();
+  }
+
+  /* ---------- 主面板 ---------- */
+  var titlePanel = h("div", { "class": "panel rv" },
+    h("div", { style: "display:flex;gap:12px;align-items:flex-start" },
+      h("div", { style: "flex:1;min-width:0" },
+        h("h3", { style: "font-size:17px;margin-bottom:4px", text: t.title }),
+        h("div", null,
+          h("a", { "class": "tbtn", href: "chat.html" }, icon("arrow-left"), "返回会话"),
+          h("span", { style: "color:var(--muted);font-size:13px", text: " · 创建于 " + t.created + " · 截止 " + t.deadline }))),
+      headBadge),
+    h("p", { style: "margin-top:10px", text: t.content }),
+    h("p", { style: "margin-top:8px;color:var(--muted);font-size:13.5px",
+      text: "发布人：" + M.me.name + " · 优先级：" + t.priority + " · 所需技能：" + t.skill + " · 负责员工：" + t.assignee + "（" + t.assigneeRole + "数字员工）" }),
+    h("div", { "class": "progress-wrap" }, h("div", { "class": "pbar" }, progFill), stepsBox),
+    actionBox);
+
+  /* ---------- 执行记录（来源分组） ---------- */
+  var timeline = h("div", { "class": "timeline" });
+  M.steps101.forEach(function (s) {
+    timeline.appendChild(h("div", null,
+      h("span", { "class": "tt", text: s.time }), s.text, DS.srcTag(s.source)));
+  });
+  var comments = h("div", null);
+  M.comments101.forEach(function (c) {
+    comments.appendChild(h("div", { "class": "cmt" },
+      h("b", { text: c.author }), h("span", { text: c.time }), h("br", null), c.text));
+  });
+  var recordPanel = h("div", { "class": "panel rv" },
+    h("h3", { text: "执行步骤（Worker 留痕）" }), timeline,
+    h("h3", { style: "margin-top:18px", text: "协作留言" }), comments,
+    h("textarea", { "class": "ta", placeholder: "写一条协作留言", style: "margin-top:10px" }),
+    h("div", { "class": "actions" },
+      h("button", { "class": "btn ghost", onclick: function () { DS.toast("留言已发送（原型模拟）"); } }, icon("send"), "发送留言")));
+
+  /* ---------- 右列：快照 / 产出 / 原生工单占位 ---------- */
+  var snapshotPanel = h("div", { "class": "panel rv" },
+    h("h3", { text: "智能体执行上下文（配置快照）" }),
+    h("p", { style: "font-size:13.5px;line-height:1.7", text: "派单方式：Router 自动派单 · 工具：代码检索、静态分析、日志查询" }),
+    h("p", { style: "font-size:13.5px;line-height:1.7", text: "长期记忆：开启 · temperature：0.3 · maxTokens：8192" }),
+    h("p", { style: "font-size:13.5px;line-height:1.7;color:var(--muted)", text: "注：以上为平台侧配置声明；未结构化下发到 Runtime 的项不视为已生效（见 #42）。" }));
+  var deliverPanel = h("div", { "class": "panel rv" },
+    h("h3", { text: "产出物" }),
+    h("p", { style: "color:var(--muted)", text: "尚未提交，任务执行中。" }));
+  var nativePanel = h("div", { "class": "panel rv" },
+    h("h3", { text: "Vika 原生工单" }),
+    h("div", { "class": "unwired" }, icon("unplug"),
+      h("div", null,
+        h("div", { "class": "uw-t" }, "External Connector 0.2 ", DS.srcTag("none")),
+        h("div", { "class": "uw-b", text: "External Connector 接入在 #57 设计中。本任务的执行记录来自平台内流转与旧适配同步，不代表原生工单状态。" }))));
+  var legacyPanel = h("div", { "class": "panel rv" },
+    h("h3", null, "旧适配同步 ", DS.srcTag("vika")),
+    h("p", { style: "font-size:13.5px;color:var(--muted)", text: "会话标识 sess-mock-101 · 上次同步 09:50" }),
+    h("div", { "class": "actions" },
+      h("button", { "class": "mini", onclick: function () { DS.toast("已同步（原型模拟）"); } }, icon("refresh-cw"), "同步记录")));
+
+  main.appendChild(titlePanel);
+  main.appendChild(h("div", { "class": "grid2" },
+    recordPanel,
+    h("div", null, snapshotPanel, deliverPanel, nativePanel, legacyPanel)));
+  renderHead();
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>

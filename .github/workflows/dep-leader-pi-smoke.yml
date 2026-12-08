@@ -1,0 +1,32 @@
+name: Disposable Vika leader tool smoke
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dep-leader-pi-smoke.yml"
+      - "tools/dep-leader-poc/**"
+      - "node-platform/src/leader-readonly.js"
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install pinned Vika runtime dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify platform tool in Vika's actual managed Pi runtime
+        run: node tools/dep-leader-poc/leader-pi-smoke.mjs pinned-upstream/superagent

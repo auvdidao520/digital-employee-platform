@@ -14,7 +14,8 @@
         http://www.springframework.org/schema/task/spring-task.xsd">
 
     <!-- 加载数据库配置与 Vika 接入配置 -->
-    <context:property-placeholder location="classpath:db.properties,classpath:vika.properties"/>
+    <context:property-placeholder location="classpath:db.properties,classpath:vika.properties,file:${catalina.base:.}/conf/dep-vika.properties"
+                                  ignore-resource-not-found="true"/>
 
     <!-- 定时任务（Vika 执行记录定时同步，Issue #14） -->
     <task:annotation-driven/>

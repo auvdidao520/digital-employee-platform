@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -10,6 +11,8 @@
 <link rel="stylesheet" href="${ctx}/assets/style.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
+<script src="${ctx}/assets/vendor/marked.umd.js"></script>
+<script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
@@ -17,20 +20,11 @@
   <aside class="sess-col">
     <div class="sess-brand">
       <h1>数字员工平台</h1>
-      <div class="leader-row">
-        <span class="avatar"><i data-lucide="bot"></i></span>
-        <div><b>数字领导</b><span>派单 · 跟进 · 汇报</span></div>
-        <span class="dot-on"></span>
-      </div>
-      <button class="btn" style="width:100%" onclick="showNew()"><i data-lucide="plus"></i>新建会话</button>
-    </div>
-    <div class="sess-list" id="sessList">
-      <div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div>
+      <button class="btn sess-new" type="button" onclick="showNew()" aria-label="新建工单" title="新建工单"><i data-lucide="plus"></i><span>新建工单</span></button>
     </div>
     <nav class="sess-nav">
       <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
       <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
@@ -43,75 +37,278 @@
       <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
       <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
     </nav>
+    <div class="chat-resize" id="leftResize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" aria-controls="workspaceSidebar" tabindex="0"></div>
   </aside>
   <section class="chat-main">
     <header class="chat-head" id="chatHead">
-      <h2 id="headTitle">会话</h2>
+      <h2 id="headTitle" tabindex="-1">会话</h2>
       <span id="headBadge"></span>
       <div class="progress-wrap" id="headProg" style="display:none"><div class="progress-track"><div class="pbar-fill" id="headProgFill"></div></div></div>
       <span style="flex:1"></span>
       <a class="btn secondary mini" id="headDetail" href="#" style="display:none"><i data-lucide="list-checks"></i>协作记录</a>
-      <span class="userchip">${sessionScope.loginUser.realName} · ${sessionScope.loginUser.role}</span>
+      <button type="button" class="panel-toggle leader-toggle" id="leaderToggle" aria-controls="leaderPanel" aria-label="展开右侧栏" title="展开右侧栏"><i data-lucide="panel-right"></i></button>
+      <span class="userchip">${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}</span>
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">
       <div class="composer-box">
-        <textarea id="composerInput" rows="1" placeholder="给数字领导发消息…"></textarea>
+        <textarea id="composerInput" rows="1" maxlength="4000" placeholder="把任务交给数字领导…" aria-label="给数字领导发消息"></textarea>
         <button class="send-btn" id="sendBtn" title="发送"><i data-lucide="send"></i></button>
       </div>
     </div>
   </section>
+  <aside class="leader-panel" id="leaderPanel" aria-labelledby="leaderName" hidden>
+    <button type="button" class="panel-toggle leader-close" id="leaderClose" aria-label="收起右侧栏" title="收起右侧栏"><i data-lucide="panel-right-close"></i></button>
+    <div class="leader-character" id="leaderCharacter" aria-hidden="true">
+      <div class="leader-halo"></div>
+      <div class="leader-robot"><div class="leader-visor"><span></span><span></span></div></div>
+    </div>
+    <h2 id="leaderName">数字领导</h2>
+    <p class="leader-status" id="leaderStatus" role="status">正在读取会话</p>
+    <dl class="leader-work" id="leaderWork" hidden>
+      <div><dt>执行中</dt><dd id="leaderDoing">0</dd></div>
+      <div><dt>待审核</dt><dd id="leaderReview">0</dd></div>
+      <div><dt>已完成</dt><dd id="leaderDone">0</dd></div>
+    </dl>
+    <a class="leader-board" href="${ctx}/board/employees"><i data-lucide="users"></i>员工工作状态<i data-lucide="chevron-right"></i></a>
+    <h3 class="leader-tickets-title" id="leaderTicketsTitle">工单</h3>
+    <div class="sess-list" id="sessList" role="region" aria-labelledby="leaderTicketsTitle">
+      <div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div>
+    </div>
+    <div class="chat-resize" id="rightResize" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" aria-controls="leaderPanel" tabindex="0"></div>
+  </aside>
 </div>
-<div class="toast" id="toast"></div>
+<%-- 服务端值只经隐藏 DOM 节点传递，脚本以 textContent 读取真实字符串：
+     fn:escapeXml 是 HTML 上下文转义，不能当 JavaScript 字符串编码使用（CR #75-2） --%>
+<span id="bootCtx" hidden>${fn:escapeXml(ctx)}</span>
+<span id="bootMe" data-owner="${sessionScope.loginUser.id}" hidden>${fn:escapeXml(sessionScope.loginUser.realName)}</span>
 <script>
-const CTX = "${ctx}";
-const ME = "${sessionScope.loginUser.realName}";
-const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done"};
-const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100};
+const CTX = document.getElementById("bootCtx").textContent;
+const ME = document.getElementById("bootMe").textContent;
+const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
+const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100,"待核对":70,"待答复":60,"执行受阻":60,"执行失败":0,"已停止":0,"已关闭":0};
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
+let pendingLabel = "";
+let historyRequest = 0;
+let historyTimer;
+const leaderPanel = document.getElementById("leaderPanel");
+const leaderToggle = document.getElementById("leaderToggle");
+const leaderClose = document.getElementById("leaderClose");
+
+function setLeaderPanel(open) {
+  leaderPanel.hidden = !open;
+  leaderToggle.hidden = open;
+  leaderToggle.setAttribute("aria-expanded", String(open));
+}
+const wideChat = matchMedia("(min-width: 1081px)");
+setLeaderPanel(wideChat.matches);
+wideChat.addEventListener("change", event => setLeaderPanel(event.matches));
+function closeLeaderPanel() {
+  setLeaderPanel(false);
+  leaderToggle.focus();
+}
+leaderToggle.addEventListener("click", () => {
+  setLeaderPanel(true);
+  leaderClose.focus();
+});
+leaderClose.addEventListener("click", closeLeaderPanel);
+leaderPanel.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeLeaderPanel();
+});
+
+// 工单继续在中间打开，窄屏选中后收起右栏以腾出阅读空间。
+document.getElementById("sessList").addEventListener("click", event => {
+  const ticket = event.target.closest(".sess-item");
+  if (!ticket) return;
+  if (!wideChat.matches) {
+    setLeaderPanel(false);
+    document.getElementById("headTitle").focus();
+  }
+  openTask(Number(ticket.dataset.id));
+});
+
+// 分隔线沿指针方向移动，宽度上下限为中间会话保留阅读空间。
+function setupPanelResize(id, direction, minWidth, maxWidth, defaultWidth) {
+  const handle = document.getElementById(id);
+  const panel = handle.parentElement;
+  const shell = panel.closest(".chat-shell");
+  const storageKey = "dep.chatWidth." + id;
+  let width = defaultWidth;
+  let drag = null;
+
+  function resize(value) {
+    width = Math.min(maxWidth, Math.max(minWidth, Math.round(value)));
+    panel.style.setProperty("--panel-width", width + "px");
+    handle.setAttribute("aria-valuenow", width);
+    handle.setAttribute("aria-valuetext", width + " 像素");
+  }
+
+  function saveWidth() {
+    try { localStorage.setItem(storageKey, String(width)); } catch (e) { /* 当前会话仍可调整 */ }
+  }
+
+  handle.setAttribute("aria-valuemin", minWidth);
+  handle.setAttribute("aria-valuemax", maxWidth);
+  try {
+    const saved = Number(localStorage.getItem(storageKey));
+    if (saved > 0 && Number.isFinite(saved)) width = saved;
+  } catch (e) { /* 使用默认宽度 */ }
+  resize(width);
+
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, width };
+    shell.classList.add("is-resizing");
+  });
+
+  handle.addEventListener("pointermove", event => {
+    if (drag && drag.id === event.pointerId) resize(drag.width + direction * (event.clientX - drag.x));
+  });
+
+  handle.addEventListener("lostpointercapture", event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    drag = null;
+    shell.classList.remove("is-resizing");
+    saveWidth();
+  });
+
+  handle.addEventListener("keydown", event => {
+    const values = {
+      ArrowLeft: width - direction * 16,
+      ArrowRight: width + direction * 16,
+      Home: minWidth,
+      End: maxWidth
+    };
+    if (!Object.hasOwn(values, event.key)) return;
+    event.preventDefault();
+    resize(values[event.key]);
+    saveWidth();
+  });
+}
+
+setupPanelResize("leftResize", 1, 176, 320, 228);
+setupPanelResize("rightResize", -1, 256, 420, 304);
+
+// 形象在等待回复时显示忙碌，任务阶段来自当前工单。
+function updateLeaderStatus() {
+  document.getElementById("leaderCharacter").classList.toggle("is-working", Boolean(pendingLabel));
+  const text = pendingLabel || (currentTask ? "当前任务 · " + currentTask.status
+    : currentId ? "正在读取任务" : "可接收消息");
+  document.getElementById("leaderStatus").textContent = text;
+}
+
+function updateLeaderWork(tasks) {
+  const metrics = { "执行中": "leaderDoing", "待审核": "leaderReview", "已完成": "leaderDone" };
+  Object.entries(metrics).forEach(([status, id]) => {
+    document.getElementById(id).textContent = tasks.filter(t => t.status === status).length;
+  });
+  document.getElementById("leaderWork").hidden = false;
+}
 
 async function api(path, opts) {
   const r = await fetch(CTX + path, opts);
+  if (r.redirected && new URL(r.url).pathname.endsWith("/login")) throw new Error("登录已过期，请刷新页面重新登录");
   const j = await r.json();
   if (j.code !== 0) throw new Error(j.msg || "请求失败");
   return j.data;
 }
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
-async function loadSessions(selectId) {
+async function refreshTickets() {
   const list = await api("/api/tasks");
+  updateLeaderWork(list);
   const box = document.getElementById("sessList");
-  if (!list.length) { box.innerHTML = '<div class="empty">暂无会话</div>'; showHome(list); return; }
+  if (!list.length) { box.innerHTML = '<div class="empty">暂无工单</div>'; return; }
   box.innerHTML = list.map(t =>
-    '<div class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '" onclick="openTask(' + t.id + ')">' +
-    '<div class="t">' + esc(t.title) + '</div>' +
-    '<div class="m"><span class="sum">' + esc(t.content || "") + '</span>' +
-    (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : '<span class="tm">' + esc(t.createTime ? t.createTime.substring(5) : "") + '</span>') + '</div></div>').join("");
+    '<button type="button" class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '">' +
+    '<span class="t">' + esc(t.title) + '</span>' +
+    '<span class="m"><span class="sum">' + esc(t.content || "") + '</span>' +
+    (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : t.nativeStage ? badge(t.status) : '<span class="tm">' + esc(t.createTime ? t.createTime.substring(5) : "") + '</span>') + '</span></button>').join("");
   icons(box);
-  if (selectId) { openTask(selectId); return; }
-  const q = new URLSearchParams(location.search).get("task");
-  if (q) { openTask(Number(q)); return; }
-  showHome(list);
 }
 
-function showHome(list) {
+async function loadSessions(selectId) {
+  await refreshTickets();
+  if (selectId) return openTask(selectId);
+  const q = new URLSearchParams(location.search).get("task");
+  if (q) return openTask(Number(q));
+  showHome();
+}
+
+function showHome() {
   homeMode = true; currentId = null; currentTask = null;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
   document.getElementById("headTitle").textContent = "数字领导";
   document.getElementById("headBadge").innerHTML = "";
   document.getElementById("headProg").style.display = "none";
   document.getElementById("headDetail").style.display = "none";
-  const n = st => list.filter(t => t.status === st).length;
-  const review = list.filter(t => t.status === "待审核");
-  let html = msgHtml("bot", "数字领导", '<div class="bubble">你好，我是数字领导。把新需求直接发给我，我来拆解并派给合适的数字员工；进行中的任务点左侧会话跟进。</div>');
-  html += msgHtml("bot", "数字领导", '<div class="bubble">当前进度：执行中 ' + n("执行中") + ' 项 · 待审核 ' + n("待审核") + ' 项 · 已完成 ' + n("已完成") + ' 项。</div>');
-  if (review.length) html += msgHtml("bot", "数字领导", '<div class="bubble">待你审核：' + review.map(t => esc(t.title)).join("、") + '</div>');
+  updateLeaderStatus();
   const flow = document.getElementById("chatFlow");
-  flow.innerHTML = html;
-  icons(flow);
-  document.getElementById("composer").style.display = "block";
+  const composer = document.getElementById("composer");
+  flow.innerHTML = '<div class="empty" role="status">正在加载会话…</div>';
+  composer.style.display = "none";
+  refreshHomeHistory(true);
+}
+
+async function refreshHomeHistory(followLatest) {
+  const version = ++historyRequest;
+  clearTimeout(historyTimer);
+  const flow = document.getElementById("chatFlow");
+  try {
+    const turns = await api("/api/chat/leader");
+    if (version !== historyRequest || !homeMode) return;
+    const scrollTop = flow.scrollTop;
+    let waiting = false;
+    flow.innerHTML = turns.map(turn => {
+      const user = textMessage("me", "我", turn.user);
+      if (turn.status === "pending") {
+        waiting = true;
+        return user + waitingMessage();
+      }
+      const response = turn.status === "failed"
+        ? textMessage("bot", "回复失败", turn.assistant)
+        : markdownMessage(turn.assistant);
+      return user + response;
+    }).join("") || '<div class="empty chat-empty">把任务交给数字领导，跟进员工执行</div>';
+    document.getElementById("composer").style.display = "block";
+    document.getElementById("sendBtn").disabled = waiting || Boolean(pendingLabel);
+    icons(flow);
+    if (followLatest) {
+      const lastMessage = flow.lastElementChild;
+      if (lastMessage && turns.length) flow.scrollTop = lastMessage.offsetTop - 12;
+    } else {
+      flow.scrollTop = scrollTop;
+    }
+    refreshTickets().catch(() => {});
+    if (waiting || turns.some(turn => turn.active)) {
+      historyTimer = setTimeout(() => refreshHomeHistory(false), 2500);
+    }
+  } catch (error) {
+    if (version !== historyRequest || !homeMode) return;
+    historyTimer = setTimeout(() => refreshHomeHistory(false), 10000);
+    if (!flow.querySelector(".msg")) flow.innerHTML = textMessage("bot", "加载会话失败", error.message);
+    else toast(error.message);
+  }
+}
+
+function markdownMessage(text, author = "数字领导") {
+  if (!window.marked || !window.DOMPurify) return textMessage("bot", author, text);
+  // 回复由模型生成。渲染后仅允许 Markdown 所需标签，过滤链接协议和事件属性。
+  const html = DOMPurify.sanitize(marked.parse(String(text || ""), {gfm: true, async: false}), {
+    ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del",
+      "ul", "ol", "li", "blockquote", "pre", "code", "a", "table", "thead", "tbody", "tr", "th", "td"],
+    ALLOWED_ATTR: ["href", "title", "start", "colspan", "rowspan"],
+    ALLOW_DATA_ATTR: false
+  });
+  return msgHtml("bot", author, '<div class="bubble markdown-reply">' + html + '</div>');
+}
+
+function textMessage(kind, meta, text) {
+  return msgHtml(kind, meta, '<div class="bubble chat-text">' + esc(text) + '</div>');
 }
 
 function msgHtml(kind, meta, inner) {
@@ -122,13 +319,28 @@ function msgHtml(kind, meta, inner) {
 
 async function openTask(id) {
   homeMode = false;
+  clearTimeout(historyTimer);
+  historyRequest++;
   currentId = id;
+  currentTask = null;
+  updateLeaderStatus();
   document.querySelectorAll(".sess-item").forEach(el => el.classList.toggle("on", Number(el.dataset.id) === id));
   const flow = document.getElementById("chatFlow");
   flow.innerHTML = '<div class="skel skel-bubble" style="width:46%"></div><div class="skel skel-bubble" style="width:62%"></div><div class="skel skel-bubble" style="width:38%"></div>';
   document.getElementById("composer").style.display = "none";
-  const d = await api("/api/tasks/" + id);
+  let d;
+  try {
+    d = await api("/api/tasks/" + id);
+  } catch (e) {
+    if (currentId === id) {
+      flow.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      document.getElementById("leaderStatus").textContent = "任务读取失败";
+    }
+    return;
+  }
+  if (currentId !== id) return;
   const t = d.task; currentTask = t;
+  updateLeaderStatus();
   document.getElementById("headTitle").textContent = t.title;
   document.getElementById("headBadge").innerHTML = badge(t.status);
   const prog = document.getElementById("headProg");
@@ -150,16 +362,18 @@ async function openTask(id) {
         '<div class="dc-m"><span class="tag t-doing">' + esc(t.assigneeName || "待派单") + '</span><span id="dcStatus">' + badge(t.status) + '</span></div></div></div>');
     } else if (m.kind === "step") {
       html += msgHtml("step", "数字领导 · 进度同步 · " + esc(m.time) + (m.source ? ' · <span class="tag src">来源：' + esc(m.source) + '</span>' : ""),
-        '<div class="bubble">' + esc(m.text) + '</div>');
+        '<div class="bubble chat-text">' + esc(m.text.replace(/^Codex 工单分析：/, "工单分析：")) + '</div>');
     } else if (m.author === ME) {
-      html += msgHtml("me", esc(m.time), '<div class="bubble">' + esc(m.text) + '</div>');
+      html += msgHtml("me", esc(m.time), '<div class="bubble chat-text">' + esc(m.text) + '</div>');
     } else if (m.author === t.assigneeName) {
-      html += msgHtml("worker", esc(m.author) + " · " + esc(m.time), '<div class="bubble">' + esc(m.text) + '</div>');
+      html += msgHtml("worker", esc(m.author) + " · " + esc(m.time), '<div class="bubble chat-text">' + esc(m.text) + '</div>');
     } else {
-      html += msgHtml("bot", esc(m.author) + " · " + esc(m.time), '<div class="bubble">' + esc(m.text) + '</div>');
+      html += msgHtml("bot", esc(m.author) + " · " + esc(m.time), '<div class="bubble chat-text">' + esc(m.text) + '</div>');
     }
   });
-  if (t.deliverable) {
+  if (t.deliverable && t.nativeStage) {
+    html += markdownMessage(t.deliverable, "数字员工");
+  } else if (t.deliverable) {
     html += msgHtml("bot", "数字领导 · 结果汇报",
       '<div class="bubble" style="padding:0;background:transparent;border:none;box-shadow:none"><div class="dispatch-card">' +
       '<div class="dc-t"><i data-lucide="badge-check"></i>产出物</div><p>' + esc(t.deliverable) + '</p></div></div>');
@@ -180,34 +394,71 @@ async function openTask(id) {
 }
 
 function showNew() {
+  homeMode = false;
+  clearTimeout(historyTimer);
+  historyRequest++;
   currentId = null; currentTask = null;
+  updateLeaderStatus();
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
-  document.getElementById("headTitle").textContent = "新建会话";
+  document.getElementById("headTitle").textContent = "新建工单";
   document.getElementById("headBadge").innerHTML = "";
   document.getElementById("headProg").style.display = "none";
   document.getElementById("headDetail").style.display = "none";
   document.getElementById("composer").style.display = "none";
   document.getElementById("chatFlow").innerHTML =
-    '<div class="new-sess rv"><h3>向数字领导交代需求</h3>' +
-    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" placeholder="如：订单服务代码审查"></div>' +
-    '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" placeholder="把要做的事交代清楚，数字领导会拆解并派单"></textarea></div>' +
+    '<div class="new-sess rv"><h3>新建工单</h3>' +
+    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" maxlength="200" placeholder="如：订单服务代码审查"></div>' +
+    '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" maxlength="4000" placeholder="描述任务和期望结果，数字领导会安排数字员工执行"></textarea></div>' +
     '<div class="form-grid">' +
-    '<div class="field"><label>所需技能</label><input id="nSkill" placeholder="如：数据汇总"></div>' +
+    '<div class="field"><label>所需技能</label><input id="nSkill" maxlength="100" placeholder="如：数据汇总"></div>' +
     '<div class="field"><label>优先级</label><select id="nPriority"><option>高</option><option selected>中</option><option>低</option></select></div></div>' +
-    '<button class="btn" style="margin-top:16px" onclick="createTask()"><i data-lucide="send"></i>发送给数字领导</button></div>';
+    '<button class="btn" style="margin-top:16px" onclick="createTask()"><i data-lucide="send"></i>创建并派工</button></div>';
   icons(document.getElementById("chatFlow"));
+  document.getElementById("nTitle").focus();
 }
 
+// Keep one stable key per unchanged submission across transport failures.
+const requestOwner=document.getElementById("bootMe").dataset.owner;
+async function requestFor(kind,data) {
+  if (!window.crypto?.subtle || !window.crypto?.randomUUID) throw new Error("派工需要 HTTPS 或本机安全访问地址");
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(data)));
+  const digest=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+  const slot="dep.request."+requestOwner+"."+kind;
+  try {
+    const old=JSON.parse(sessionStorage.getItem(slot)||"null");
+    if(old?.digest===digest && old.key) return old.key;
+    const key=crypto.randomUUID();
+    sessionStorage.setItem(slot,JSON.stringify({digest,key}));
+    return key;
+  } catch(e) { throw new Error("无法保存请求标识，未提交；请启用会话存储后重试"); }
+}
+function clearRequest(kind) {
+  try { sessionStorage.removeItem("dep.request."+requestOwner+"."+kind); } catch(e) { }
+}
 async function createTask() {
+  if (pendingLabel) return;
   const title = document.getElementById("nTitle").value.trim();
   const content = document.getElementById("nContent").value.trim();
-  if (!title || !content) { alert("请填写任务标题与需求说明"); return; }
-  const id = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: title, content: content, requiredSkill: document.getElementById("nSkill").value.trim(), priority: document.getElementById("nPriority").value }) });
-  const reason = await api("/api/tasks/" + id + "/dispatch", { method: "POST" });
-  toast("数字领导已派单：" + reason);
-  currentId = id;
-  await loadSessions(id);
+  if (!title || !content) { toast("请填写任务标题与需求说明"); return; }
+  pendingLabel = "正在登记工单";
+  updateLeaderStatus();
+  try {
+    const payload = { title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
+      priority: document.getElementById("nPriority").value };
+    const requestId = await requestFor("form",payload);
+    const task = await api("/api/chat/leader/work-orders", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({...payload, requestId})
+    });
+    clearRequest("form");
+    toast("工单已登记，等待数字领导派工");
+    await loadSessions(task.id);
+  } catch (error) {
+    toast(error.message || "工单创建失败");
+  } finally {
+    pendingLabel = "";
+    updateLeaderStatus();
+  }
 }
 
 function appendBubble(html) {
@@ -216,46 +467,42 @@ function appendBubble(html) {
   icons(flow);
   flow.scrollTop = flow.scrollHeight;
 }
-function typingBubble() {
-  appendBubble(msgHtml("bot", "数字领导", '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>'));
-  return document.getElementById("chatFlow").lastElementChild;
-}
-function streamInto(el, text) {
-  return new Promise(done => {
-    const bubble = el.querySelector(".bubble");
-    bubble.textContent = "";
-    let i = 0;
-    const timer = setInterval(() => {
-      i += 2;
-      bubble.textContent = text.slice(0, i);
-      document.getElementById("chatFlow").scrollTop = document.getElementById("chatFlow").scrollHeight;
-      if (i >= text.length) { clearInterval(timer); done(); }
-    }, 16);
-  });
+function waitingMessage() {
+  return msgHtml("bot", "数字领导", '<div class="bubble" role="status" aria-label="正在回复"><span class="typing"><i></i><i></i><i></i></span></div>');
 }
 async function sendComment() {
   const input = document.getElementById("composerInput");
   const text = input.value.trim();
   if (!text) return;
   if (homeMode) {
+    const send = document.getElementById("sendBtn");
+    if (pendingLabel || send.disabled) return;
+    pendingLabel = "正在登记工单";
+    updateLeaderStatus();
+    send.disabled = true;
     input.value = "";
-    appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
-    const typing = typingBubble();
+    document.querySelector(".chat-empty")?.remove();
+    appendBubble(textMessage("me", "我", text) + waitingMessage());
     try {
-      const nid = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: text.slice(0, 30), content: text, requiredSkill: "", priority: "中" }) });
-      const reason = await api("/api/tasks/" + nid + "/dispatch", { method: "POST" });
-      const reasonText = typeof reason === "string" ? reason
-        : ((reason.employeeName ? "派给" + reason.employeeName + "。" : "") + (reason.reason || ""));
-      await streamInto(typing, "已收到，我来派单。" + reasonText);
-      await loadSessions(nid);
-    } catch (e) {
-      typing.remove();
-      toast(e.message || "派单失败");
+      const requestId = await requestFor("home",{text});
+      await api("/api/chat/leader", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, requestId })
+      });
+      clearRequest("home");
+    } catch (error) {
+      toast(error.message);
+      if (homeMode && !input.value) input.value = text;
+    } finally {
+      pendingLabel = "";
+      send.disabled = false;
+      updateLeaderStatus();
+      if (homeMode) refreshHomeHistory(true);
     }
     return;
   }
   if (!currentId) return;
+  if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
   input.value = "";
   appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
@@ -268,13 +515,18 @@ async function sendComment() {
 }
 /* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */
 setInterval(async () => {
-  if (homeMode || !currentId || !currentTask) return;
+  if (pendingLabel) return;
   try {
-    const d = await api("/api/tasks/" + currentId);
+    updateLeaderWork(await api("/api/tasks"));
+    if (homeMode || !currentId || !currentTask) return;
+    const id = currentId;
+    const d = await api("/api/tasks/" + id);
+    if (currentId !== id || !currentTask) return;
     const count = (d.steps || []).length + (d.comments || []).length;
     if (count !== lastMsgCount) { openTask(currentId); return; }
     if (d.task.status !== currentTask.status) {
       currentTask = d.task;
+      updateLeaderStatus();
       document.getElementById("headBadge").innerHTML = badge(d.task.status);
       const dc = document.getElementById("dcStatus");
       if (dc) dc.innerHTML = badge(d.task.status);
@@ -286,7 +538,10 @@ document.getElementById("sendBtn").addEventListener("click", sendComment);
 document.getElementById("composerInput").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(); }
 });
-loadSessions().catch(e => { document.getElementById("sessList").innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+loadSessions().catch(e => {
+  document.getElementById("sessList").innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+  document.getElementById("leaderStatus").textContent = "工单读取失败";
+});
 </script>
 </body>
 </html>

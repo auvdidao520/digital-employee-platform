@@ -34,9 +34,14 @@ public class RuleController {
     @ResponseBody
     public ApiResult update(@RequestBody ScoreRule rule, HttpSession session) {
         Integer spaceId = spaceId(session);
-        return performanceService.updateRule(spaceId, rule)
-                ? ApiResult.ok(performanceService.getRule(spaceId))
-                : ApiResult.fail("保存失败");
+        try {
+            return performanceService.updateRule(spaceId, rule)
+                    ? ApiResult.ok(performanceService.getRule(spaceId))
+                    : ApiResult.fail("保存失败");
+        } catch (IllegalArgumentException e) {
+            // 保存前校验未通过（Issue #54）：把具体原因回给前端，不落库
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     /** 当前空间标识 = 登录空间主人账号 id（Issue #64：只信服务端会话，不接受前端提交） */

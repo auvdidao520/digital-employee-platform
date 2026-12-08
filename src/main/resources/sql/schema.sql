@@ -1,6 +1,7 @@
 -- 人工智能数字员工任务协作与绩效评估平台 · 建表脚本（SQLite 方言）
--- 应用启动时由 DatabaseInitializer 自动执行（空库才执行），一般无需手工运行；
--- 如需手工初始化：sqlite3 data/dep.db < sql/schema.sql 后再导入 seed.sql
+-- 本文件是建表脚本的唯一事实源（Issue #52：仓库根目录旧副本已删除，勿再另存一份）。
+-- 应用启动时由 DatabaseInitializer 从 classpath 自动执行（空库才执行），一般无需手工运行；
+-- 如需手工初始化：sqlite3 data/dep.db < src/main/resources/sql/schema.sql 后再导入同目录 seed.sql
 
 -- 系统用户（登录账号；account_type：OWNER 空间主人 / OPS_ADMIN 平台运营管理员，Issue #30）
 CREATE TABLE IF NOT EXISTS sys_user (

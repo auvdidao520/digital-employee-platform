@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -18,7 +19,6 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge" class="active"><i data-lucide="library"></i>知识库</a>
@@ -34,7 +34,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>知识库</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="kb-toolbar" id="kbToolbar">
     <span id="kbChips" style="display:flex;gap:8px;flex-wrap:wrap"></span>
     <label class="kb-search"><i data-lucide="search"></i><input id="kbKeyword" placeholder="搜索标题或正文"></label>
@@ -55,6 +55,7 @@
 const CTX = "${ctx}";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let curCategory = "", curKeyword = "";
+// 转义边界：srcLine 是可信构建器（用户字段在内部逐个 esc），调用处禁止再整体 esc（CR #75-2）
 function srcLine(e) {
   if (e.sourceType === "任务沉淀") return "任务沉淀" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "") + (e.sourceTaskTitle ? " · 任务「" + esc(e.sourceTaskTitle) + "」" : "");
   if (e.sourceType === "Vika 回流") return "来源 Vika" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "");
@@ -78,7 +79,7 @@ function load() {
   fetch(CTX + "/api/knowledge?" + q.toString()).then(r => r.json()).then(res => {
     const list = res.data || [];
     kbGrid.innerHTML = list.length ? list.map(e => `
-      <div class="kb-card" onclick="showDetail(\${e.id})">
+      <div class="kb-card" onclick="showDetail(\${esc(e.id)})">
         <span class="tag t-doing">\${esc(e.category || "未分类")}</span>
         <h4>\${esc(e.title)}</h4><p>\${esc(e.content || "")}</p>
         <div class="kb-src">\${srcLine(e)} · 更新于 \${esc(e.updateTime || "")}</div>

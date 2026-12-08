@@ -139,13 +139,13 @@ function renderAccounts() {
   const rows = MOCK_OPS_ACCOUNTS.filter(a =>
     (!k || a.username.includes(k) || (a.realName || "").includes(k)) && (!stv || a.status === stv));
   accBody.innerHTML = rows.map(a =>
-    `<tr><td>${a.username}${a.mustChangePwd ? ' <span class="tag t-wait">须改密</span>' : ""}</td><td>${a.realName ?? "—"}</td>` +
-    `<td><span class="tag ${TYPE_TAG[a.accountType]}">${TYPE_NAME[a.accountType]}</span></td>` +
-    `<td><span class="tag ${a.status === "启用" ? "t-done" : "t-pending"}">${a.status}</span></td>` +
-    `<td>${a.createTime ?? "—"}</td><td>${a.lastLoginTime ?? "—"}</td>` +
+    `<tr><td>${esc(a.username)}${a.mustChangePwd ? ' <span class="tag t-wait">须改密</span>' : ""}</td><td>${esc(a.realName ?? "—")}</td>` +
+    `<td><span class="tag ${esc(TYPE_TAG[a.accountType])}">${esc(TYPE_NAME[a.accountType])}</span></td>` +
+    `<td><span class="tag ${esc(a.status === "启用" ? "t-done" : "t-pending")}">${esc(a.status)}</span></td>` +
+    `<td>${esc(a.createTime ?? "—")}</td><td>${esc(a.lastLoginTime ?? "—")}</td>` +
     `<td>${a.accountType === "OPS_ADMIN" ? "—" :
-      `<button class="tbtn" onclick="toggleStatus(${a.id})"><i data-lucide="${a.status === "启用" ? "ban" : "check"}"></i>${a.status === "启用" ? "停用" : "启用"}</button>` +
-      `<button class="tbtn" onclick="resetPwd(${a.id})"><i data-lucide="key-round"></i>重置密码</button>`}</td></tr>`).join("")
+      `<button class="tbtn" onclick="toggleStatus(${esc(a.id)})"><i data-lucide="${esc(a.status === "启用" ? "ban" : "check")}"></i>${esc(a.status === "启用" ? "停用" : "启用")}</button>` +
+      `<button class="tbtn" onclick="resetPwd(${esc(a.id)})"><i data-lucide="key-round"></i>重置密码</button>`}</td></tr>`).join("")
     || '<tr><td colspan="7">没有符合条件的账号</td></tr>';
   icons();
 }
@@ -167,22 +167,22 @@ renderAccounts();
 
 // 空间管理
 spaceBody.innerHTML = MOCK_OPS_SPACES.map(sp =>
-  `<tr><td>${sp.ownerName ?? "—"}</td><td>${sp.ownerUsername}</td><td>${sp.employeeCount}</td>` +
-  `<td>${sp.taskCount}</td><td>${sp.lastActiveTime ?? "—"}</td>` +
-  `<td><span class="tag ${sp.accountStatus === "启用" ? "t-done" : "t-pending"}">${sp.accountStatus}</span></td></tr>`).join("");
+  `<tr><td>${esc(sp.ownerName ?? "—")}</td><td>${esc(sp.ownerUsername)}</td><td>${esc(sp.employeeCount)}</td>` +
+  `<td>${esc(sp.taskCount)}</td><td>${esc(sp.lastActiveTime ?? "—")}</td>` +
+  `<td><span class="tag ${esc(sp.accountStatus === "启用" ? "t-done" : "t-pending")}">${esc(sp.accountStatus)}</span></td></tr>`).join("");
 
 // 运行监控
 const m = MOCK_OPS_MONITOR;
 mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
 mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
 runBody.innerHTML = m.jobRuns.map(j =>
-  `<tr><td>${j.jobName}</td><td>${j.result}</td><td>${j.summary ?? "—"}</td><td>${j.runTime ?? "—"}</td></tr>`).join("")
+  `<tr><td>${esc(j.jobName)}</td><td>${esc(j.result)}</td><td>${esc(j.summary ?? "—")}</td><td>${esc(j.runTime ?? "—")}</td></tr>`).join("")
   || '<tr><td colspan="4">暂无执行记录</td></tr>';
 
 // 审计日志
 function renderAudit() {
   auditBody.innerHTML = MOCK_OPS_AUDIT.map(a =>
-    `<tr><td>${a.createTime}</td><td>${a.operator}</td><td>${a.action}</td><td>${a.target}</td><td>${a.result}</td></tr>`).join("")
+    `<tr><td>${esc(a.createTime)}</td><td>${esc(a.operator)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td>${esc(a.result)}</td></tr>`).join("")
     || '<tr><td colspan="5">暂无审计记录</td></tr>';
 }
 renderAudit();

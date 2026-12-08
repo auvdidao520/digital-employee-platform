@@ -1,0 +1,11 @@
+{"scenario":"S12-queue-and-state-safety","step":"all 12 distinct concurrent submissions emitted (none lost)","ok":true,"detail":"emitted=13"}
+{"scenario":"S12-queue-and-state-safety","step":"same-id concurrent submissions emit exactly one event","ok":true,"detail":"count=1"}
+{"scenario":"S12-queue-and-state-safety","step":"state holds all 13 events","ok":true,"detail":"events=13"}
+{"scenario":"S12-queue-and-state-safety","step":"valid event still flows after corrupt queue file","ok":true,"detail":""}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt queue file quarantined as .invalid","ok":true,"detail":""}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (garbage) refuses to start","ok":true,"detail":"{\"code\":2,\"signal\":null}"}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (garbage) left untouched on disk","ok":true,"detail":""}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (garbage) error mentions corrupt state","ok":true,"detail":"[dep] FATAL state file /tmp/dep-poc-Cfa5nO/state.json is corrupt (invalid JSON: Unexpected token 'o', \"not json{{{\" is not valid JSON); refusing to start, exist"}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (wrong-shape) refuses to start","ok":true,"detail":"{\"code\":2,\"signal\":null}"}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (wrong-shape) left untouched on disk","ok":true,"detail":""}
+{"scenario":"S12-queue-and-state-safety","step":"corrupt state (wrong-shape) error mentions corrupt state","ok":true,"detail":"[dep] FATAL state file /tmp/dep-poc-lD056q/state.json is corrupt (unexpected shape); refusing to start, existing ledger left untouched\n"}

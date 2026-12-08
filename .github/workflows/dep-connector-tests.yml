@@ -1,0 +1,32 @@
+name: dep connector PoC tests
+
+on:
+  pull_request:
+    paths:
+      - "tools/dep-connector-poc/**"
+      - ".github/workflows/dep-connector-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/dep-connector-poc/**"
+      - ".github/workflows/dep-connector-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/dep-connector-poc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run fake Core protocol regression (not real Vika integration)
+        run: node test/run-regression.mjs
+      - name: Run bridge authorization and binding regression (synthetic SQLite)
+        run: node test/platform-bridge.test.mjs

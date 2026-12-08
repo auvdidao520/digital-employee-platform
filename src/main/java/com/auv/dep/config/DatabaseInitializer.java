@@ -56,7 +56,63 @@ public class DatabaseInitializer implements InitializingBean {
         ensureOpsTables();
         ensureScheduleTables();
         ensureKnowledgeTable();
+        ResourceDatabasePopulator chatMigration = new ResourceDatabasePopulator();
+        chatMigration.setSqlScriptEncoding("UTF-8");
+        chatMigration.addScript(new ClassPathResource("sql/leader-chat.sql"));
+        chatMigration.execute(dataSource);
+        ensureColumn("native_vika_order", "request_id", "TEXT");
+        ensureColumn("native_vika_order", "event_key", "TEXT");
+        ensureColumn("native_vika_order", "binding_id", "TEXT");
+        ensureColumn("native_vika_order", "payload_title", "TEXT");
+        ensureColumn("native_vika_order", "payload_text", "TEXT");
+        ensureColumn("native_vika_order", "request_priority", "TEXT");
+        ensureColumn("native_vika_order", "request_skill", "TEXT");
+        ensureColumn("native_vika_order", "next_poll_at", "INTEGER NOT NULL DEFAULT 0");
+        ensureColumn("native_vika_order", "observation", "TEXT");
+        ensureColumn("native_vika_order", "confirmation", "TEXT");
+        try (Connection conn = dataSource.getConnection(); java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE UNIQUE INDEX IF NOT EXISTS native_request_unique ON native_vika_order(request_id)");
+            st.execute("CREATE UNIQUE INDEX IF NOT EXISTS native_event_unique ON native_vika_order(event_key)");
+            // Legacy rows have no generation/event proof. Freeze, never reconstruct their IDs.
+            st.execute("UPDATE task SET status='待核对' WHERE status<>'已完成' AND id IN"
+                    + " (SELECT platform_task_id FROM native_vika_order WHERE event_key IS NULL)");
+            st.execute("UPDATE native_vika_order SET stage='reconciliation-required',finished=1 WHERE event_key IS NULL"
+                    + " AND platform_task_id IN (SELECT id FROM task WHERE status<>'已完成')");
+        }
         ensureSpaceIsolation(freshDatabase);
+        ensurePasswordHashes();
+    }
+
+    /**
+     * 密码哈希存量迁移（Issue #47；PR #76 CR 修订）：把 sys_user 中仍为明文的 password 行
+     * 原地升级为 PBKDF2 哈希（原口令不变、仍可登录）。
+     * 识别口径：PasswordHasher.isHashed 的严格格式判定——以 pbkdf2$ 开头但格式不合法的
+     * 存量值同样按明文升级，不会被锁死。
+     * 并发口径：本迁移在 Spring 上下文刷新阶段、Web 流量放行之前执行，属独占启动窗口；
+     * 同时更新语句带 CAS 条件（WHERE id AND password=旧值）作双保险——若存储值在读取后
+     * 已被改动，该行跳过不覆盖，留待登录路径的透明升级处理。幂等：全部已哈希时零更新。
+     * 放在其余补种之后执行，覆盖 ensureOpsAdmin 补种的行。
+     */
+    private void ensurePasswordHashes() throws Exception {
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, password FROM sys_user");
+             java.sql.PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE sys_user SET password = ? WHERE id = ? AND password = ?")) {
+            int upgraded = 0;
+            while (rs.next()) {
+                String stored = rs.getString("password");
+                if (stored != null && !com.auv.dep.common.PasswordHasher.isHashed(stored)) {
+                    ps.setString(1, com.auv.dep.common.PasswordHasher.hash(stored));
+                    ps.setInt(2, rs.getInt("id"));
+                    ps.setString(3, stored);
+                    upgraded += ps.executeUpdate();
+                }
+            }
+            if (upgraded > 0) {
+                log.info("存量库迁移：已将 {} 个账号的明文密码升级为 PBKDF2 哈希", upgraded);
+            }
+        }
     }
 
     /** 需带空间归属的业务表（Issue #64） */
@@ -482,9 +538,12 @@ public class DatabaseInitializer implements InitializingBean {
              ResultSet rs = check.executeQuery()) {
             rs.next();
             if (rs.getInt(1) == 0) {
-                try (java.sql.Statement st = conn.createStatement()) {
-                    st.execute("INSERT INTO sys_user (username, password, real_name, role, account_type, status)"
-                            + " VALUES ('opsadmin', '123456', '平台运营', '平台管理员', 'OPS_ADMIN', '启用')");
+                try (java.sql.PreparedStatement ins = conn.prepareStatement(
+                        "INSERT INTO sys_user (username, password, real_name, role, account_type, status)"
+                                + " VALUES ('opsadmin', ?, '平台运营', '平台管理员', 'OPS_ADMIN', '启用')")) {
+                    // 补种也走哈希入库（Issue #47），演示口令仍为 123456
+                    ins.setString(1, com.auv.dep.common.PasswordHasher.hash("123456"));
+                    ins.executeUpdate();
                 }
                 log.info("存量库迁移：已补种平台运营管理员账号 opsadmin（演示密码，上线须改）");
             }

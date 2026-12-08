@@ -17,6 +17,14 @@
     }
   });
 
+// esc：全局 HTML 转义（Issue #46）——所有页面渲染用户可控字段必须走此函数，
+  // 处理 & < > " ' 五个字符，覆盖文本与属性两种上下文。各页不得再自带弱转义副本。
+  window.esc = function (s) {
+    return (s == null ? "" : String(s))
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  };
+
   // toast：轻量成功反馈，2.6s 后自动淡出（状态流转/派单成功用，不打断操作）
   window.toast = function (msg) {
     var wrap = document.querySelector(".toast-wrap");

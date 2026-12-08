@@ -62,8 +62,16 @@ public class TaskController {
     @PostMapping("/api/tasks")
     @ResponseBody
     public ApiResult create(@RequestBody Task task, HttpSession session) {
+        // 最小入参校验（Issue #53）：title 必填，避免空标题打到数据库 NOT NULL 约束穿透为 500
+        if (task == null || task.getTitle() == null || task.getTitle().trim().isEmpty()) {
+            return ApiResult.fail("任务标题不能为空");
+        }
         SysUser user = (SysUser) session.getAttribute("loginUser");
-        return ApiResult.ok(taskService.create(task, user.getId()));
+        try {
+            return ApiResult.ok(taskService.create(task, user.getId()));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     @PostMapping("/api/tasks/{id}/dispatch")
@@ -71,7 +79,7 @@ public class TaskController {
     public ApiResult dispatch(@PathVariable Integer id, HttpSession session) {
         try {
             return ApiResult.ok(taskService.dispatch(spaceId(session), id));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -86,9 +94,8 @@ public class TaskController {
             if (employeeId == null) {
                 return ApiResult.fail("缺少 employeeId");
             }
-            return ApiResult.ok(taskService.assign(spaceId(session), id,
-                    Integer.valueOf(String.valueOf(employeeId))));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ApiResult.ok(taskService.assign(spaceId(session), id, Integer.valueOf(String.valueOf(employeeId))));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -97,11 +104,17 @@ public class TaskController {
     @PostMapping("/api/tasks/{id}/sync-vika")
     @ResponseBody
     public ApiResult syncVika(@PathVariable Integer id, HttpSession session) {
-        // 先按空间校验任务归属，跨空间与不存在一致拒绝，不触发任何同步动作（Issue #64）
-        if (taskService.detail(spaceId(session), id) == null) {
+        // 与 detail 同口径（Issue #53）：任务不存在先返回业务错误，不把同步服务的说明文案当成功
+        com.auv.dep.vo.TaskDetailVO detail = taskService.detail(spaceId(session), id);
+        if (detail == null) {
             return ApiResult.fail("任务不存在：" + id);
         }
-        return ApiResult.ok(vikaSyncService.syncTask(id));
+        try {
+            if (detail.getTask().getNativeStage() != null) return ApiResult.fail("原生工单不使用旧网关同步");
+            return ApiResult.ok(vikaSyncService.syncTask(id));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     /** 状态流转：body {action, businessScore?, deliverable?, assigneeId?} */
@@ -116,9 +129,8 @@ public class TaskController {
             String deliverable = (String) body.get("deliverable");
             Integer assigneeId = body.get("assigneeId") == null
                     ? null : Integer.valueOf(String.valueOf(body.get("assigneeId")));
-            return ApiResult.ok(taskService.changeStatus(spaceId(session), id, action,
-                    businessScore, deliverable, assigneeId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ApiResult.ok(taskService.changeStatus(spaceId(session), id, action, businessScore, deliverable, assigneeId));
+        } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }
     }
@@ -151,8 +163,10 @@ public class TaskController {
             return ApiResult.fail("步骤内容不能为空");
         }
         try {
+            com.auv.dep.vo.TaskDetailVO detail = taskService.detail(spaceId(session), id);
+            if (detail != null && detail.getTask().getNativeStage() != null) return ApiResult.fail("原生工单执行记录仅由系统生成，请使用协作留言");
             return ApiResult.ok(taskService.addStep(spaceId(session), id, content.trim()));
-        } catch (IllegalArgumentException e) {
+        } catch (com.auv.dep.common.TaskInputException e) {
             return ApiResult.fail(e.getMessage());
         }
     }

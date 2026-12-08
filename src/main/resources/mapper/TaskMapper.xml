@@ -6,12 +6,13 @@
         t.id, t.space_id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
         t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
         t.score, t.reject_count, t.transfer_count, t.vika_session_id,
-        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role
+        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage
     </sql>
     <sql id="joins">
         FROM task t
         LEFT JOIN sys_user u ON u.id = t.creator_id
         LEFT JOIN digital_employee e ON e.id = t.assignee_id AND e.space_id = t.space_id
+        LEFT JOIN native_vika_order n ON n.platform_task_id = t.id
     </sql>
     <select id="findList" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>

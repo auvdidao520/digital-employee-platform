@@ -149,7 +149,12 @@ public class SessionInvalidationSmokeTest {
         assertTrue(ctx.getBean(OpsService.class).resetPassword(admin.getId(), "opsadmin"));
         assertFalse("重置密码后旧会话应失效", preHandle(session, redirect));
         assertTrue(session.invalidated.get());
-        assertTrue("重新登录的新会话应放行", preHandle(sessionOf(login("admin")), redirect));
+        // Issue #49 落地后口径演进：重置后重新登录的新会话在 #48 意义上有效（版本快照被接受、
+        // 会话不销毁），但因 must_change_pwd=1 被强制改密门拦下，只放行改密页——不再是无条件放行
+        FakeSession fresh = sessionOf(login("admin"));
+        assertFalse("须改密的新会话应被改密门拦下", preHandle(fresh, redirect));
+        assertFalse("新会话不应被销毁（与旧会话失效相区别）", fresh.invalidated.get());
+        assertEquals("/change-password", redirect.get());
     }
 
     @Test
