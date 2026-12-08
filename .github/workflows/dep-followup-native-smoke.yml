@@ -31,3 +31,5 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Reopen the same task in the pinned TaskManager
         run: node tools/dep-connector-poc/test/real-followup-smoke.mjs pinned-upstream/superagent
+      - name: Check two isolated Vika fixture instances and cleanup
+        run: node tools/dep-connector-poc/test/vika-instance-fixture-smoke.mjs pinned-upstream/superagent
