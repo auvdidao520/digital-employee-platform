@@ -4,42 +4,47 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { createOriginalAppSessionVerifier } from "../node-platform/src/original-app-session.mjs";
 import { passwordRecord } from "../node-platform/src/auth.js";
 import { openStore } from "../node-platform/src/store.js";
-import { createOriginalUploadServer, originalUploadStore } from "../node-platform/src/original-upload.mjs";
 
 if (process.argv.length !== 4) throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR");
 const [tomcat, war] = process.argv.slice(2).map(path => resolve(path));
 const base = await mkdtemp(join(tmpdir(), "dep-original-session-real-"));
 const contextPath = "/dep-ident-" + randomBytes(6).toString("hex");
 const token = randomBytes(32).toString("base64url");
-const lease = createServer();
-await once(lease.listen(0, "127.0.0.1"), "listening");
-const port = lease.address().port;
-await new Promise(resolve => lease.close(resolve));
+async function reservePort() {
+  const lease = createServer();
+  await once(lease.listen(0, "127.0.0.1"), "listening");
+  const port = lease.address().port;
+  await new Promise((resolve, reject) => lease.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+const port = await reservePort();
 const origin = "http://127.0.0.1:" + port + contextPath;
 const endpoint = "/api/internal/original-app/session";
-let java, stopped, store, uploadServer, uploadDb, output = "";
+const uploadEntrypoint = fileURLToPath(new URL("../node-platform/src/start-original-upload.mjs", import.meta.url));
+let java, stopped, store, uploadProcess, uploadStopped, output = "";
 
 async function stopUpload() {
-  try {
-    if (uploadServer?.listening) {
-      await new Promise(resolve => {
-        uploadServer.close(resolve);
-        uploadServer.closeAllConnections();
-      });
-    }
-  } finally {
-    uploadServer = undefined;
-    uploadDb?.close();
-    uploadDb = undefined;
+  if (!uploadProcess) return;
+  if (uploadProcess.exitCode === null && uploadProcess.signalCode === null) {
+    uploadProcess.kill("SIGTERM");
+  }
+  const killer = setTimeout(() => uploadProcess.kill("SIGKILL"), 5000);
+  try { return await uploadStopped; }
+  finally {
+    clearTimeout(killer);
+    uploadProcess = undefined;
+    uploadStopped = undefined;
   }
 }
 try {
@@ -119,7 +124,8 @@ dep.vika.username=
   });
   assert.equal(opsResponse.status, 403);
 
-  store = openStore(join(base, "node.sqlite"));
+  const ownerDbPath = join(base, "node.sqlite");
+  store = openStore(ownerDbPath);
   // Node records are ownership identifiers only. Neither user ever logs into
   // Node; names deliberately differ and numbers are paired in reverse order.
   for (const name of ["internal.owner-b", "internal.owner-a"]) {
@@ -149,12 +155,38 @@ dep.vika.username=
 
   const uploads = join(base, "uploads.sqlite");
   const uploadOrigin = new URL(origin).origin;
+  await chmod(ownerDbPath, 0o600);
+  const uploadConfigPath = join(base, "upload.json");
   let uploadBase;
   async function startUpload() {
-    uploadDb = new DatabaseSync(uploads);
-    uploadServer = createOriginalUploadServer({ store: originalUploadStore(uploadDb), verifySession: verify, uploadOrigin });
-    await once(uploadServer.listen(0, "127.0.0.1"), "listening");
-    uploadBase = "http://127.0.0.1:" + uploadServer.address().port + "/api/attachments";
+    let uploadPort;
+    do { uploadPort = await reservePort(); } while (uploadPort === port);
+    uploadBase = "http://127.0.0.1:" + uploadPort + "/api/attachments";
+    await writeFile(uploadConfigPath, JSON.stringify({
+      javaPort: port, contextPath, token, pairs: config.pairs, port: uploadPort,
+      ownerDb: ownerDbPath, uploadDb: uploads, uploadOrigin
+    }), { mode: 0o600 });
+    uploadProcess = spawn(process.execPath, [uploadEntrypoint, uploadConfigPath], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    uploadStopped = once(uploadProcess, "close");
+    uploadProcess.stderr.on("data", chunk => { output = (output + String(chunk)).slice(-20000); });
+    const until = Date.now() + 8_000;
+    while (Date.now() < until && uploadProcess.exitCode === null && uploadProcess.signalCode === null) {
+      try {
+        const probe = await fetch(uploadBase + "/00000000-0000-0000-0000-000000000000", {
+          ...options, signal: AbortSignal.timeout(1000)
+        });
+        if (probe.status === 401 && (await probe.json()).error === "sign-in-required") return;
+      } catch { /* The upload process is still starting. */ }
+      await delay(100);
+    }
+    assert.fail("standalone Node upload service never became ready");
+  }
+  function numberOfUploads() {
+    const database = new DatabaseSync(uploads, { readOnly: true });
+    try { return database.prepare("SELECT count(*) AS count FROM original_uploads").get().count; }
+    finally { database.close(); }
   }
   function upload(cookie, name, bytes, requestOrigin = uploadOrigin) {
     const form = new FormData();
@@ -200,10 +232,10 @@ dep.vika.username=
   await verifyBytes(ownerB, savedB, bytesB);
   assert.equal((await download(ownerB, savedA.id)).status, 404);
   assert.equal((await download(ownerA, savedB.id)).status, 404);
-  assert.equal(uploadDb.prepare("SELECT count(*) AS count FROM original_uploads").get().count, 2);
+  assert.equal(numberOfUploads(), 2);
 
   // Restart just the Node server/store; reuse the actual Java login session.
-  await stopUpload();
+  assert.deepEqual(await stopUpload(), [0, null], "Node process should stop cleanly");
   await startUpload();
   await verifyBytes(ownerA, savedA, bytesA);
   await verifyBytes(ownerB, savedB, bytesB);
@@ -227,8 +259,8 @@ dep.vika.username=
   }
   assert.equal(await verify(ownerB), null);
   assert.equal((await download(ownerB, savedB.id)).status, 401);
-  assert.equal(uploadDb.prepare("SELECT count(*) AS count FROM original_uploads").get().count, 2);
-  console.log("Real Java login → standalone Node upload: A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
+  assert.equal(numberOfUploads(), 2);
+  console.log("Real Java login → standalone Node entrypoint (isolated): A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
   console.log("Real Java→Node identity: two Java owners, separate private Node ownership, peer secret, no secondary login, ops/unpaired/duplicate rejected, logout and live revocation verified.");
 } catch (error) {
   console.error(output);
