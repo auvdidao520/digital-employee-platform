@@ -7,7 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 // service or modifies an existing installation. The reply checks UI, not inference.
 export async function verifyOriginalChat(origin, javaDb) {
   const { chromium } = createRequire(import.meta.url)("playwright");
-  const browser = await chromium.launch();
+  const executablePath = process.env.DEP_CHAT_CHROMIUM;
+  const browser = await chromium.launch(executablePath ? { executablePath } : {});
   const prefix = new URL(origin).origin;
   const scenarios = [];
   try {

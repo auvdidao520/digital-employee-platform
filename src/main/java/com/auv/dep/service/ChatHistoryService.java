@@ -63,7 +63,17 @@ public class ChatHistoryService {
         return new Turn(user, reply, status, active, null, new WorkOrder(orderId, orderStatus, content));
     }
 
-    public record WorkOrder(int id, String status, String note) {}
+    public static final class WorkOrder {
+        public final int id;
+        public final String status;
+        public final String note;
+
+        private WorkOrder(int id, String status, String note) {
+            this.id = id;
+            this.status = status;
+            this.note = note;
+        }
+    }
 
     public static class Turn {
         public final String user;
