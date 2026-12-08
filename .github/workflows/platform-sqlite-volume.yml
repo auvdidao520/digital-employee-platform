@@ -1,0 +1,60 @@
+name: Platform SQLite volume preflight
+
+on:
+  pull_request:
+    paths:
+      - 'tools/dep-local-state/**'
+      - '.github/workflows/platform-sqlite-volume.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the platform-only Compose override
+        env:
+          DEP_PLATFORM_STATE_VOLUME: dep-sqlite-volume-preflight
+        run: |
+          cat > "$RUNNER_TEMP/dep-platform-fixture.yaml" <<'COMPOSE'
+          services:
+            platform:
+              image: node:24-bookworm-slim
+              restart: "no"
+              tmpfs: ["/run", "/state:mode=0700"]
+              volumes: ["bridge_identity:/run/dep-bridge:ro"]
+            vika:
+              image: node:24-bookworm-slim
+              restart: "no"
+              tmpfs: ["/run/vika"]
+              volumes: ["bridge_identity:/run/dep-bridge"]
+          volumes:
+            bridge_identity:
+          COMPOSE
+          docker compose -p dep-volume-check -f "$RUNNER_TEMP/dep-platform-fixture.yaml" config --format json > "$RUNNER_TEMP/dep-before.json"
+          docker compose -p dep-volume-check -f "$RUNNER_TEMP/dep-platform-fixture.yaml" -f "$GITHUB_WORKSPACE/tools/dep-local-state/compose.state.yaml" config --format json > "$RUNNER_TEMP/dep-after.json"
+          node --input-type=module - "$RUNNER_TEMP/dep-before.json" "$RUNNER_TEMP/dep-after.json" <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const [before, after] = process.argv.slice(2).map(path => JSON.parse(readFileSync(path, "utf8")));
+          const platform = after.services.platform;
+          assert.deepEqual(after.services.vika, before.services.vika);
+          assert.deepEqual(platform.tmpfs, ["/run"]);
+          assert.equal(platform.restart, "no");
+          assert.equal(platform.volumes.find(x => x.target === "/run/dep-bridge").read_only, true);
+          assert.deepEqual(platform.volumes.filter(x => x.target === "/state").map(({ type, source, volume }) => [type, source, volume.nocopy]), [["volume", "platform_sqlite", true]]);
+          assert.equal(after.volumes.platform_sqlite.external, true);
+          assert.equal(after.volumes.platform_sqlite.name, process.env.DEP_PLATFORM_STATE_VOLUME);
+          NODE
+      - name: Pull test runtime
+        run: docker pull node:24-bookworm-slim
+      - name: Check state restore and named-volume survival
+        env:
+          DEP_STATE_DOCKER_IMAGE: node:24-bookworm-slim
+        run: node --test tools/dep-local-state/state.test.mjs
