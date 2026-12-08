@@ -1,0 +1,17 @@
+# Last override for the private deployment, Compose >= 2.24.4.
+# Requires the platform launcher to run checkPlatformState("/state") before starting.
+services:
+  platform:
+    tmpfs: !override
+      - /run
+    volumes:
+      - type: volume
+        source: platform_sqlite
+        target: /state
+        volume:
+          nocopy: true
+
+volumes:
+  platform_sqlite:
+    external: true
+    name: ${DEP_PLATFORM_STATE_VOLUME:?set the dedicated platform SQLite volume}

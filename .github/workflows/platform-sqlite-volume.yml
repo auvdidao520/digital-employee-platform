@@ -1,0 +1,26 @@
+name: Platform SQLite volume preflight
+
+on:
+  pull_request:
+    paths:
+      - 'tools/dep-local-state/**'
+      - '.github/workflows/platform-sqlite-volume.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Pull test runtime
+        run: docker pull node:24-bookworm-slim
+      - name: Check state restore and named-volume survival
+        env:
+          DEP_STATE_DOCKER_IMAGE: node:24-bookworm-slim
+        run: node --test tools/dep-local-state/state.test.mjs
