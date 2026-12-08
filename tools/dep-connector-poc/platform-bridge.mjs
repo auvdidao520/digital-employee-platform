@@ -2,7 +2,7 @@ import { readBoundStopStatus,registerBoundStop,stopMarker } from "./bound-stop-p
 import { nativePolicyReady, recordRouteGuard } from "./bound-followup-policy.mjs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,7 @@ const nativeTaskId = value => typeof value==="string" && /^t[1-9][0-9]{0,6}(?![\
 const nativeSequence = value => Number.isSafeInteger(value) && value>0;
 let latestRound, stoppableTask;
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
+accessSync(submit, constants.R_OK);
 function authorized(request) {
   const a = Buffer.from(request.headers.authorization || "");
   const b = Buffer.from("Bearer " + token);
@@ -294,4 +295,8 @@ const bridge=createServer(async (request, response) => {
   }
 });
 bridge.once("close",()=>outputReader?.close());
-bridge.listen(port,"127.0.0.1");
+const listenHost = process.env.DEP_BRIDGE_LISTEN_HOST ?? "127.0.0.1";
+if (listenHost !== "127.0.0.1" && listenHost !== "0.0.0.0") {
+  throw new Error("Invalid DEP_BRIDGE_LISTEN_HOST");
+}
+bridge.listen(port, listenHost);

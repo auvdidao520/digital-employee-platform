@@ -252,6 +252,38 @@ public class VikaNativeWorkOrderService {
         }
         // Persist observations, not an inferred final deliverable. Keep polling for late orders.
         apply(item,stage,status,summary,observation,false);
+        if (item.chatRequestId != null && "delivery-unconfirmed".equals(stage) && ids.size() == 1) {
+            displayNativeReport(item, ids.get(0), observation);
+        }
+    }
+
+    // Display a genuine completed report for its original chat turn. This is not
+    // a delivery receipt or owner attestation, and does not change the work order state.
+    private void displayNativeReport(Pending item, String taskId, String observation) {
+        JsonNode response;
+        try {
+            response = call(org.springframework.http.HttpMethod.GET, "/work-order-results/" + item.key, null, item.binding);
+        } catch (RestClientException unavailable) {
+            // Older bridges or transient transport errors must not block manual review.
+            return;
+        }
+        if (response == null || !item.key.equals(response.path("key").asText())
+                || !item.binding.equals(response.path("binding").asText())) return;
+        JsonNode result = response.path("result");
+        if (!"result".equals(result.path("state").asText())
+                || !taskId.equals(result.path("taskId").asText())
+                || !result.path("round").isIntegralNumber() || result.path("round").asLong() < 1
+                || !result.path("reportId").isIntegralNumber() || result.path("reportId").asLong() < 1) return;
+        String draft = result.path("draft").asText("");
+        String body = draft.isBlank() ? result.path("summary").asText("") : draft;
+        if (body.isBlank() || body.length() > 65536 || !authorizedOwner(item.owner)) return;
+        String reply = heading(item.id) + "Vika \u539f\u751f\u56de\u62a5\uff08\u5de5\u5355\u9001\u8fbe\u4ecd\u5f85\u6838\u5bf9\uff09\n\n" + body;
+        db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=? AND user_id=? AND reply<>?"
+                        + " AND EXISTS (SELECT 1 FROM native_vika_order n JOIN task t ON t.id=n.platform_task_id"
+                        + " WHERE n.platform_task_id=? AND n.chat_request_id=leader_chat_turn.request_id"
+                        + " AND t.creator_id=? AND n.finished=0 AND n.stage='delivery-unconfirmed'"
+                        + " AND n.binding_id=? AND n.observation=?)",
+                reply,item.chatRequestId,item.owner,reply,item.id,item.owner,item.binding,observation);
     }
 
     private void apply(Pending item, String stage, String taskStatus, String message, String observation, boolean finished) {
