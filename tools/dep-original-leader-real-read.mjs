@@ -17,6 +17,7 @@ import { openStore } from "../node-platform/src/store.js";
 import { requestVikaBridgeJson, validateVikaBridgeConfig } from "../node-platform/src/vika-bridge-http.js";
 import { validDispatchAttemptKey } from "../node-platform/src/vika-identifiers.js";
 import { readVikaRoundResult } from "../node-platform/src/vika-work-order.js";
+import { codexAttachmentReadCommand, codexAttachmentTrace, hasPinnedCodexSelection } from "./dep-codex-attachment-audit.mjs";
 
 const host = "127.0.0.1";
 const usage = "Usage: node tools/dep-original-leader-real-read.mjs TOMCAT_HOME WAR [PRIVATE_ISOLATED_VIKA_APPROVAL_JSON]";
@@ -38,14 +39,16 @@ function report(stage, details = {}) {
 function readApproval(filename) {
   try {
     const approval = readPrivateJsonFile(resolve(filename), 4096);
-    const { scope, approvalRef, model, port, token, expectedBinding, nativeDb } = approval;
+    const { scope, approvalRef, model, port, token, expectedBinding, nativeDb, runtime = "pi" } = approval;
     const safeLabel = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value);
-    if (Object.keys(approval).length !== 7 || scope !== "dep194-isolated-real-leader" ||
+    const fields = new Set(["scope", "approvalRef", "model", "port", "token", "expectedBinding", "nativeDb", "runtime"]);
+    if (Object.keys(approval).some(key => !fields.has(key)) ||
+        !["pi", "codex"].includes(runtime) || (runtime === "codex" && model !== "gpt-6.2-sol") || scope !== "dep194-isolated-real-leader" ||
         !safeLabel(approvalRef) || !safeLabel(model) || typeof nativeDb !== "string" ||
         !isAbsolute(nativeDb) || basename(nativeDb) !== "superagent.sqlite3") throw new Error();
     const bridge = { port, token, expectedBinding };
     validateVikaBridgeConfig(bridge);
-    return { approvalRef, model, bridge, nativeDb: resolve(nativeDb) };
+    return { approvalRef, model, runtime, bridge, nativeDb: resolve(nativeDb) };
   } catch {
     throw new Blocked("需要有效的隔离领导和真实模型授权文件");
   }
@@ -141,9 +144,9 @@ async function awaitNativeResult(bridge, key) {
   throw new CheckFailure("等待 Vika 原轮报告超时，最后状态 " + state);
 }
 
-// This is the daemon's native audit schema at 7143a7ea, using its Pi Router.
+// This is the daemon's native audit schema at 7143a7ea.
 // The bridge verifies the selected round, and the audit separately proves who read it.
-async function openPiAudit(path, expectedBinding) {
+async function openNativeAudit(path, expectedBinding) {
   let db;
   try {
     const directory = dirname(path);
@@ -162,9 +165,9 @@ async function openPiAudit(path, expectedBinding) {
           AND subject_type = 'platform_task' AND subject_id = ?
       `),
       activities: db.prepare(`
-        SELECT id, event_key AS eventKey, kind, status, summary, detail_json AS detail
+        SELECT id, event_key AS eventKey, kind, status, summary, turn_id AS turnId, detail_json AS detail
         FROM activities WHERE inbound_seq = ? AND kind IN (
-          'agent.turn_started', 'agent.tool_called', 'agent.tool_completed',
+          'agent.turn_started', 'agent.tool_called', 'agent.tool_completed', 'agent.tool',
           'agent.note', 'agent.turn_completed'
         ) ORDER BY id LIMIT 1001
       `)
@@ -180,13 +183,19 @@ function recordedInput(row) {
   catch { return null; }
 }
 
-function readTrace(audit, key, marker) {
+function readTrace(audit, key, marker, { runtime, model, nativeDb, expectedText }) {
   const eventId = "dep-task-" + key + "-a1";
   const inbound = audit.inbound.get(eventId, key);
   if (!inbound || inbound.messageId !== key + ":a1") return null;
   check(!inbound.envelope.includes(marker), "随机标记泄漏到原生事件的可见字段");
   const rows = audit.activities.all(inbound.seq);
   if (rows.length > 1000) return null;
+  if (runtime === "codex") {
+    const path = join(dirname(nativeDb), "dep-state", "attachments", key + ".txt");
+    const trace = codexAttachmentTrace(rows.map(row => ({ ...row, detail: JSON.parse(row.detail) })),
+      { inbound, path, expectedText, marker, model });
+    return trace ? { eventId, ...trace } : null;
+  }
   const pi = rows.flatMap(row => {
     const session = /^pi:(.+):agent\.[a-z_]+:\d+$/.exec(row.eventKey)?.[1];
     const detail = JSON.parse(row.detail);
@@ -227,10 +236,10 @@ function readTrace(audit, key, marker) {
   return null;
 }
 
-async function awaitPiRead(audit, key, marker) {
+async function awaitLeaderRead(audit, key, marker, evidence) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    const trace = readTrace(audit, key, marker);
+    const trace = readTrace(audit, key, marker, evidence);
     if (trace) return trace;
     await delay(1000);
   }
@@ -306,15 +315,18 @@ async function run(tomcat, war, approval) {
 
     stage = "model-authorization";
     if (!approval) throw new Blocked("本次未提供已获准的隔离原数字领导及真实模型配置，未执行投递和模型验证");
-    const { approvalRef, model, bridge } = approval;
+    const { approvalRef, model, runtime, bridge, nativeDb } = approval;
+    if (runtime === "codex" && !codexAttachmentReadCommand(join(dirname(nativeDb), "dep-state", "probe.txt"))) {
+      throw new Blocked("Codex 实读验收需要不含空格或特殊字符的隔离 Linux 路径，未执行投递");
+    }
     check(![javaPort, uploadPort].includes(bridge.port) && bridge.token !== peerToken,
       "隔离 Vika 桥接与本次 Java/上传服务配置冲突");
     const health = await requestVikaBridgeJson(bridge, "/health", { timeoutMs: 2500, maxBytes: 1024 });
     if (health.status !== 200 || health.value?.ready !== true || health.value.binding !== bridge.expectedBinding) {
       throw new Blocked("获准的隔离 Vika 桥接未就绪、无权限或运行绑定不匹配，未执行投递");
     }
-    nativeAudit = await openPiAudit(approval.nativeDb, bridge.expectedBinding);
-    report("model-authorization", { approvalRef, model, runtime: "pi" });
+    nativeAudit = await openNativeAudit(nativeDb, bridge.expectedBinding);
+    report("model-authorization", { approvalRef, model, runtime });
 
     stage = "leader-ingress";
     const bindingKey = "dep194-isolated-leader";
@@ -342,7 +354,11 @@ async function run(tomcat, war, approval) {
 
     stage = "leader-queue";
     const requestId = randomUUID();
-    const text = "请由数字领导本人使用 get_message_media 取得本工单附件，再使用 read 打开文件。在本轮领导模型的正文输出中原样复述文件内独占一行的验收标记，并确保最终原生工单报告的成果正文也包含这一行。只读附件，照常完成工单。";
+    const readInstruction = runtime === "codex"
+      ? "仅运行一条 cat -- 绝对路径 命令，将绝对路径换成工具返回的安全路径，不加重定向、管道或其他命令"
+      : "使用 read 打开文件";
+    const text = "请由数字领导本人使用 get_message_media 取得本工单附件，再" + readInstruction +
+      "。在本轮领导模型的正文输出中原样复述文件内独占一行的验收标记，并确保最终原生工单报告的成果正文也包含这一行。只读附件，照常完成工单。";
     const body = JSON.stringify({ text, requestId, attachmentId });
     const submit = async () => {
       const response = await request(uploadOrigin, leaderRoute, {
@@ -351,6 +367,9 @@ async function run(tomcat, war, approval) {
       check(response.status === 202 && (await response.json()).state === "queued",
         "未收到明确入队响应，HTTP " + response.status);
     };
+    if (runtime === "codex" && !hasPinnedCodexSelection(nativeAudit.db, model)) {
+      throw new Blocked("隔离 Codex 的活跃运行时、模型或推理强度不匹配，未执行投递");
+    }
     await submit();
     const ledgerRows = files.prepare(`
       SELECT attempt_key AS key, queued FROM original_leader_deliveries
@@ -383,9 +402,9 @@ async function run(tomcat, war, approval) {
     await foreignReport.arrayBuffer();
 
     stage = "native-leader-read";
-    const trace = await awaitPiRead(nativeAudit, attempt.key, matched);
+    const trace = await awaitLeaderRead(nativeAudit, attempt.key, matched, { runtime, model, nativeDb, expectedText: bytes.toString("utf8") });
     report("leader-read-passed", {
-      approvalRef, model, requestId, attachmentId, attemptKey: attempt.key,
+      approvalRef, model, runtime, requestId, attachmentId, attemptKey: attempt.key,
       taskId: result.taskId, round: result.round, reportId: result.reportId,
       ...trace, markerSha256: createHash("sha256").update(matched).digest("hex")
     });
