@@ -2,7 +2,7 @@
 // services and temporary databases are allowed; this tool takes no service URL.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -13,6 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createOriginalAppSessionVerifier } from "../node-platform/src/original-app-session.mjs";
 import { passwordRecord } from "../node-platform/src/auth.js";
 import { openStore } from "../node-platform/src/store.js";
+import { createOriginalLeaderRoutes } from "../node-platform/src/original-leader-routes.mjs";
 import { createOriginalUploadServer, originalUploadStore } from "../node-platform/src/original-upload.mjs";
 
 if (process.argv.length !== 4) throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR");
@@ -26,7 +27,7 @@ const port = lease.address().port;
 await new Promise(resolve => lease.close(resolve));
 const origin = "http://127.0.0.1:" + port + contextPath;
 const endpoint = "/api/internal/original-app/session";
-let java, stopped, store, uploadServer, uploadDb, output = "";
+let java, stopped, store, uploadServer, uploadDb, ownerDb, output = "";
 
 async function stopUpload() {
   try {
@@ -119,7 +120,8 @@ dep.vika.username=
   });
   assert.equal(opsResponse.status, 403);
 
-  store = openStore(join(base, "node.sqlite"));
+  const ownerDbPath = join(base, "node.sqlite");
+  store = openStore(ownerDbPath);
   // Node records are ownership identifiers only. Neither user ever logs into
   // Node; names deliberately differ and numbers are paired in reverse order.
   for (const name of ["internal.owner-b", "internal.owner-a"]) {
@@ -149,10 +151,20 @@ dep.vika.username=
 
   const uploads = join(base, "uploads.sqlite");
   const uploadOrigin = new URL(origin).origin;
+  const leaderApprovals = join(base, "leader-approvals.json");
+  // This run has no authorized Vika recipient. Verify live Java access and that
+  // no work is reserved without a leader binding.
+  await writeFile(leaderApprovals, "[]", { mode: 0o600 });
+  ownerDb = new DatabaseSync(ownerDbPath, { readOnly: true });
   let uploadBase;
   async function startUpload() {
     uploadDb = new DatabaseSync(uploads);
-    uploadServer = createOriginalUploadServer({ store: originalUploadStore(uploadDb), verifySession: verify, uploadOrigin });
+    const uploadStore = originalUploadStore(uploadDb);
+    const leaderAttachments = createOriginalLeaderRoutes({
+      owners: ownerDb, files: uploadDb, store: uploadStore, verifySession: verify, uploadOrigin,
+      leaderApprovals, excludedPorts: [port], sessionToken: token
+    });
+    uploadServer = createOriginalUploadServer({ store: uploadStore, verifySession: verify, uploadOrigin, leaderAttachments });
     await once(uploadServer.listen(0, "127.0.0.1"), "listening");
     uploadBase = "http://127.0.0.1:" + uploadServer.address().port + "/api/attachments";
   }
@@ -166,6 +178,18 @@ dep.vika.username=
   function download(cookie, id) {
     return fetch(uploadBase + "/" + id, {
       ...options, headers: { Cookie: cookie }, signal: AbortSignal.timeout(8000)
+    });
+  }
+  function leader(cookie, requestOrigin, attachmentId) {
+    const headers = cookie ? { Cookie: cookie } : {};
+    const method = attachmentId === undefined ? "GET" : "POST";
+    if (method === "POST") {
+      headers.Origin = requestOrigin;
+      headers["Content-Type"] = "application/json";
+    }
+    return fetch(new URL("/api/chat/leader/attachments", uploadBase), {
+      ...options, method, headers, signal: AbortSignal.timeout(8000),
+      ...(method === "POST" && { body: JSON.stringify({ requestId: randomUUID(), attachmentId, text: "核对附件" }) })
     });
   }
   async function verifyBytes(cookie, saved, bytes) {
@@ -202,6 +226,15 @@ dep.vika.username=
   assert.equal((await download(ownerA, savedB.id)).status, 404);
   assert.equal(uploadDb.prepare("SELECT count(*) AS count FROM original_uploads").get().count, 2);
 
+  assert.deepEqual(await (await leader(ownerA)).json(), { available: false });
+  assert.deepEqual(await (await leader(ownerB)).json(), { available: false });
+  assert.equal((await leader(null)).status, 401);
+  assert.equal((await leader(ops)).status, 401);
+  assert.deepEqual(await (await leader(ownerA, "http://127.0.0.1:1", savedA.id)).json(), { error: "origin-rejected" });
+  assert.deepEqual(await (await leader(ownerA, uploadOrigin, savedA.id)).json(), { error: "leader-unavailable" });
+  assert.equal(uploadDb.prepare("SELECT count(*) AS count FROM original_leader_deliveries").get().count, 0);
+  console.log("Real Java login on the leader routes: unauthorized sessions and origin denied, no available leader or reserved delivery without approved Vika.");
+
   // Restart just the Node server/store; reuse the actual Java login session.
   await stopUpload();
   await startUpload();
@@ -210,6 +243,7 @@ dep.vika.username=
 
   assert.equal((await fetch(origin + "/logout", { ...options, headers: { Cookie: ownerA } })).status, 302);
   assert.equal(await verify(ownerA), null);
+  assert.equal((await leader(ownerA)).status, 401);
   assert.equal((await download(ownerA, savedA.id)).status, 401);
   assert.equal((await upload(ownerA, "已退出不能上传.bin", bytesA)).status, 401);
   assert.deepEqual(await verify(ownerB), internalB);
@@ -240,6 +274,7 @@ dep.vika.username=
     const killer = setTimeout(() => java.kill("SIGKILL"), 5000);
     try { await stopped; } finally { clearTimeout(killer); }
   }
+  ownerDb?.close();
   store?.close();
   await rm(base, { recursive: true, force: true });
 }
