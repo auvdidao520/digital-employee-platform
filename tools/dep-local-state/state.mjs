@@ -38,23 +38,29 @@ function snapshotFiles(dir) {
   return paths;
 }
 
-function validateStagedDatabases(dir) {
-  const paths = databaseFiles(dir);
+function validateDatabases(paths, { snapshot = false } = {}) {
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i];
     let db;
     try {
       db = new DatabaseSync(path, { readOnly: true });
-      const result = db.prepare("PRAGMA quick_check").all();
-      if (result.length !== 1 || result[0].quick_check !== "ok") throw new Error("invalid SQLite");
+      if (snapshot) {
+        const result = db.prepare("PRAGMA quick_check").all();
+        if (result.length !== 1 || result[0].quick_check !== "ok") throw new Error("invalid SQLite");
+      }
       const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
       if (requiredTables[i].some(name => !table.get(name))) throw new Error("wrong database schema");
     } catch {
-      throw new Error("SQLite snapshot failed validation: " + basename(path));
+      const label = snapshot ? "SQLite snapshot" : "Platform database";
+      throw new Error(label + " failed validation: " + basename(path));
     } finally {
       db?.close();
     }
   }
+}
+
+function statePaths([javaDb, ownerDb, uploadDb]) {
+  return { javaDb, ownerDb, uploadDb };
 }
 
 export function checkPlatformState(volume) {
@@ -63,8 +69,9 @@ export function checkPlatformState(volume) {
   directory(root, "Volume");
   const target = join(root, storeName);
   directory(target, "Restored platform state");
-  const [javaDb, ownerDb, uploadDb] = databaseFiles(target);
-  return { javaDb, ownerDb, uploadDb };
+  const paths = databaseFiles(target);
+  validateDatabases(paths);
+  return statePaths(paths);
 }
 
 export function restorePlatformState(volume, snapshot) {
@@ -85,12 +92,12 @@ export function restorePlatformState(volume, snapshot) {
       copyFileSync(sources[i], dest);
       chmodSync(dest, 0o600);
     }
-    validateStagedDatabases(stage);
+    validateDatabases(databaseFiles(stage), { snapshot: true });
     renameSync(stage, target);
   } finally {
     if (stat(stage)) rmSync(stage, { recursive: true });
   }
-  return checkPlatformState(root);
+  return statePaths(files.map(name => join(target, name)));
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

@@ -17,8 +17,8 @@ does not change Vika, networking, a runtime token, or the public app.
    lookup and Node upload configuration, and `uploadDb` for attachments.
    Keep the existing bridge settings and authenticated owner mapping. Remove
    the old per-boot seed copy and account creation. A missing restored
-   directory or database must prevent startup instead of silently creating
-   an empty database.
+   directory or database, corrupted SQLite header, or a mismatched database
+   schema must prevent startup instead of silently creating an empty database.
 3. Create one new, dedicated **external** volume for this platform and set
    `DEP_PLATFORM_STATE_VOLUME` to its name. Before starting the service,
    mount that volume at `/state` and the backup read-only in an isolated,

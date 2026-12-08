@@ -100,6 +100,32 @@ test("sidecars and an incomplete previously restored store are rejected without 
   assert.match(run("restore", volume, snapshots).stderr, /already exists/);
 });
 
+test("startup refuses a nonempty wrong-schema or corrupted database in a restored volume", t => {
+  const { snapshots, volume } = fixture(t);
+  const restored = run("restore", volume, snapshots);
+  assert.equal(restored.status, 0, restored.stderr);
+  const { ownerDb, uploadDb } = JSON.parse(restored.stdout);
+  const owner = new DatabaseSync(ownerDb);
+  try {
+    owner.exec("ALTER TABLE accounts RENAME TO unrelated");
+  } finally {
+    owner.close();
+  }
+  const wrong = run("check", volume);
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /Platform database failed validation: owners.sqlite/);
+  const ownerAgain = new DatabaseSync(ownerDb);
+  try {
+    ownerAgain.exec("ALTER TABLE unrelated RENAME TO accounts");
+  } finally {
+    ownerAgain.close();
+  }
+  writeFileSync(uploadDb, "not a sqlite database");
+  const corrupt = run("check", volume);
+  assert.notEqual(corrupt.status, 0);
+  assert.match(corrupt.stderr, /Platform database failed validation: uploads.sqlite/);
+});
+
 const image = process.env.DEP_STATE_DOCKER_IMAGE;
 test("new isolated Docker containers share intact platform state", { skip: !image }, t => {
   const { snapshots } = fixture(t);
