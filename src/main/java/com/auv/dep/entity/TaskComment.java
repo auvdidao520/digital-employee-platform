@@ -1,6 +1,7 @@
 package com.auv.dep.entity;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.Date;
 
@@ -10,6 +11,7 @@ public class TaskComment {
     private Integer taskId;
     private String authorName;
     private String content;
+    private String requestKey;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date createTime;
 
@@ -21,6 +23,9 @@ public class TaskComment {
     public void setAuthorName(String authorName) { this.authorName = authorName; }
     public String getContent() { return content; }
     public void setContent(String content) { this.content = content; }
+    @JsonIgnore
+    public String getRequestKey() { return requestKey; }
+    public void setRequestKey(String requestKey) { this.requestKey = requestKey; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
 }

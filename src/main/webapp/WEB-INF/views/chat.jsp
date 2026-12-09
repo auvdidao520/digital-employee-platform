@@ -97,6 +97,7 @@ let historyTimer;
 let renderedHistory = null;
 const composerInput = document.getElementById("composerInput");
 const composerDrafts = new Map();
+const submittingComments = new Set();
 let composerScope = "home";
 
 function changeComposerScope(scope) {
@@ -596,18 +597,25 @@ async function sendComment() {
     }
     return;
   }
-  if (!currentId) return;
+  if (!currentId || submittingComments.has(currentId)) return;
   if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
   const taskId = currentId;
+  const slot = "comment." + taskId;
+  submittingComments.add(taskId);
   composerInput.value = "";
   const bubble = appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
-    await api("/api/tasks/" + taskId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
+    const requestId = await requestFor(slot, { text });
+    await api("/api/tasks/" + taskId + "/comments", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text, requestId }) });
+    clearRequest(slot);
     if (currentId === taskId) openTask(taskId);
   } catch (e) {
     bubble?.remove();
     restoreComposerDraft(taskId, draft);
     toast(e.message || "发送失败");
+  } finally {
+    submittingComments.delete(taskId);
   }
 }
 /* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */

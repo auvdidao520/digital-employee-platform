@@ -213,13 +213,55 @@ export async function verifyOriginalChat(origin, javaDb) {
       const saved = await (await request.get(origin + "/api/tasks/" + id)).json();
       assert.equal(saved.data.comments.filter(comment => comment.content === original).length, 1,
         "only the explicit retry should save a comment");
+      // Let the real API commit first, then simulate loss of its response.
+      await page.locator(".toast").waitFor({ state: "hidden" });
+      const acknowledgementLost = "保存后回执丢失 " + page.viewportSize().width;
+      let firstRequestId;
+      const forwardThenDrop = async route => {
+        firstRequestId = route.request().postDataJSON().requestId;
+        const saved = await route.fetch();
+        assert.equal((await saved.json()).code, 0);
+        await route.abort("failed");
+      };
+      async function countSaved() {
+        const detail = await (await request.get(origin + "/api/tasks/" + id)).json();
+        return detail.data.comments.filter(comment => comment.content === acknowledgementLost).length;
+      }
+      await page.route(commentsUrl, forwardThenDrop);
+      page.once("dialog", confirmNote);
+      try {
+        await draft.fill(acknowledgementLost);
+        await draft.press("Enter");
+        await page.locator(".toast").waitFor({ state: "visible" });
+        assert.equal(await draft.inputValue(), acknowledgementLost);
+        assert.equal(await countSaved(), 1, "first request reached SQLite before its response was lost");
+      } finally {
+        page.off("dialog", confirmNote);
+        await page.unroute(commentsUrl, forwardThenDrop);
+      }
+      async function submitAgain() {
+        page.once("dialog", confirmNote);
+        const [response] = await Promise.all([
+          page.waitForResponse(res => res.url() === commentsUrl && res.request().method() === "POST"),
+          draft.press("Enter")
+        ]);
+        assert.equal((await response.json()).code, 0);
+        await draft.waitFor({ state: "visible" });
+        return response.request().postDataJSON().requestId;
+      }
+      assert.match(firstRequestId, /^[0-9a-f-]{36}$/);
+      assert.equal(await submitAgain(), firstRequestId, "retry must reuse the original submission identifier");
+      assert.equal(await countSaved(), 1, "retry following a lost acknowledgement must not duplicate a saved comment");
+      await draft.fill(acknowledgementLost);
+      assert.notEqual(await submitAgain(), firstRequestId, "same text may be sent again as a separate intentional submission");
+      assert.equal(await countSaved(), 2);
       await page.getByRole("button", { name: "返回会话", exact: true }).click();
       await reply.waitFor({ state: "visible" });
       assert.equal(await page.locator("#headTitle").innerText(), "数字领导");
       assert.equal(await page.locator("#composerInput").isVisible(), true);
       assert.equal(await page.locator("#composerInput").inputValue(), homeDraft);
     }
-    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape, scoped drafts, explicit retry and IME Enter passed.");
+    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape, scoped drafts, explicit retry, lost acknowledgement and IME Enter passed.");
   } finally {
     await browser.close();
   }

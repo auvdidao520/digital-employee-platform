@@ -108,8 +108,10 @@ CREATE TABLE IF NOT EXISTS task_comment (
     task_id     INT NOT NULL,
     author_name VARCHAR(50),
     content     VARCHAR(1000) NOT NULL,
+    request_key TEXT,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_comment_request ON task_comment(task_id, request_key);
 
 -- 绩效记录（一次结算一条，历史不回改）
 CREATE TABLE IF NOT EXISTS performance_record (
