@@ -27,6 +27,6 @@ public interface TaskService {
      */
     Task changeStatus(Integer taskId, String action, Double businessScore,
                       String deliverable, Integer newAssigneeId);
-    TaskComment addComment(Integer taskId, String authorName, String content);
+    TaskComment addComment(Integer taskId, String authorName, String content, String requestKey);
     TaskStep addStep(Integer taskId, String content);
 }

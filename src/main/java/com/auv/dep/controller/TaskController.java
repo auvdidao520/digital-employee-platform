@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.ResponseBody;
 
 import javax.servlet.http.HttpSession;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Controller
 public class TaskController {
+    private static final Pattern COMMENT_REQUEST_ID = Pattern.compile(
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
     @Autowired
     private TaskService taskService;
@@ -132,7 +135,7 @@ public class TaskController {
         }
     }
 
-    /** 协作留言：body {content}，作者取登录用户 */
+    /** 协作留言：body {content, requestId?}，作者和编号归属取登录用户 */
     @PostMapping("/api/tasks/{id}/comments")
     @ResponseBody
     public ApiResult addComment(@PathVariable Integer id, @RequestBody Map<String, Object> body,
@@ -143,7 +146,13 @@ public class TaskController {
         if (content == null || content.trim().isEmpty()) {
             return ApiResult.fail("留言内容不能为空");
         }
-        return ApiResult.ok(taskService.addComment(id, author, content.trim()));
+        Object requestId = body.get("requestId");
+        if (requestId != null && (!(requestId instanceof String)
+                || !COMMENT_REQUEST_ID.matcher((String) requestId).matches())) {
+            return ApiResult.fail("留言编号格式不正确");
+        }
+        String requestKey = requestId == null ? null : user.getId() + ":" + requestId;
+        return ApiResult.ok(taskService.addComment(id, author, content.trim(), requestKey));
     }
 
     /** 追加执行步骤：body {content} */
