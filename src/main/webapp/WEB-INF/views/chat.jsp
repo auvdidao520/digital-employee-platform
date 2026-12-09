@@ -535,6 +535,7 @@ function appendBubble(html) {
   flow.insertAdjacentHTML("beforeend", html);
   icons(flow);
   flow.scrollTop = flow.scrollHeight;
+  return flow.lastElementChild;
 }
 function waitingMessage() {
   return msgHtml("bot", "数字领导", '<div class="bubble" role="status" aria-label="正在回复"><span class="typing"><i></i><i></i><i></i></span></div>');
@@ -573,14 +574,17 @@ async function sendComment() {
   }
   if (!currentId) return;
   if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
+  const taskId = currentId;
+  const draft = input.value;
   input.value = "";
-  appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+  const bubble = appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
-    await api("/api/tasks/" + currentId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
-    openTask(currentId);
+    await api("/api/tasks/" + taskId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
+    if (currentId === taskId) openTask(taskId);
   } catch (e) {
+    bubble?.remove();
+    if (currentId === taskId && !input.value) input.value = draft;
     toast(e.message || "发送失败");
-    openTask(currentId);
   }
 }
 /* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */

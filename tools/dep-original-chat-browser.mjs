@@ -25,6 +25,21 @@ export async function verifyOriginalChat(origin, javaDb) {
         page.waitForURL(origin + "/chat"),
         page.locator('button[type="submit"]').click()
       ]);
+      const sidebar = page.locator("#workspaceSidebar");
+      const toggle = sidebar.locator(".workspace-toggle");
+      if (width === 390) await toggle.press("Enter");
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      await sidebar.getByRole("link", { name: "知识库", exact: true }).press("Escape");
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.equal(await toggle.evaluate(node => document.activeElement === node), true);
+      if (width === 1280) {
+        await page.reload();
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false",
+          "desktop Escape collapse must survive a refresh");
+      } else {
+        assert.equal(await page.evaluate(() => localStorage.getItem("dep.navCollapsed")), null,
+          "mobile Escape must not change desktop preference");
+      }
       const input = page.locator("#composerInput");
       await page.locator(".chat-welcome").waitFor({ state: "visible" });
       await page.getByRole("button", { name: "拆解一个任务", exact: true }).click();
@@ -102,12 +117,37 @@ export async function verifyOriginalChat(origin, javaDb) {
       await page.getByRole("heading", { name: taskTitle, exact: true }).waitFor({ state: "visible" });
       await page.getByText("浏览器验收步骤", { exact: true }).waitFor({ state: "visible" });
       assert.equal(page.url(), origin + "/chat", "task inspection stays in the existing workspace");
+      const draft = page.locator("#composerInput");
+      const draftText = "网络中断后保留这条工单留言";
+      const commentsUrl = origin + "/api/tasks/" + id + "/comments";
+      let interrupted = 0;
+      const interrupt = async route => {
+        assert.equal(route.request().method(), "POST");
+        interrupted++;
+        await route.abort("failed");
+      };
+      const confirmNote = dialog => dialog.accept();
+      await page.route(commentsUrl, interrupt);
+      page.once("dialog", confirmNote);
+      try {
+        await draft.fill(draftText);
+        await page.locator("#sendBtn").click();
+        await page.locator(".toast").waitFor({ state: "visible" });
+        assert.equal(interrupted, 1);
+        assert.equal(await draft.inputValue(), draftText, "failed comment must retain the draft");
+        assert.equal(await page.locator("#chatFlow").getByText(draftText, { exact: true }).count(), 0,
+          "failed comment cannot remain displayed as sent");
+        await draft.fill("");
+      } finally {
+        page.off("dialog", confirmNote);
+        await page.unroute(commentsUrl, interrupt);
+      }
       await page.getByRole("button", { name: "返回会话", exact: true }).click();
       await reply.waitFor({ state: "visible" });
       assert.equal(await page.locator("#headTitle").innerText(), "数字领导");
       assert.equal(await page.locator("#composerInput").isVisible(), true);
     }
-    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return passed.");
+    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape and failed-draft retention passed.");
   } finally {
     await browser.close();
   }
