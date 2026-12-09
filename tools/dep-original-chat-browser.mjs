@@ -3,6 +3,17 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 
+async function verifyComposingEnter(input) {
+  for (const key of [{ isComposing: true }, { keyCode: 229 }]) {
+    const prevented = await input.evaluate((element, options) => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, key);
+    assert.equal(prevented, false, "IME Enter must leave candidate confirmation to the browser");
+  }
+}
+
 // Called by the fresh loopback fixture runner; never connects to a live Vika
 // service or modifies an existing installation. The reply checks UI, not inference.
 export async function verifyOriginalChat(origin, javaDb) {
@@ -46,7 +57,8 @@ export async function verifyOriginalChat(origin, javaDb) {
       assert.match(await input.inputValue(), /目标：/);
       await input.fill("我的草稿");
       await page.getByRole("button", { name: "整理一份摘要", exact: true }).click();
-      assert.equal(await input.inputValue(), "我的草稿", "starter must not replace a draft");
+      await verifyComposingEnter(input);
+      assert.equal(await input.inputValue(), "我的草稿", "starter or IME must not consume a home draft");
       assert.equal(await input.evaluate(element => document.activeElement === element), true);
       scenarios.push(page);
     }
@@ -66,6 +78,8 @@ export async function verifyOriginalChat(origin, javaDb) {
     const { id } = await postTaskData("/api/tasks", { title: taskTitle, content: "测试内容" });
     assert.ok(Number.isSafeInteger(id) && id > 0);
     await postTaskData("/api/tasks/" + id + "/steps", { content: "浏览器验收步骤" });
+    const secondTitle = "另一个浏览器验收工单";
+    const second = await postTaskData("/api/tasks", { title: secondTitle, content: "独立留言草稿" });
     const db = new DatabaseSync(javaDb);
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leader_chat_turn").get().n, 0,
@@ -113,11 +127,14 @@ export async function verifyOriginalChat(origin, javaDb) {
       assert.equal(await card.evaluate(element => element.open), false);
       assert.equal(await reply.isVisible(), true);
       await summary.press("Enter");
+      const homeDraft = "主页未发送草稿";
+      await page.locator("#composerInput").fill(homeDraft);
       await inspect.click();
       await page.getByRole("heading", { name: taskTitle, exact: true }).waitFor({ state: "visible" });
       await page.getByText("浏览器验收步骤", { exact: true }).waitFor({ state: "visible" });
       assert.equal(page.url(), origin + "/chat", "task inspection stays in the existing workspace");
       const draft = page.locator("#composerInput");
+      assert.equal(await draft.inputValue(), "", "home draft cannot enter the order composer");
       const draftText = "网络中断后保留这条工单留言";
       const commentsUrl = origin + "/api/tasks/" + id + "/comments";
       let interrupted = 0;
@@ -142,12 +159,67 @@ export async function verifyOriginalChat(origin, javaDb) {
         page.off("dialog", confirmNote);
         await page.unroute(commentsUrl, interrupt);
       }
+      await page.locator(".toast").waitFor({ state: "hidden" });
+      async function selectOrder(orderId, title) {
+        if (!await page.locator("#leaderPanel").isVisible()) await page.locator("#leaderToggle").click();
+        await page.locator('#sessList [data-id="' + orderId + '"]').click();
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        await draft.waitFor({ state: "visible" });
+      }
+      const original = "切换前的工单留言 " + page.viewportSize().width;
+      const other = "另一个工单的独立草稿";
+      await draft.fill(original);
+      await verifyComposingEnter(draft);
+      await draft.press("End");
+      await draft.press("Shift+Enter");
+      assert.equal(await draft.inputValue(), original + "\n", "Shift+Enter must insert a line break");
+      await selectOrder(second.id, secondTitle);
+      assert.equal(await draft.inputValue(), "", "unsent text must not follow the composer to another order");
+      await draft.fill(other);
+      await selectOrder(id, taskTitle);
+      assert.equal(await draft.inputValue(), original + "\n");
+      let release;
+      const delivery = new Promise(resolve => { release = resolve; });
+      let started;
+      const began = new Promise(resolve => { started = resolve; });
+      const deferFailure = async route => {
+        started();
+        await delivery;
+        await route.abort("failed");
+      };
+      await page.route(commentsUrl, deferFailure);
+      page.once("dialog", confirmNote);
+      try {
+        const attempted = page.waitForRequest(request => request.url() === commentsUrl && request.method() === "POST");
+        await Promise.all([attempted, draft.press("Enter")]);
+        await began;
+        await selectOrder(second.id, secondTitle);
+        assert.equal(await draft.inputValue(), other);
+      } finally {
+        release();
+        page.off("dialog", confirmNote);
+      }
+      await page.locator(".toast").waitFor({ state: "visible" });
+      await page.unroute(commentsUrl, deferFailure);
+      assert.equal(await draft.inputValue(), other, "late failure must not change the visible draft");
+      await selectOrder(id, taskTitle);
+      assert.equal(await draft.inputValue(), original + "\n", "late failure must restore the original order's draft");
+      page.once("dialog", confirmNote);
+      const [retried] = await Promise.all([
+        page.waitForResponse(response => response.url() === commentsUrl && response.request().method() === "POST"),
+        draft.press("Enter")
+      ]);
+      assert.equal((await retried.json()).code, 0);
+      const saved = await (await request.get(origin + "/api/tasks/" + id)).json();
+      assert.equal(saved.data.comments.filter(comment => comment.content === original).length, 1,
+        "only the explicit retry should save a comment");
       await page.getByRole("button", { name: "返回会话", exact: true }).click();
       await reply.waitFor({ state: "visible" });
       assert.equal(await page.locator("#headTitle").innerText(), "数字领导");
       assert.equal(await page.locator("#composerInput").isVisible(), true);
+      assert.equal(await page.locator("#composerInput").inputValue(), homeDraft);
     }
-    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape and failed-draft retention passed.");
+    console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape, scoped drafts, explicit retry and IME Enter passed.");
   } finally {
     await browser.close();
   }

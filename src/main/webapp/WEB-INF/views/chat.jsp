@@ -95,6 +95,28 @@ let pendingLabel = "";
 let historyRequest = 0;
 let historyTimer;
 let renderedHistory = null;
+const composerInput = document.getElementById("composerInput");
+const composerDrafts = new Map();
+let composerScope = "home";
+
+function changeComposerScope(scope) {
+  if (scope === composerScope) return;
+  if (composerScope !== null && composerInput.value) {
+    composerDrafts.set(composerScope, composerInput.value);
+  }
+  composerScope = scope;
+  composerInput.value = composerDrafts.get(scope) || "";
+  composerDrafts.delete(scope);
+}
+
+function restoreComposerDraft(scope, text) {
+  if (scope === composerScope) {
+    if (!composerInput.value) composerInput.value = text;
+  } else if (!composerDrafts.has(scope)) {
+    composerDrafts.set(scope, text);
+  }
+}
+
 const leaderPanel = document.getElementById("leaderPanel");
 const leaderToggle = document.getElementById("leaderToggle");
 const leaderClose = document.getElementById("leaderClose");
@@ -140,9 +162,8 @@ document.getElementById("chatFlow").addEventListener("click", event => {
   if (button.dataset.chatOrder) return selectTask(Number(button.dataset.chatOrder));
   const draft = STARTERS.find(starter => starter.id === button.dataset.starter)?.draft;
   if (!draft) return;
-  const input = document.getElementById("composerInput");
-  if (!input.value.trim()) input.value = draft;
-  input.focus();
+  if (!composerInput.value.trim()) composerInput.value = draft;
+  composerInput.focus();
 });
 
 // 分隔线沿指针方向移动，宽度上下限为中间会话保留阅读空间。
@@ -257,6 +278,7 @@ async function loadSessions(selectId) {
 }
 
 function showHome() {
+  changeComposerScope("home");
   homeMode = true; currentId = null; currentTask = null;
   document.getElementById("chatBack").hidden = true;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
@@ -386,6 +408,7 @@ function msgHtml(kind, meta, inner) {
 }
 
 async function openTask(id) {
+  changeComposerScope(id);
   homeMode = false;
   document.getElementById("chatBack").hidden = false;
   clearTimeout(historyTimer);
@@ -463,6 +486,7 @@ async function openTask(id) {
 }
 
 function showNew() {
+  changeComposerScope(null);
   homeMode = false;
   clearTimeout(historyTimer);
   historyRequest++;
@@ -541,8 +565,8 @@ function waitingMessage() {
   return msgHtml("bot", "数字领导", '<div class="bubble" role="status" aria-label="正在回复"><span class="typing"><i></i><i></i><i></i></span></div>');
 }
 async function sendComment() {
-  const input = document.getElementById("composerInput");
-  const text = input.value.trim();
+  const draft = composerInput.value;
+  const text = draft.trim();
   if (!text) return;
   if (homeMode) {
     const send = document.getElementById("sendBtn");
@@ -550,7 +574,7 @@ async function sendComment() {
     pendingLabel = "正在登记工单";
     updateLeaderStatus();
     send.disabled = true;
-    input.value = "";
+    composerInput.value = "";
     renderedHistory = null;
     document.querySelector(".chat-empty")?.remove();
     appendBubble(textMessage("me", "我", text) + waitingMessage());
@@ -563,7 +587,7 @@ async function sendComment() {
       clearRequest("home");
     } catch (error) {
       toast(error.message);
-      if (homeMode && !input.value) input.value = text;
+      restoreComposerDraft("home", draft);
     } finally {
       pendingLabel = "";
       send.disabled = false;
@@ -575,15 +599,14 @@ async function sendComment() {
   if (!currentId) return;
   if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
   const taskId = currentId;
-  const draft = input.value;
-  input.value = "";
+  composerInput.value = "";
   const bubble = appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
     await api("/api/tasks/" + taskId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
     if (currentId === taskId) openTask(taskId);
   } catch (e) {
     bubble?.remove();
-    if (currentId === taskId && !input.value) input.value = draft;
+    restoreComposerDraft(taskId, draft);
     toast(e.message || "发送失败");
   }
 }
@@ -609,8 +632,11 @@ setInterval(async () => {
   } catch (e) { /* 静默同步失败不打扰用户 */ }
 }, 30000);
 document.getElementById("sendBtn").addEventListener("click", sendComment);
-document.getElementById("composerInput").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(); }
+composerInput.addEventListener("keydown", e => {
+  // Some browsers signal the last IME key with 229 after compositionend.
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  sendComment();
 });
 loadSessions().catch(e => {
   document.getElementById("sessList").innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
