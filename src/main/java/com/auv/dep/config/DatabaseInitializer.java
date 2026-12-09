@@ -558,6 +558,12 @@ public class DatabaseInitializer implements InitializingBean {
         ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
         ensureColumn("task", "vika_session_id", "VARCHAR(100)");
         ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
+        ensureColumn("task_comment", "request_key", "TEXT");
+        try (Connection conn = dataSource.getConnection();
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_task_comment_request "
+                    + "ON task_comment(task_id, request_key)");
+        }
     }
 
     /**

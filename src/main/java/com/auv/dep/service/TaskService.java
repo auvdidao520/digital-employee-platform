@@ -33,6 +33,6 @@ public interface TaskService {
      */
     Task changeStatus(Integer spaceId, Integer taskId, String action, Double businessScore,
                       String deliverable, Integer newAssigneeId);
-    TaskComment addComment(Integer spaceId, Integer taskId, String authorName, String content);
+    TaskComment addComment(Integer spaceId, Integer taskId, String authorName, String content, String requestKey);
     TaskStep addStep(Integer spaceId, Integer taskId, String content);
 }

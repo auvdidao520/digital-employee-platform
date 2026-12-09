@@ -202,15 +202,22 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional
-    public TaskComment addComment(Integer spaceId, Integer taskId, String authorName, String content) {
+    public TaskComment addComment(Integer spaceId, Integer taskId, String authorName, String content, String requestKey) {
         Task task = requireTaskInSpace(spaceId, taskId);
         TaskComment comment = new TaskComment();
         comment.setSpaceId(task.getSpaceId());
         comment.setTaskId(taskId);
         comment.setAuthorName(authorName);
         comment.setContent(content);
-        taskCommentMapper.insert(comment);
-        return comment;
+        comment.setRequestKey(requestKey);
+        int inserted = taskCommentMapper.insert(comment);
+        if (inserted != 0) return comment;
+        TaskComment previous = taskCommentMapper.findByRequest(task.getSpaceId(), taskId, requestKey);
+        if (previous == null) throw new IllegalStateException("Missing replayed comment");
+        if (!content.equals(previous.getContent())) {
+            throw new com.auv.dep.common.TaskInputException("留言编号已用于其他内容，请重新发送");
+        }
+        return previous;
     }
 
     @Override

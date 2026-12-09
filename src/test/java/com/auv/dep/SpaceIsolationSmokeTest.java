@@ -176,7 +176,7 @@ public class SpaceIsolationSmokeTest {
             // 预期
         }
         try {
-            taskService.addComment(b, 101, "B", "跨空间留言");
+            taskService.addComment(b, 101, "B", "跨空间留言", null);
             fail("跨空间留言应被拒绝");
         } catch (IllegalArgumentException expected) {
             // 预期
