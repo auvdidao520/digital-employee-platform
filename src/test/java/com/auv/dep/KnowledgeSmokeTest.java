@@ -44,16 +44,16 @@ public class KnowledgeSmokeTest {
 
     @Test
     public void seedAndFilters() {
-        List<KnowledgeEntry> all = knowledgeService.list(null, null);
+        List<KnowledgeEntry> all = knowledgeService.list(1, null, null);
         assertTrue("种子应至少 5 条", all.size() >= 5);
-        assertTrue(knowledgeService.categories().contains("编码规范"));
-        List<KnowledgeEntry> bugs = knowledgeService.list("常见 Bug 模式", null);
+        assertTrue(knowledgeService.categories(1).contains("编码规范"));
+        List<KnowledgeEntry> bugs = knowledgeService.list(1, "常见 Bug 模式", null);
         assertEquals(1, bugs.size());
         assertEquals("任务沉淀", bugs.get(0).getSourceType());
         assertEquals("小新", bugs.get(0).getSourceEmployeeName());
-        List<KnowledgeEntry> kw = knowledgeService.list(null, "幂等");
+        List<KnowledgeEntry> kw = knowledgeService.list(1, null, "幂等");
         assertEquals(1, kw.size());
-        List<KnowledgeEntry> vika = knowledgeService.list(null, "P0");
+        List<KnowledgeEntry> vika = knowledgeService.list(1, null, "P0");
         assertEquals(1, vika.size());
         assertEquals("Vika 回流", vika.get(0).getSourceType());
     }
@@ -64,16 +64,16 @@ public class KnowledgeSmokeTest {
         e.setTitle("测试新增条目");
         e.setCategory("接口约定");
         e.setContent("正文内容");
-        int before = knowledgeService.list(null, null).size();
-        KnowledgeEntry saved = knowledgeService.createManual(e);
+        int before = knowledgeService.list(1, null, null).size();
+        KnowledgeEntry saved = knowledgeService.createManual(1, e);
         assertNotNull(saved.getId());
         assertEquals("手动", saved.getSourceType());
-        assertEquals(before + 1, knowledgeService.list(null, null).size());
+        assertEquals(before + 1, knowledgeService.list(1, null, null).size());
     }
 
     @Test
     public void depositFromCompletedTask() {
-        KnowledgeEntry saved = knowledgeService.depositFromTask(104, null, null);
+        KnowledgeEntry saved = knowledgeService.depositFromTask(1, 104, null, null);
         assertEquals("任务沉淀", saved.getSourceType());
         assertEquals(Integer.valueOf(104), saved.getSourceTaskId());
         assertEquals("小惟", saved.getSourceEmployeeName());
@@ -84,7 +84,7 @@ public class KnowledgeSmokeTest {
     @Test
     public void depositFromUnfinishedTaskRejected() {
         try {
-            knowledgeService.depositFromTask(101, null, null);
+            knowledgeService.depositFromTask(1, 101, null, null);
             fail("执行中的任务不应允许沉淀");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().contains("已完成"));

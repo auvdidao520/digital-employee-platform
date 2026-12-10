@@ -1,0 +1,29 @@
+name: Node platform browser acceptance
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/node-platform-browser.yml"
+      - "node-platform/**"
+      - "tools/dep-*browser*.mjs"
+      - "tools/dep-connector-poc/**"
+      - "tools/dep-leader-poc/**"
+      - "tools/dep-openviking-poc/**"
+permissions:
+  contents: read
+jobs:
+  isolated-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install pinned Chromium test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dep-browser" --ignore-scripts --no-audit --no-fund playwright@1.57.0
+          "$RUNNER_TEMP/dep-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify representative user workflows on four mobile and desktop widths
+        run: NODE_PATH="$RUNNER_TEMP/dep-browser/node_modules" node tools/dep-preview-browser.mjs

@@ -5,6 +5,8 @@ public class RankingVO {
     private Integer employeeId;
     private String employeeName;
     private String employeeRole;
+    /** 员工是否已归档（软删除，Issue #51 CR 修订）：归档员工以归档身份保留在排行榜，展示层据此标注 */
+    private Integer employeeArchived;
     private Double qualityScore;
     private Double efficiencyScore;
     private Double businessScore;
@@ -18,6 +20,8 @@ public class RankingVO {
     public void setEmployeeName(String employeeName) { this.employeeName = employeeName; }
     public String getEmployeeRole() { return employeeRole; }
     public void setEmployeeRole(String employeeRole) { this.employeeRole = employeeRole; }
+    public Integer getEmployeeArchived() { return employeeArchived; }
+    public void setEmployeeArchived(Integer employeeArchived) { this.employeeArchived = employeeArchived; }
     public Double getQualityScore() { return qualityScore; }
     public void setQualityScore(Double qualityScore) { this.qualityScore = qualityScore; }
     public Double getEfficiencyScore() { return efficiencyScore; }

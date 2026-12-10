@@ -9,6 +9,8 @@
 3. **执行底层 — Vika（OVSA）**：已绑定的数字员工即 Vika 实例，任务经 VikingBot Gateway 的 Chat API 下发执行、执行事件回流，上下文由 OpenViking 承载；未绑定员工走平台内流转（见下「Vika 接入」一节）。
 4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**DeepEval 独立 PoC 已合入，尚未接入真实业务绩效结算**，结算是 QLExpress 公式引擎按可配置公式执行的。
 
+Node.js 迁移版提供独立的登录与个人空间入口。见 [Node.js 本地启动与测试](node-platform/README.md)。
+
 ## 开发流程
 
 本仓库遵循 OpenViking 仓库的贡献规范（见 CONTRIBUTING.md）：
@@ -73,6 +75,10 @@ dep.vika.bridge-token=<与桥接进程 DEP_BRIDGE_TOKEN 一致的至少32字符�
 | 拉会话记录（消息级对账回收） | `GET /bot/v1/sessions/{id}` |
 
 鉴权：Gateway 非本机监听时需配置 `bot.gateway.token`，本系统下发时以请求头 `X-Gateway-Token` 发送（对应配置项 `vika.api-key`）；同机 loopback 且 Gateway 未配 token 时可留空。
+
+> **执行隔离边界（Issue #64 / PR #67 Review 明确）**：平台的个人空间隔离只作用于平台数据（任务、员工、知识、绩效等按 `space_id` 隔离）。**legacy Vika 网关执行不具备空间隔离**：`vika.base-url` 与 `vika.api-key` 是全局共享配置，所有空间的任务都经同一个 Gateway 执行；员工的「Vika 实例标识」只是 chat 的 `user_id` 会话归属字段，不是独立 runtime、没有独立调度与数据隔离。因此 legacy 执行**仅限受控演示 / 单空间场景**，不得声称多个空间主人已拥有互相隔离的执行环境；平台数据隔离不等于执行隔离。执行面的隔离架构由 Issue #70 在 #57 设计框架下后续设计，本节口径在其落地前持续有效。
+
+> **存量数据归属迁移（Issue #64 / PR #67 第二轮 CR）**：旧共享库升级时按证据归属——任务按创建者、子数据跟随父任务、无创建者信息的表按种子指纹认定；**无证据确认归属的数据不归任何真实空间**，而是进入隔离空间（`space_id = 0`，对全部空间不可见、待人工认领）。迁移前自动备份数据库文件（`.pre-space-v2.bak`），全部归属更新在单个事务内执行，每行决定记入 `space_attribution_log` 清单（表/行/原归属/新归属/依据）。认领路径：核对清单确认归属后，由运维按行 `UPDATE ... SET space_id = <空间主人 id>` 并补记清单一行；本期不提供认领 UI。
 
 配置（`src/main/resources/vika.properties`）：
 

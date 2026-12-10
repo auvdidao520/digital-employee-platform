@@ -64,9 +64,11 @@ const envelope = {
   id: eventId,
   kind: isFollowup ? 'platform_task.followup' : 'platform_task.submitted',
   occurred_at: Date.now(),
+  ...(isFollowup && spec.boundFollowup===true ? { bound_followup:true } : {}),
   subject: { type: 'platform_task', id: String(spec.taskId) },
   actor: { id: spec.actorId || 'dep:space-owner', type: 'user' },
-  content: { title: spec.title || '', text: spec.text || '', attachments: [] },
+  content: { title: spec.title || '', text: spec.text || '', attachments: spec.attachment ? [spec.attachment] : [] },
+  ...(spec.attachment ? { message: { id: replyMessageId, type: 'file' } } : {}),
   reply_route: { action: 'message.reply', input: { message_id: replyMessageId } },
 };
 

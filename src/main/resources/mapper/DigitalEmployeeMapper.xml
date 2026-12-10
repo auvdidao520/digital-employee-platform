@@ -2,19 +2,24 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.DigitalEmployeeMapper">
-    <select id="findAll" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
-        FROM digital_employee ORDER BY id
+    <!-- 在册列表：空间过滤（Issue #64）之上叠加归档过滤（Issue #51 CR 修订），已归档员工不出现；
+         按 id 的查询不过滤 archived，历史视图（任务轨迹、绩效、知识来源、控制台）仍需解析归档员工身份，
+         跨空间与否由服务层按 space_id 校验 -->
+    <select id="findAllInSpace" resultType="DigitalEmployee">
+        SELECT id, space_id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time,
+               archived, archived_time
+        FROM digital_employee WHERE space_id = #{spaceId} AND archived = 0 ORDER BY id
     </select>
     <select id="findById" resultType="DigitalEmployee">
-        SELECT id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time
+        SELECT id, space_id, name, role_type, skills, status, base_model, vika_instance, total_tasks, avg_score, create_time,
+               archived, archived_time
         FROM digital_employee WHERE id = #{id}
     </select>
     <!-- total_tasks / avg_score 是派生统计（Issue #50）：insert/update 一律不写，
          新员工靠列默认值 0 起步，后续只允许 refreshStats 按任务与绩效记录重算 -->
     <insert id="insert" parameterType="DigitalEmployee" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO digital_employee (name, role_type, skills, status, base_model, vika_instance)
-        VALUES (#{name}, #{roleType}, #{skills}, #{status}, #{baseModel}, #{vikaInstance})
+        INSERT INTO digital_employee (space_id, name, role_type, skills, status, base_model, vika_instance)
+        VALUES (#{spaceId}, #{name}, #{roleType}, #{skills}, #{status}, #{baseModel}, #{vikaInstance})
     </insert>
     <update id="update" parameterType="DigitalEmployee">
         UPDATE digital_employee
@@ -28,31 +33,44 @@
         </set>
         WHERE id = #{id}
     </update>
-    <delete id="deleteById">
-        DELETE FROM digital_employee WHERE id = #{id}
-    </delete>
+    <!-- 归档（软删除）：员工行保留，快照/配置/绩效等历史审计证据不删（Issue #51 CR 修订，
+         回应 #40 的分配与配置历史审计要求）；不再提供物理删除入口 -->
+    <update id="archiveById">
+        UPDATE digital_employee SET archived = 1, archived_time = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND space_id = #{spaceId} AND archived = 0
+    </update>
     <select id="countAll" resultType="int">
-        SELECT COUNT(*) FROM digital_employee WHERE status != '停用'
+        SELECT COUNT(*) FROM digital_employee WHERE status != '停用' AND archived = 0
     </select>
-    <select id="avgOfAvgScore" resultType="java.lang.Double">
-        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE status != '停用'
+    <select id="countInSpace" resultType="int">
+        SELECT COUNT(*) FROM digital_employee WHERE space_id = #{spaceId} AND status != '停用' AND archived = 0
     </select>
+    <select id="avgOfAvgScoreInSpace" resultType="java.lang.Double">
+        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE space_id = #{spaceId} AND status != '停用' AND archived = 0
+    </select>
+    <!-- 进行中任务计数按员工所属空间对齐（Issue #64 复核清单 3）：任务空间与员工空间
+         在派单校验下恒一致，子查询再对齐一次防存量跨空间关联污染守卫口径 -->
     <select id="countActiveTasks" resultType="int">
         SELECT COUNT(*) FROM task
-        WHERE assignee_id = #{employeeId} AND status IN ('待接单', '执行中', '待审核')
+        WHERE assignee_id = #{employeeId}
+          AND space_id = (SELECT space_id FROM digital_employee WHERE id = #{employeeId})
+          AND status IN ('待接单', '执行中', '待审核')
     </select>
     <select id="countActiveTasksExcluding" resultType="int">
         SELECT COUNT(*) FROM task
-        WHERE assignee_id = #{employeeId} AND status IN ('待接单', '执行中', '待审核')
+        WHERE assignee_id = #{employeeId}
+          AND space_id = (SELECT space_id FROM digital_employee WHERE id = #{employeeId})
+          AND status IN ('待接单', '执行中', '待审核')
         <if test="excludeTaskId != null">AND id != #{excludeTaskId}</if>
     </select>
     <!-- SQLite 不支持 UPDATE 别名.SET 写法，相关子查询改用表名限定（MySQL 同样兼容，语义不变） -->
     <update id="refreshStats">
         UPDATE digital_employee
         SET total_tasks = (SELECT COUNT(*) FROM task t
-                           WHERE t.assignee_id = digital_employee.id AND t.status = '已完成'),
+                           WHERE t.assignee_id = digital_employee.id AND t.space_id = digital_employee.space_id
+                             AND t.status = '已完成'),
             avg_score = (SELECT ROUND(AVG(pr.total_score), 1) FROM performance_record pr
-                         WHERE pr.employee_id = digital_employee.id)
+                         WHERE pr.employee_id = digital_employee.id AND pr.space_id = digital_employee.space_id)
         WHERE id = #{employeeId}
     </update>
 </mapper>

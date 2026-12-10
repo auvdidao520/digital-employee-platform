@@ -97,19 +97,22 @@
       toggle.title = label;
     }
 
-    setCollapsed(!desktop.matches || preference === "true");
-    toggle.addEventListener("click", function () {
-      var collapsed = !sidebar.classList.contains("is-collapsed");
+    function setUserCollapsed(collapsed) {
       setCollapsed(collapsed);
       if (desktop.matches) {
         preference = String(collapsed);
         try { localStorage.setItem("dep.navCollapsed", preference); } catch (e) { /* 当前页面已生效 */ }
       }
+    }
+
+    setCollapsed(!desktop.matches || preference === "true");
+    toggle.addEventListener("click", function () {
+      setUserCollapsed(!sidebar.classList.contains("is-collapsed"));
     });
     desktop.addEventListener("change", function () { setCollapsed(!desktop.matches || preference === "true"); });
     sidebar.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && !sidebar.classList.contains("is-collapsed")) {
-        setCollapsed(true);
+        setUserCollapsed(true);
         toggle.focus();
       }
     });

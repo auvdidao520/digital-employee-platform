@@ -42,12 +42,14 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { correlate } from './correlate.mjs';
+import { verifiedAttachment, workOrderKeyPattern } from './text-attachment.mjs';
 
 const PROTOCOL_VERSION = '0.2';
 const CONNECTOR_VERSION = 'dep-poc/0.1.0';
 
 const rawConfig = JSON.parse(process.env.PERSONAL_AGENT_CONNECTOR_CONFIG ?? '{}');
 const NAME = process.env.DEP_CONNECTOR_NAME || rawConfig.instance || rawConfig.channel || 'dep';
+import { nativePolicyReady, isFollowupEnvelope, routeGuardMatchesEnvelope } from "./bound-followup-policy.mjs";
 const STATE_DIR = process.env.DEP_STATE_DIR
   || (rawConfig.dataDir ? path.join(rawConfig.dataDir, 'dep-state') : path.resolve('.dep-state'));
 const POLL_MS = Number(process.env.DEP_POLL_MS || 200);
@@ -204,7 +206,13 @@ function mergeQueue() {
 let started = false;
 let paused = false;
 function emitRecord(rec) {
-  write(rec.envelope);
+  if (isFollowupEnvelope(rec.envelope.id)) {
+    const ready=nativePolicyReady(STATE_DIR);
+    if ((rec.envelope.bound_followup===true || ready) &&
+        (!ready || !routeGuardMatchesEnvelope(STATE_DIR,rec.envelope))) return;
+  }
+  const {bound_followup,...wire}=rec.envelope;
+  write(wire);
   const now = Date.now();
   rec.emittedAt = rec.emittedAt ?? now;
   rec.lastEmittedAt = now;
@@ -394,7 +402,7 @@ function manifest() {
       'message.reply': { content: ['markdown'], idempotent: true },
       'message.send': { content: ['markdown'], idempotent: true },
     },
-    queries: [],
+    queries: ['message.media'],
     auth_schema: { type: 'object', additionalProperties: false },
     config_schema: { type: 'object', additionalProperties: false },
   };
@@ -443,6 +451,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         setImmediate(() => process.exit(0));
         break;
       case 'action': {
+        if (request.payload?.name === 'message.media') {
+          const { message_id: messageId, key: requestedId } = request.payload.input ?? {};
+          const key = typeof messageId === 'string' && messageId.endsWith(':a1') ? messageId.slice(0, -3) : '';
+          const envelope = workOrderKeyPattern.test(key) && state.events['dep-task-' + key + '-a1']?.envelope;
+          const ref = envelope?.message?.id === messageId && envelope.content.attachments?.[0];
+          if (!ref || (requestedId !== undefined && requestedId !== ref.id)) {
+            write(resultFrame(request.id, {}, 'Attachment unavailable'));
+          } else {
+            write(resultFrame(request.id, { media: [verifiedAttachment(STATE_DIR, key, ref)] }));
+          }
+          break;
+        }
         const outcome = handleAction(request);
         write(outcome.error
           ? resultFrame(request.id, {}, outcome.error)

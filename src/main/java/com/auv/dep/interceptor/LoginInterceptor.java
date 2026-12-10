@@ -26,6 +26,9 @@ public class LoginInterceptor implements HandlerInterceptor {
     /** session 中保存登录时 pwd_version 快照的属性名 */
     public static final String PWD_VERSION_ATTR = "loginPwdVersion";
 
+    // The internal handoff uses the freshly validated owner only, not the login snapshot.
+    public static final String VERIFIED_OWNER_SUBJECT_ATTR = LoginInterceptor.class.getName() + ".verifiedOwnerSubject";
+
     private SysUserMapper sysUserMapper;
 
     public void setSysUserMapper(SysUserMapper sysUserMapper) {
@@ -64,6 +67,9 @@ public class LoginInterceptor implements HandlerInterceptor {
             }
             response.sendRedirect(request.getContextPath() + "/change-password");
             return false;
+        }
+        if (SysUser.TYPE_OWNER.equals(fresh.getAccountType()) && SysUser.STATUS_ENABLED.equals(fresh.getStatus())) {
+            request.setAttribute(VERIFIED_OWNER_SUBJECT_ATTR, fresh.getId());
         }
         return true;
     }

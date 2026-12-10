@@ -3,14 +3,14 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.AgentConfigMapper">
     <select id="findByEmployeeId" resultType="AgentConfig">
-        SELECT id, employee_id, system_prompt, tools, memory_enabled, temperature,
+        SELECT id, space_id, employee_id, system_prompt, tools, memory_enabled, temperature,
                max_tokens, concurrency_limit, daily_task_limit, update_time
         FROM agent_config WHERE employee_id = #{employeeId}
     </select>
     <insert id="insert" parameterType="AgentConfig" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO agent_config (employee_id, system_prompt, tools, memory_enabled, temperature,
+        INSERT INTO agent_config (space_id, employee_id, system_prompt, tools, memory_enabled, temperature,
                                   max_tokens, concurrency_limit, daily_task_limit)
-        VALUES (#{employeeId}, #{systemPrompt}, #{tools}, #{memoryEnabled}, #{temperature},
+        VALUES (#{spaceId}, #{employeeId}, #{systemPrompt}, #{tools}, #{memoryEnabled}, #{temperature},
                 #{maxTokens}, #{concurrencyLimit}, #{dailyTaskLimit})
     </insert>
     <update id="update" parameterType="AgentConfig">
@@ -21,7 +21,4 @@
             update_time = CURRENT_TIMESTAMP
         WHERE employee_id = #{employeeId}
     </update>
-    <delete id="deleteByEmployeeId">
-        DELETE FROM agent_config WHERE employee_id = #{employeeId}
-    </delete>
 </mapper>

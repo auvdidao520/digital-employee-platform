@@ -1,0 +1,299 @@
+// Real Java servlet login + real Node upload/download. Only fresh loopback
+// services and temporary databases are allowed; this tool takes no service URL.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { createOriginalAppSessionVerifier } from "../node-platform/src/original-app-session.mjs";
+import { passwordRecord } from "../node-platform/src/auth.js";
+import { openStore } from "../node-platform/src/store.js";
+
+const chatBrowserMode = process.argv.length === 5 && process.argv[4] === "--chat-browser";
+if (process.argv.length !== 4 && !chatBrowserMode) {
+  throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR [--chat-browser]");
+}
+const [tomcat, war] = process.argv.slice(2, 4).map(path => resolve(path));
+const contextPath = "/dep-ident-" + randomBytes(6).toString("hex");
+const token = randomBytes(32).toString("base64url");
+async function reservePort() {
+  const lease = createServer();
+  await once(lease.listen(0, "127.0.0.1"), "listening");
+  const port = lease.address().port;
+  await new Promise((resolve, reject) => lease.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+const port = await reservePort();
+const base = await mkdtemp(join(await realpath(tmpdir()), "dep-original-session-real-"));
+const origin = "http://127.0.0.1:" + port + contextPath;
+const endpoint = "/api/internal/original-app/session";
+const uploadEntrypoint = fileURLToPath(new URL("../node-platform/src/start-original-upload.mjs", import.meta.url));
+let java, store, uploadProcess, output = "";
+const options = { redirect: "manual" };
+
+function launch(command, args, options) {
+  const child = spawn(command, args, options);
+  const run = { child, error: null, closed: null };
+  // Spawn failures still emit close. Track it without a rejecting error race
+  // so both processes and the temporary SQLite files can always be cleaned up.
+  child.on("error", error => { run.error ??= error; });
+  run.closed = new Promise(resolve => child.once("close", (code, signal) => resolve([code, signal])));
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on("data", chunk => { output = (output + String(chunk)).slice(-20000); });
+  }
+  return run;
+}
+
+function isRunning(run) {
+  return !run.error && run.child.exitCode === null && run.child.signalCode === null;
+}
+
+async function stopProcess(run) {
+  if (!run) return;
+  const { child } = run;
+  if (!child.pid || !isRunning(run)) return run.closed;
+  child.kill("SIGTERM");
+  const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  try { return await run.closed; } finally { clearTimeout(killer); }
+}
+
+async function waitReady(run, timeout, probe, label) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until && isRunning(run)) {
+    try {
+      if (await probe() && isRunning(run)) return;
+    } catch { /* The isolated process is still starting. */ }
+    if (isRunning(run)) await delay(100);
+  }
+  throw new Error(label + " never became ready", { cause: run.error ?? undefined });
+}
+
+try {
+  for (const path of ["conf", "logs", "temp", "webapps", "work", "home"]) await mkdir(join(base, path));
+  for (const name of ["catalina.properties", "context.xml", "web.xml", "logging.properties"]) {
+    await cp(join(tomcat, "conf", name), join(base, "conf", name));
+  }
+  await writeFile(join(base, "conf", "server.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<Server port="-1">
+ <Service name="Catalina">
+  <Connector address="127.0.0.1" port="${port}" protocol="HTTP/1.1"/>
+  <Engine name="Catalina" defaultHost="localhost">
+   <Host name="localhost" appBase="webapps" unpackWARs="true" autoDeploy="false" deployOnStartup="true"/>
+  </Engine>
+ </Service>
+</Server>`);
+  const javaDb = join(base, "java.sqlite");
+  await writeFile(join(base, "conf", "dep-vika.properties"), `jdbc.url=jdbc:sqlite:${javaDb}
+vika.enabled=false
+dep.vika.bridge-url=
+dep.vika.bridge-token=
+dep.vika.username=${chatBrowserMode ? "admin" : ""}
+`);
+  await cp(war, join(base, "webapps", contextPath.slice(1) + ".war"));
+  java = launch(join(tomcat, "bin", "catalina.sh"), ["run"], {
+    cwd: base,
+    env: {
+      PATH: process.env.PATH,
+      ...(process.env.JAVA_HOME && { JAVA_HOME: process.env.JAVA_HOME }),
+      HOME: join(base, "home"),
+      CATALINA_HOME: tomcat,
+      CATALINA_BASE: base,
+      DEP_ORIGINAL_SESSION_PEER_TOKEN: token
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  await waitReady(java, 45_000, async () => {
+    const response = await fetch(origin + "/login", { ...options, signal: AbortSignal.timeout(1500) });
+    await response.arrayBuffer();
+    return response.ok;
+  }, "isolated Java app");
+
+  if (chatBrowserMode) {
+    const { verifyOriginalChat } = await import("./dep-original-chat-browser.mjs");
+    await verifyOriginalChat(origin, javaDb);
+  } else {
+    await verifyOriginalUpload(javaDb);
+  }
+} catch (error) {
+  console.error(output);
+  throw error;
+} finally {
+  try {
+    await stopProcess(uploadProcess);
+  } finally {
+    try {
+      await stopProcess(java);
+    } finally {
+      try { store?.close(); }
+      finally { await rm(base, { recursive: true, force: true }); }
+    }
+  }
+}
+
+async function verifyOriginalUpload(javaDb) {
+  async function login(username) {
+    const response = await fetch(origin + "/login", {
+      ...options, method: "POST", body: new URLSearchParams({ username, password: "123456" })
+    });
+    assert.equal(response.status, 302);
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith("JSESSIONID="))?.split(";")[0];
+    assert.match(cookie, /^JSESSIONID=[A-Za-z0-9_.-]+$/);
+    return cookie;
+  }
+  const ownerA = await login("admin"), ownerB = await login("viewer"), ops = await login("opsadmin");
+  assert.notEqual(ownerA, ownerB);
+  assert.equal((await fetch(origin + endpoint, { ...options, headers: { Cookie: ownerA } })).status, 404);
+  assert.equal((await fetch(origin + endpoint, {
+    ...options, headers: { Cookie: ownerA, Authorization: "Bearer " + randomBytes(32).toString("base64url") }
+  })).status, 404);
+  const authorized = await fetch(origin + endpoint, {
+    ...options, headers: { Cookie: ownerA, Authorization: "Bearer " + token }
+  });
+  assert.equal(authorized.status, 200);
+  assert.equal(authorized.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await authorized.json(), { code: 0, msg: "success", data: { subject: 1 } });
+  const opsResponse = await fetch(origin + endpoint, {
+    ...options, headers: { Cookie: ops, Authorization: "Bearer " + token }
+  });
+  assert.equal(opsResponse.status, 403);
+
+  const ownerDbPath = join(base, "node.sqlite");
+  store = openStore(ownerDbPath);
+  // Node records are ownership identifiers only. Neither user ever logs into
+  // Node; names deliberately differ and numbers are paired in reverse order.
+  for (const name of ["internal.owner-b", "internal.owner-a"]) {
+    assert.ok(store.createAccount(name, name, await passwordRecord(randomBytes(32).toString("base64url"))));
+  }
+  const internalA = { ...store.ownerPrincipalForAccount(2) };
+  const internalB = { ...store.ownerPrincipalForAccount(1) };
+  assert.notEqual(internalA.spaceId, internalB.spaceId);
+  const config = {
+    javaPort: port, contextPath, token, readCurrentOwner: store.ownerPrincipalForAccount,
+    pairs: [{ legacySubject: 1, ...internalA }, { legacySubject: 2, ...internalB }]
+  };
+  const verify = createOriginalAppSessionVerifier(config);
+  assert.deepEqual(await verify(ownerA + "; unrelated=ignored"), internalA);
+  assert.deepEqual(await verify(ownerB), internalB);
+  assert.equal(await verify(ops), null);
+  assert.equal(await verify("dep_node_session_1=" + randomBytes(32).toString("base64url")), null);
+  assert.equal(await verify(ownerA + "; " + ownerB), null);
+  assert.equal(await verify(ownerA.replace("=", " =")), null);
+  assert.equal(await verify(undefined), null);
+  assert.equal(await createOriginalAppSessionVerifier({
+    ...config, pairs: [{ legacySubject: 1, ...internalA }]
+  })(ownerB), null);
+  assert.equal(await createOriginalAppSessionVerifier({
+    ...config, pairs: [{ legacySubject: 1, accountId: internalA.accountId, spaceId: internalB.spaceId }]
+  })(ownerA), null);
+
+  const uploads = join(base, "uploads.sqlite");
+  const uploadOrigin = new URL(origin).origin;
+  await chmod(ownerDbPath, 0o600);
+  const uploadConfigPath = join(base, "upload.json");
+  let uploadBase;
+  async function startUpload() {
+    let uploadPort;
+    do { uploadPort = await reservePort(); } while (uploadPort === port);
+    uploadBase = "http://127.0.0.1:" + uploadPort + "/api/attachments";
+    await writeFile(uploadConfigPath, JSON.stringify({
+      javaPort: port, contextPath, token, pairs: config.pairs, port: uploadPort,
+      ownerDb: ownerDbPath, uploadDb: uploads, uploadOrigin
+    }), { mode: 0o600 });
+    uploadProcess = launch(process.execPath, [uploadEntrypoint, uploadConfigPath], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    await waitReady(uploadProcess, 8_000, async () => {
+      const probe = await fetch(uploadBase + "/00000000-0000-0000-0000-000000000000", {
+        ...options, signal: AbortSignal.timeout(1000)
+      });
+      const body = await probe.json();
+      return probe.status === 401 && body.error === "sign-in-required";
+    }, "standalone Node upload service");
+  }
+  function numberOfUploads() {
+    const database = new DatabaseSync(uploads, { readOnly: true });
+    try { return database.prepare("SELECT count(*) AS count FROM original_uploads").get().count; }
+    finally { database.close(); }
+  }
+  function upload(cookie, name, bytes, requestOrigin = uploadOrigin) {
+    const form = new FormData();
+    form.append("file", new File([bytes], name, { type: "application/octet-stream" }));
+    const headers = { Origin: requestOrigin };
+    if (cookie) headers.Cookie = cookie;
+    return fetch(uploadBase, { ...options, method: "POST", body: form, headers, signal: AbortSignal.timeout(8000) });
+  }
+  function download(cookie, id) {
+    return fetch(uploadBase + "/" + id, {
+      ...options, headers: { Cookie: cookie }, signal: AbortSignal.timeout(8000)
+    });
+  }
+  async function verifyBytes(cookie, saved, bytes) {
+    const result = await download(cookie, saved.id);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("Content-Type"), "application/octet-stream");
+    assert.equal(result.headers.get("Cache-Control"), "no-store");
+    assert.match(result.headers.get("Content-Disposition"), /^attachment; filename\*=UTF-8''/);
+    assert.equal(decodeURIComponent(result.headers.get("Content-Disposition").split("''")[1]), saved.name);
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+  }
+  await startUpload();
+  const maxBytes = 5 * 1024 * 1024;
+  const bytesA = Buffer.concat([Buffer.from([0, 255, 13, 10]), randomBytes(maxBytes - 4)]);
+  const bytesB = randomBytes(1240);
+  assert.equal((await upload(null, "无人登录.bin", bytesA)).status, 401);
+  assert.equal((await upload(ownerA, "不信任来源.bin", bytesA, "http://127.0.0.1:1")).status, 403);
+  assert.equal((await upload(ops, "运营不可上传.bin", bytesA)).status, 401);
+  assert.equal((await upload(ownerA, "超限.bin", Buffer.alloc(maxBytes + 1))).status, 413);
+  const responseA = await upload(ownerA, "账号甲-资料.bin", bytesA);
+  assert.equal(responseA.status, 201);
+  const savedA = await responseA.json();
+  assert.equal(savedA.name, "账号甲-资料.bin");
+  assert.equal(savedA.size, bytesA.length);
+  const responseB = await upload(ownerB, "账号乙-资料.bin", bytesB);
+  assert.equal(responseB.status, 201);
+  const savedB = await responseB.json();
+  assert.equal(savedB.name, "账号乙-资料.bin");
+  assert.equal(savedB.size, bytesB.length);
+  assert.notEqual(savedA.id, savedB.id);
+  await verifyBytes(ownerA, savedA, bytesA);
+  await verifyBytes(ownerB, savedB, bytesB);
+  assert.equal((await download(ownerB, savedA.id)).status, 404);
+  assert.equal((await download(ownerA, savedB.id)).status, 404);
+  assert.equal(numberOfUploads(), 2);
+
+  // Restart just the Node server/store; reuse the actual Java login session.
+  assert.deepEqual(await stopProcess(uploadProcess), [0, null], "Node process should stop cleanly");
+  await startUpload();
+  await verifyBytes(ownerA, savedA, bytesA);
+  await verifyBytes(ownerB, savedB, bytesB);
+
+  assert.equal((await fetch(origin + "/logout", { ...options, headers: { Cookie: ownerA } })).status, 302);
+  assert.equal(await verify(ownerA), null);
+  assert.equal((await download(ownerA, savedA.id)).status, 401);
+  assert.equal((await upload(ownerA, "已退出不能上传.bin", bytesA)).status, 401);
+  assert.deepEqual(await verify(ownerB), internalB);
+  await verifyBytes(ownerB, savedB, bytesB);
+  const temporaryJava = new DatabaseSync(javaDb);
+  try {
+    const accountType = temporaryJava.prepare("UPDATE sys_user SET account_type = ? WHERE id = ?");
+    accountType.run("OPS_ADMIN", 2);
+    assert.equal(await verify(ownerB), null);
+    accountType.run("OWNER", 2);
+    assert.deepEqual(await verify(ownerB), internalB);
+    temporaryJava.prepare("UPDATE sys_user SET status = ?, pwd_version = pwd_version + 1 WHERE id = ?").run("停用", 2);
+  } finally {
+    temporaryJava.close();
+  }
+  assert.equal(await verify(ownerB), null);
+  assert.equal((await download(ownerB, savedB.id)).status, 401);
+  assert.equal(numberOfUploads(), 2);
+  console.log("Real Java login → standalone Node entrypoint (isolated): A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
+  console.log("Real Java→Node identity: two Java owners, separate private Node ownership, peer secret, no secondary login, ops/unpaired/duplicate rejected, logout and live revocation verified.");
+}

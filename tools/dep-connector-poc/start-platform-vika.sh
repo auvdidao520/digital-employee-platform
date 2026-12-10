@@ -8,7 +8,13 @@ if [ ! -f /app/.dep-installed ]; then
   touch /app/.dep-installed
 fi
 
-node /app/packages/daemon/src/main.mjs &
+if [ "${DEP_ENABLE_BOUND_FOLLOWUPS:-0}" = "1" ] || [ "${DEP_ENABLE_BOUND_STOP:-0}" = "1" ]; then
+  export DEP_PINNED_TASK_MANAGER=/app/packages/daemon/src/tasks.mjs
+  export DEP_STATE_DIR="${DEP_RUNTIME_DATA:-/runtime/data}/dep-state"
+  node --import /dep-tools/bound-followup-preload.mjs /app/packages/daemon/src/main.mjs &
+else
+  node /app/packages/daemon/src/main.mjs &
+fi
 daemon_pid=$!
 bridge_pid=
 cleanup() {

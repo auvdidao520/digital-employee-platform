@@ -125,7 +125,10 @@ public class VikaNativeWorkOrderService {
                     || !java.util.Objects.equals(old.get("request_skill"), draft.getRequiredSkill())
                     || chat != (old.get("chat_request_id") != null))
                 throw new TaskInputException("请求标识已被不同工单使用");
-            return tasks.detail(((Number)old.get("platform_task_id")).intValue()).getTask();
+            com.auv.dep.vo.TaskDetailVO existing =
+                    tasks.detail(userId, ((Number)old.get("platform_task_id")).intValue());
+            if (existing == null) throw new TaskInputException("工单不存在");
+            return existing.getTask();
         }
         String binding = readyBinding();
         Task task = tasks.create(draft, userId);
@@ -262,8 +265,9 @@ public class VikaNativeWorkOrderService {
                     stage,finished?1:0,observation,item.id,item.stage,item.binding);
             if (updated != 1) return null;
             db.update("UPDATE task SET status=? WHERE id=?",taskStatus,item.id);
-            db.update("INSERT INTO task_step(task_id,content,source) VALUES (?,?,?)",item.id,
-                    message.length()>500?message.substring(0,500):message,"Vika 原生观测");
+            db.update("INSERT INTO task_step(task_id,content,source,space_id)"
+                            + " SELECT id,?,?,space_id FROM task WHERE id=?",
+                    message.length()>500?message.substring(0,500):message,"Vika 原生观测",item.id);
             if (item.chatRequestId!=null) db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
                     heading(item.id)+message,item.chatRequestId);
             return null;
@@ -360,8 +364,9 @@ public class VikaNativeWorkOrderService {
             if (changed!=1) throw new TaskStateException("证据已变化，请刷新");
             if (db.update("UPDATE task SET status='待审核',deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
                     output,id,owner)!=1) throw new TaskStateException("工单状态已变化");
-            db.update("INSERT INTO task_step(task_id,content,source) VALUES (?,?,?)",id,
-                    "空间主人已人工核实选定回传与原生工单结束情况；待业务审核。","人工核对");
+            db.update("INSERT INTO task_step(task_id,content,source,space_id)"
+                            + " SELECT id,?,?,space_id FROM task WHERE id=?",
+                    "空间主人已人工核实选定回传与原生工单结束情况；待业务审核。","人工核对",id);
             db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
                     heading(id)+"成果经人工核对，等待业务审核。\n\n"+output,row.get("chat_request_id"));
             return null;
