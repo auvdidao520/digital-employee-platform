@@ -135,6 +135,22 @@ public class ScheduleSmokeTest {
         }
     }
 
+
+    @Test
+    public void editingAPausedScheduleDoesNotEnableIt() {
+        ScheduledTask saved = scheduleService.create(1, base("保持停用-测试"));
+        try {
+            scheduleService.toggle(1, saved.getId(), false);
+            ScheduledTask changed = base("停用后改名");
+            changed.setId(saved.getId());
+            assertEquals("PUT without enabled must preserve the last confirmed state",
+                    Integer.valueOf(0), scheduleService.update(1, changed).getEnabled());
+            assertEquals(Integer.valueOf(0), scheduleService.get(1, saved.getId()).getEnabled());
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
     @Test
     public void disabledScheduleDoesNotFire() {
         ScheduledTask saved = scheduleService.create(1, base("停用不触发-测试"));
