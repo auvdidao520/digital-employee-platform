@@ -218,17 +218,25 @@ public class OpsServiceImpl implements OpsService {
         }
         data.put("dbStatus", dbStatus);
         data.put("vikaSyncEnabled", vikaProperties.isEnabled());
+        // 执行记录单独降级：日志读取失败只标记不可用，不得吞掉已确认的应用/数据库诊断（Issue #345）
         List<Map<String, Object>> runs = new ArrayList<>();
-        for (JobRunLog r : jobRunLogMapper.findRecent(10)) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("jobName", r.getJobName());
-            item.put("result", r.getResult());
-            item.put("summary", r.getSummary());
-            item.put("runTime", r.getCreateTime() == null ? null
-                    : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(r.getCreateTime()));
-            runs.add(item);
+        boolean jobRunsAvailable = true;
+        try {
+            for (JobRunLog r : jobRunLogMapper.findRecent(10)) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("jobName", r.getJobName());
+                item.put("result", r.getResult());
+                item.put("summary", r.getSummary());
+                item.put("runTime", r.getCreateTime() == null ? null
+                        : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(r.getCreateTime()));
+                runs.add(item);
+            }
+        } catch (Exception e) {
+            jobRunsAvailable = false;
+            runs.clear();
         }
         data.put("jobRuns", runs);
+        data.put("jobRunsAvailable", jobRunsAvailable);
         return data;
     }
 
