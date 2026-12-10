@@ -123,7 +123,7 @@ async function pick(id, { showLoading = true } = {}) {
       series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
         data: [{ name: d.employee.name, value: [p.qualityScore, p.efficiencyScore, p.businessScore, p.complianceScore, p.costScore] }] }] });
     safeChart(document.getElementById("chartTrend"), { animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
-      yAxis: { type: "value", min: 60, max: 100 },
+      yAxis: { type: "value", min: 0, max: 100 },
       series: [{ type: "line", smooth: true, color: "#0071e3", name: d.employee.name, data: d.trend }] });
 
   } catch (_) {
