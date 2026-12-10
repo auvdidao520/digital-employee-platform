@@ -1,0 +1,150 @@
+import { buildChatTurn } from './chat-turn.mjs';
+import { queueChatTurn } from './chat-queue.mjs';
+import { NativeReplyUnavailable, readVikaChatReplies } from './chat-reply-native.mjs';
+
+export const LEADER_CHAT_PATH = '/api/chat/leader';
+const MAX_BYTES = 24 * 1024;
+const DEFAULT_REPLY_WAIT_MS = 2 * 60_000;
+const DEFAULT_LATE_POLL_MS = 5 * 60_000;
+const WAIT_NOTICE = '系统提示：暂未收到数字领导的回复，可以继续发送。也可以稍后刷新查看回复。';
+const OFFLINE_NOTICE = '系统提示：暂时无法查询数字领导的回复。消息已保留，可继续发送，稍后刷新查看。';
+const ownerOk = o => Number.isSafeInteger(o?.accountId) && o.accountId>0 &&
+  Number.isSafeInteger(o?.spaceId) && o.spaceId>0;
+const sameOwner = (o,n) => ownerOk(n) && o.accountId===n.accountId && o.spaceId===n.spaceId;
+export class ClientError extends Error {
+  constructor(status,message){super(message);this.status=status;}
+}
+export function chatTurnStore(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS original_chat_turns ('+
+    'seq INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER NOT NULL, account_id INTEGER NOT NULL, '+
+    'turn_id TEXT NOT NULL, text TEXT NOT NULL, received_at INTEGER NOT NULL, '+
+    'UNIQUE (space_id,account_id,turn_id))');
+  db.exec('CREATE TABLE IF NOT EXISTS original_chat_verified_replies ('+
+    'space_id INTEGER NOT NULL, account_id INTEGER NOT NULL, turn_id TEXT NOT NULL, '+
+    'event_id TEXT NOT NULL, reply_id TEXT NOT NULL, markdown TEXT NOT NULL, '+
+    'PRIMARY KEY(space_id,account_id,turn_id,event_id), '+
+    'FOREIGN KEY(space_id,account_id,turn_id) REFERENCES original_chat_turns (space_id,account_id,turn_id) ON DELETE CASCADE) STRICT');
+  const cached=db.prepare('SELECT reply_id AS replyId,markdown FROM original_chat_verified_replies WHERE space_id=? AND account_id=? AND turn_id=? AND event_id=?');
+  const save=db.prepare(
+    'INSERT INTO original_chat_verified_replies(space_id,account_id,turn_id,event_id,reply_id,markdown) VALUES(?,?,?,?,?,?) '+
+    'ON CONFLICT(space_id,account_id,turn_id,event_id) DO UPDATE SET reply_id=excluded.reply_id,markdown=excluded.markdown '+
+    'WHERE reply_id<>excluded.reply_id OR markdown<>excluded.markdown');
+  const forget=db.prepare('DELETE FROM original_chat_verified_replies WHERE space_id=? AND account_id=? AND turn_id=? AND event_id=?');
+  const receiptKey=(owner,turn,scope)=>[owner.spaceId,owner.accountId,turn.turnId,scope.eventId];
+  const insert=db.prepare('INSERT OR IGNORE INTO original_chat_turns (space_id,account_id,turn_id,text,received_at) VALUES (?,?,?,?,?)');
+  const one=db.prepare('SELECT turn_id AS turnId,text,received_at AS receivedAt FROM original_chat_turns WHERE space_id=? AND account_id=? AND turn_id=?');
+  const list=db.prepare('SELECT turn_id AS turnId,text,received_at AS receivedAt FROM original_chat_turns WHERE space_id=? AND account_id=? ORDER BY seq');
+  return {
+    remember(owner,turn) {
+      insert.run(owner.spaceId,owner.accountId,turn.turnId,turn.text,turn.receivedAt);
+      const saved=one.get(owner.spaceId,owner.accountId,turn.turnId);
+      if(saved?.text!==turn.text)throw new ClientError(409,'该请求编号已用于另一条消息');
+      return saved;
+    },
+    list(owner){return list.all(owner.spaceId,owner.accountId);},
+    savedReply(owner,turn,scope){return cached.get(...receiptKey(owner,turn,scope))??null;},
+    syncVerifiedReplies(owner,turns,scopes,replies){
+      for(const [index,turn] of turns.entries()){
+        const key=receiptKey(owner,turn,scopes[index]);
+        const reply=replies?.[index];
+        if(reply)save.run(...key,reply.replyId,reply.markdown);
+        else forget.run(...key);
+      }
+    },
+  };
+}
+function bind(instance,owner) {
+  return {instance,tenantId:String(owner.spaceId),accountId:String(owner.accountId),conversationId:'leader-home'};
+}
+async function parseTurn(req) {
+  const type=req.headers['content-type'];
+  if(typeof type!=='string'||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(type)){
+    throw new ClientError(415,'需要 JSON 请求');
+  }
+  if(Number(req.headers['content-length'])>MAX_BYTES)throw new ClientError(413,'消息请求太大');
+  let n=0; const chunks=[];
+  for await(const chunk of req){
+    n+=chunk.length;if(n>MAX_BYTES)throw new ClientError(413,'消息请求太大');
+    chunks.push(chunk);
+  }
+  let x;try{x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{throw new ClientError(400,'消息格式无效');}
+  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==2||
+      !Object.hasOwn(x,'text')||!Object.hasOwn(x,'requestId')||
+      typeof x.requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(x.requestId)||
+      typeof x.text!=='string'||!x.text.trim()||x.text.length>4000)throw new ClientError(400,'消息文本或请求编号不合法');
+  return {turnId:x.requestId,text:x.text.trim()};
+}
+
+// The reverse proxy would forward only the two exact conversation operations.
+// Work orders are kept on the existing Java routes and are never queued here.
+// verifySession is the existing original Java / Node account pairing verifier.
+// legacyHistory remains on the Java server and uses the same Java session.
+export function createOriginalChatHandler({verifySession,legacyHistory,expectedOrigin,instance,stateDir,nativeDb,store,
+  routePath=LEADER_CHAT_PATH,ready=async()=>true,now=Date.now,replyWaitMs=DEFAULT_REPLY_WAIT_MS,latePollMs=DEFAULT_LATE_POLL_MS}) {
+  if(typeof verifySession!=='function'||typeof legacyHistory!=='function'||
+     !URL.canParse(expectedOrigin)||new URL(expectedOrigin).origin!==expectedOrigin||
+     !/^https?:/.test(expectedOrigin)||!store||typeof now!=='function'||typeof ready!=='function'||
+     !Number.isSafeInteger(replyWaitMs)||replyWaitMs<=0||!Number.isSafeInteger(latePollMs)||latePollMs<0||
+     !Number.isSafeInteger(replyWaitMs+latePollMs))throw new TypeError('Invalid original chat service configuration');
+  return async(req,res)=>{
+    const json=(status,data)=>res.writeHead(status,{
+      'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+      ...(status===413?{Connection:'close'}:{})
+    }).end(JSON.stringify(data));
+    const ok=(data)=>json(200,{code:0,msg:'success',data});
+    try{
+      if(req.url!==routePath||!['GET','POST'].includes(req.method))return json(404,{code:404,data:null,msg:'找不到请求'});
+      if(req.method==='POST'&&req.headers.origin!==expectedOrigin)return json(403,{code:403,data:null,msg:'来源验证失败'});
+      const owner=await verifySession(req.headers.cookie);
+      if(!ownerOk(owner))return json(401,{code:401,data:null,msg:'请先登录'});
+      const binding=bind(instance,owner);
+      if(req.method==='POST'){
+        const input=await parseTurn(req);
+        if(!Array.isArray(await legacyHistory(owner,req.headers.cookie)))throw new Error("Legacy leader access unavailable");
+        if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
+        if(!await ready())throw new ClientError(503,'Vika is offline; no message was accepted.');
+        // Run the wire validation before storing, then reuse persisted time/body on retries.
+        const request={...input,receivedAt:now()};
+        buildChatTurn(binding,request);
+        const turn=store.remember(owner,request);
+        await queueChatTurn(stateDir,binding,turn);
+        return ok('消息已登记，等待回复。');
+      }
+      const history=await legacyHistory(owner,req.headers.cookie);
+      if(!Array.isArray(history))throw new Error('Legacy history unavailable');
+      if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
+      const readAt=now();
+      const turns=store.list(owner);
+      const scopes=turns.map(turn=>buildChatTurn(binding,turn).scope);
+      let replies, unavailable=false;
+      try {
+        replies=readVikaChatReplies(nativeDb,scopes);
+      } catch(error) {
+        if(!(error instanceof NativeReplyUnavailable)){
+          // A later outage must not restore an answer from an invalid source.
+          store.syncVerifiedReplies(owner,turns,scopes,null);
+          throw error;
+        }
+        unavailable=true;
+      }
+      if(!unavailable)store.syncVerifiedReplies(owner,turns,scopes,replies);
+      const ordinary=turns.map((turn,index)=>{
+        const reply=unavailable?store.savedReply(owner,turn,scopes[index]):replies[index];
+        const age=readAt-turn.receivedAt;
+        const timedOut=!reply&&age>=replyWaitMs;
+        // A UI deadline is not a cancellation. A later genuine receipt wins,
+        // even after fast polling stops and the user reopens the conversation.
+        const status=reply?'complete':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
+        const notice=status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
+        return {user:turn.text,assistant:reply?.markdown??notice,status,
+          active:!reply&&age<replyWaitMs+latePollMs,assistantMarkdown:reply?.markdown??null,workOrder:null};
+      });
+      return ok([...history,...ordinary]);
+    }catch(e){
+      if(!res.headersSent&&!res.destroyed){
+        const status=e instanceof ClientError?e.status:503;
+        json(status,{code:status,data:null,msg:status===503?'普通聊天服务暂未就绪':e.message});
+      }
+    }
+  };
+}

@@ -1,7 +1,7 @@
 import { requestLoopbackJson } from "./loopback-json.js";
 import { positiveSafeInteger } from "./vika-identifiers.js";
 
-function legacyCookie(header) {
+export function legacyCookie(header) {
   if (typeof header !== "string" || header.length > 8192) return null;
   const tokens = [];
   for (const raw of header.split(";")) {

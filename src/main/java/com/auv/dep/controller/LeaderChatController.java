@@ -5,8 +5,12 @@ import com.auv.dep.common.TaskInputException;
 import com.auv.dep.entity.SysUser;
 import com.auv.dep.entity.Task;
 import com.auv.dep.service.ChatHistoryService;
+import com.auv.dep.service.LeaderChatPeer;
+import com.auv.dep.interceptor.LoginInterceptor;
 import com.auv.dep.service.VikaNativeWorkOrderService;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,32 +18,54 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import javax.servlet.http.HttpSession;
+import javax.servlet.http.HttpServletRequest;
 
 @Controller
 public class LeaderChatController {
     private static final int MAX_MESSAGE_CHARS = 4_000;
     private final VikaNativeWorkOrderService work;
     private final ChatHistoryService conversations;
+    private final LeaderChatPeer peer;
 
-    public LeaderChatController(VikaNativeWorkOrderService work, ChatHistoryService conversations) {
+    public LeaderChatController(VikaNativeWorkOrderService work, ChatHistoryService conversations, LeaderChatPeer peer) {
         this.work = work;
         this.conversations = conversations;
+        this.peer = peer;
     }
 
     @GetMapping("/api/chat/leader")
     @ResponseBody
-    public ApiResult history(HttpSession session) {
+    public ResponseEntity<?> history(HttpSession session, HttpServletRequest request) {
         SysUser user = user(session);
         work.requireAccess(user.getUsername());
-        return ApiResult.ok(conversations.history(user.getId()));
+        if (peer.enabled()) return peer.relay(request, null);
+        return ResponseEntity.ok(ApiResult.ok(conversations.history(user.getId())));
+    }
+
+    @GetMapping("/api/internal/original-app/leader-history")
+    @ResponseBody
+    public ResponseEntity<?> legacyHistory(HttpSession session, HttpServletRequest request) {
+        Object subject = request.getAttribute(LoginInterceptor.VERIFIED_OWNER_SUBJECT_ATTR);
+        if (!peer.enabled() || !peer.authorizes(request) || !request.isRequestedSessionIdFromCookie()
+                || !(subject instanceof Integer)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResult.fail("不存在"));
+        }
+        SysUser user = user(session);
+        if (!subject.equals(user.getId())) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResult.fail("不存在"));
+        }
+        work.requireAccess(user.getUsername());
+        return ResponseEntity.ok(ApiResult.ok(conversations.history(user.getId())));
     }
 
     @PostMapping(value = "/api/chat/leader", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public ApiResult chat(@RequestBody Message message, HttpSession session) {
+    public ResponseEntity<?> chat(@RequestBody Message message, HttpSession session, HttpServletRequest request) {
         SysUser user = user(session);
         work.requireAccess(user.getUsername());
-        return ApiResult.ok(conversations.chat(user.getId(), required(message.text, "消息"), message.requestId));
+        message.text = required(message.text, "消息");
+        if (peer.enabled()) return peer.relay(request, message);
+        return ResponseEntity.ok(ApiResult.ok(conversations.chat(user.getId(), message.text, message.requestId)));
     }
 
     @PostMapping(value = "/api/chat/leader/work-orders", consumes = MediaType.APPLICATION_JSON_VALUE)
