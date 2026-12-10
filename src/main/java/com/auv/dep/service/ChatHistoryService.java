@@ -5,12 +5,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 @Service
 public class ChatHistoryService {
     private static final String NATIVE_REPORT = "Vika 原生回报（工单送达仍待核对）\n\n";
     private static final String CONFIRMED_REPORT = "成果经人工核对，等待业务审核。\n\n";
+    private static final int MAX_TURNS = 100;
+    private static final int MAX_FIELD_CHARS = 65_536;
+    private static final int MAX_WINDOW_BYTES = 2 * 1024 * 1024;
+    private static final String WINDOW_NOTICE =
+            "旧工单记录较多，聊天中仅显示最近一部分；更早记录仍保留，可在工单列表查看。单条过长内容仅显示开头，原记录未删除。";
+    private static final String CLIPPED_NOTICE = "\n\n（内容过长，聊天中仅显示开头；原记录未删除。）";
     private final JdbcTemplate db;
     private final VikaNativeWorkOrderService work;
 
@@ -20,17 +29,83 @@ public class ChatHistoryService {
     }
 
     public List<Turn> history(int userId) {
-        return db.query("SELECT c.user_message, c.reply, c.status, t.id AS task_id,"
+        // Read only a recent display window. Stored turns are never deleted;
+        // the extra row tells us whether older records were left out.
+        List<Row> newest = db.query("SELECT substr(c.user_message,1,?) AS user_message,"
+                        + " COALESCE(length(c.user_message)>?,0) AS user_clipped,"
+                        + " substr(c.reply,1,?) AS reply, COALESCE(length(c.reply)>?,0) AS reply_clipped,"
+                        + " c.status, t.id AS task_id,"
                         + " t.status AS task_status, COALESCE(n.finished=0 AND t.id IS NOT NULL,0) AS active"
                         + " FROM leader_chat_turn c LEFT JOIN native_vika_order n ON n.chat_request_id=c.request_id"
                         + " LEFT JOIN task t ON t.id=n.platform_task_id AND t.creator_id=c.user_id"
-                        + " WHERE c.user_id=? ORDER BY c.id",
+                        + " WHERE c.user_id=? ORDER BY c.id DESC LIMIT ?",
                 (row, index) -> {
                     int orderId = row.getInt("task_id");
-                    return present(row.getString("user_message"), row.getString("reply"), row.getString("status"),
+                    Turn turn = present(row.getString("user_message"), row.getString("reply"), row.getString("status"),
                             row.getBoolean("active"), orderId, row.getString("task_status"),
                             orderId > 0 ? work.heading(orderId) : null);
-                }, userId);
+                    return new Row(turn, row.getBoolean("user_clipped"), row.getBoolean("reply_clipped"));
+                }, MAX_FIELD_CHARS, MAX_FIELD_CHARS, MAX_FIELD_CHARS, MAX_FIELD_CHARS, userId, MAX_TURNS + 1);
+        boolean omitted = newest.size() > MAX_TURNS;
+        List<Turn> selected = new ArrayList<>();
+        int bytes = 0;
+        boolean clipped = false;
+        for (int i = 0; i < Math.min(newest.size(), MAX_TURNS); i++) {
+            Row row = newest.get(i);
+            Turn turn = row.display();
+            int size = displayBytes(turn);
+            if (!selected.isEmpty() && bytes + size > MAX_WINDOW_BYTES) {
+                omitted = true;
+                break;
+            }
+            selected.add(turn);
+            bytes += size;
+            clipped |= row.clipped();
+        }
+        Collections.reverse(selected);
+        if (omitted || clipped) {
+            selected.add(0, new Turn("系统提示", WINDOW_NOTICE, "complete", false, WINDOW_NOTICE, null));
+        }
+        return selected;
+    }
+
+    private static int displayBytes(Turn turn) {
+        int bytes = 256 + utf8(turn.user) + utf8(turn.assistant) + utf8(turn.assistantMarkdown)
+                + utf8(turn.status);
+        if (turn.workOrder != null) bytes += utf8(turn.workOrder.status) + utf8(turn.workOrder.note);
+        return bytes;
+    }
+
+    private static int utf8(String value) {
+        return value == null ? 0 : value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static final class Row {
+        private final Turn turn;
+        private final boolean userClipped;
+        private final boolean replyClipped;
+
+        private Row(Turn turn, boolean userClipped, boolean replyClipped) {
+            this.turn = turn;
+            this.userClipped = userClipped;
+            this.replyClipped = replyClipped;
+        }
+
+        private boolean clipped() { return userClipped || replyClipped; }
+
+        private Turn display() {
+            if (!clipped()) return turn;
+            WorkOrder order = turn.workOrder;
+            if (replyClipped && order != null && order.note != null) {
+                order = new WorkOrder(order.id, order.status, order.note + CLIPPED_NOTICE);
+            }
+            return new Turn(userClipped ? turn.user + CLIPPED_NOTICE : turn.user,
+                    replyClipped && turn.assistant != null ? turn.assistant + CLIPPED_NOTICE : turn.assistant,
+                    turn.status, turn.active,
+                    replyClipped && turn.assistantMarkdown != null
+                            ? turn.assistantMarkdown + CLIPPED_NOTICE : turn.assistantMarkdown,
+                    order);
+        }
     }
 
     public String chat(int userId, String text, String requestId) {
