@@ -42,7 +42,7 @@
       <textarea class="formula" id="inFormula" spellcheck="false"></textarea>
       </div>
   </div>
-  <div class="panel rv"><h3>按当前权重重算的排行榜（预览）</h3>
+  <div class="panel rv"><h3>排行榜</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>综合分</th><th>较已保存规则变化</th></tr></thead>
     <tbody id="rankBody"></tbody></table></div>
 </main>
