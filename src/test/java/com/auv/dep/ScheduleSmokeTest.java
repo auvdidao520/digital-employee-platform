@@ -89,6 +89,37 @@ public class ScheduleSmokeTest {
     }
 
     @Test
+    public void blankTaskTitleRejectedOnCreateAndUpdate() {
+        int before = scheduleService.list(1).size();
+        ScheduledTask blank = base("全空格标题-测试");
+        blank.setTaskTitle("   ");
+        try {
+            scheduleService.create(1, blank);
+            fail("全空格 taskTitle 创建应被拒绝");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("任务标题不能为空", expected.getMessage());
+        }
+        assertEquals("被拒的创建不得落库", before, scheduleService.list(1).size());
+
+        ScheduledTask saved = scheduleService.create(1, base("全空格标题更新-测试"));
+        try {
+            ScheduledTask changed = base("全空格标题更新-已改");
+            changed.setId(saved.getId());
+            changed.setTaskTitle(" \t ");
+            try {
+                scheduleService.update(1, changed);
+                fail("全空格 taskTitle 更新应被拒绝");
+            } catch (IllegalArgumentException expected) {
+                assertEquals("任务标题不能为空", expected.getMessage());
+            }
+            assertEquals("被拒的更新须保留原标题",
+                    saved.getTaskTitle(), scheduleService.get(1, saved.getId()).getTaskTitle());
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
+    @Test
     public void dueScheduleFiresThroughDispatchChain() {
         ScheduledTask saved = scheduleService.create(1, base("到期触发-测试"));
         Calendar cal = Calendar.getInstance();
