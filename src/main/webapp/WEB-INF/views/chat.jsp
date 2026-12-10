@@ -92,6 +92,7 @@ const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已�
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
 let pendingLabel = "";
+let dispatchBusy = false;
 let historyRequest = 0;
 let historyTimer;
 let renderedHistory = null;
@@ -478,6 +479,10 @@ async function openTask(id) {
       '<div><div class="big">' + p.totalScore + '</div></div>' +
       '<div class="dims">质量 ' + p.qualityScore + ' · 效率 ' + p.efficiencyScore + '<br>业务 ' + p.businessScore + ' · 合规 ' + p.complianceScore + ' · 成本 ' + p.costScore + '</div></div></div>');
   }
+  if (t.status === "待派发") {
+    html += msgHtml("bot", "数字领导",
+      '<div class="bubble">任务尚未派发。 <button class="btn mini" type="button" onclick="retryDispatch(' + t.id + ')">重试派单</button></div>');
+  }
   lastMsgCount = msgs.length;
   flow.innerHTML = html || '<div class="empty">暂无消息</div>';
   icons(flow);
@@ -529,6 +534,20 @@ async function requestFor(kind,data) {
 function clearRequest(kind) {
   try { sessionStorage.removeItem("dep.request."+requestOwner+"."+kind); } catch(e) { }
 }
+async function retryDispatch(id) {
+  if (dispatchBusy) return;
+  dispatchBusy = true;
+  try {
+    const result = await api("/api/tasks/" + id + "/dispatch", { method: "POST" });
+    toast("数字领导已派单：" + (result.reason || ""));
+    await loadSessions(id);
+  } catch (e) {
+    toast("派单未确认：" + e.message + "。请稍后重试派单。");
+  } finally {
+    dispatchBusy = false;
+  }
+}
+
 async function createTask() {
   if (pendingLabel) return;
   const title = document.getElementById("nTitle").value.trim();
