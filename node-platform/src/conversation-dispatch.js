@@ -61,6 +61,18 @@ export function conversationDispatch(store, approvals) {
     return binding ? targets(spaceId).find(approval => eligible(spaceId,binding,approval)) ?? null : null;
   }
 
+  // A saved plan stays bound to its original instance. It is available only
+  // while that exact binding (generation, key, bridge port and marker) is
+  // still the approved target; a rebound employee never silently adopts it.
+  // An employee pause is temporary and separate, so it does not count here.
+  function schedulePlanTarget(spaceId, plan) {
+    const binding=store.dispatchBindingsForSpace(spaceId).find(row => row.memberId===plan.memberId);
+    if (!binding || binding.generation!==plan.generation || binding.bindingKey!==plan.bindingKey) return null;
+    return targets(spaceId).find(approval => matches(approval,plan) &&
+      approval.port===plan.port && approval.expectedBinding===plan.expectedBinding &&
+      !store.dispatchRuntimeConflict(spaceId,plan.memberId,plan.generation,plan.expectedBinding)) ?? null;
+  }
+
   function recordTerminal(spaceId,intent,pinned,state,stillAllowed) {
     try {
       return store.recordDispatchTerminalObservation(spaceId, {
@@ -264,6 +276,7 @@ export function conversationDispatch(store, approvals) {
         .map(({ memberId, name }) => ({ memberId, name }));
     },
     scheduleTarget,
+    schedulePlanTarget,
     async submit(spaceId, { memberId, requestId, instruction, attachment = null }, original = null, scheduleLease = null) {
       const title=dispatchTitle(instruction);
       if (!positiveSafeInteger(memberId) || !validDispatchRequestId(requestId) || !title) return { state:"invalid-order" };

@@ -281,3 +281,38 @@ test("schedule run history shows a returned owner review, not only reported",t=>
   assert.match(page,/已退回，未重新派工/);
   assert.match(page,new RegExp("/tasks/detail\\?anchor="+run.anchor));
 });
+
+test("resuming a schedule whose original instance was rebound is refused until explicitly re-saved", async t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const a=seed(store,1,31002);
+  const dispatch=conversationDispatch(store,[a.approval]);
+  const sessionDigests=new Map([[tokenDigest(a.session),a.principal]]);
+  const website=createPlatformServer({...store,principalForSession:digest=>sessionDigests.get(digest)},
+    [a.approval],null,[],{dispatch,schedulesEnabled:true,scheduleClock:()=>before});
+  await once(website.listen(0,"127.0.0.1"),"listening");
+  t.after(()=>new Promise(resolve=>website.close(resolve)));
+  const port=website.address().port,base="http://127.0.0.1:"+port;
+  const http=(path,form)=>fetch(base+path,{redirect:"manual",method:form?"POST":"GET",
+    headers:{Cookie:sessionCookieName(port)+"="+a.session,...(form?{Origin:base}:{})},
+    body:form?new URLSearchParams(form):undefined});
+  const path="/tasks/schedules";
+  assert.equal((await http(path,{...input,id:""})).status,303);
+  assert.equal((await http(path+"/pause",{id:"1",operation:"pause"})).status,303);
+  // The host replaces the original instance's binding marker while paused;
+  // the plan itself is not edited, so it still points at the old instance.
+  a.approval.expectedBinding=randomUUID();
+  const refused=await http(path+"/pause",{id:"1",operation:"resume"});
+  assert.equal(refused.status,409,"resume must not report success for a rebound original instance");
+  assert.match(await refused.text(),/原执行实例已不可用/);
+  assert.equal(store.dailySchedulesForSpace(1).plans[0].paused,1,"the plan stays paused");
+  const blocked=await (await http(path)).text();
+  assert.match(blocked,/原实例不可用，未改派/);
+  assert.doesNotMatch(blocked,/下次触发/);
+  // Explicitly editing and saving adopts the new approved target; only then
+  // may the plan resume, now bound to that new instance.
+  assert.equal((await http(path,{...input,id:"1"})).status,303);
+  assert.equal((await http(path+"/pause",{id:"1",operation:"resume"})).status,303);
+  assert.equal(store.dailySchedulesForSpace(1).plans[0].paused,0);
+  assert.match(await (await http(path)).text(),/下次触发：2026-12-10 09:00 北京时间/);
+});

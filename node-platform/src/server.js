@@ -363,9 +363,18 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   }
 
   function renderSchedules(response, principal, view = {}, status = 200) {
-    const data = readCollection(id => ({
-      ...store.dailySchedulesForSpace(id), employees:dispatch.employees(id)
-    }), principal.spaceId);
+    const data = readCollection(id => {
+      const { plans, runs } = store.dailySchedulesForSpace(id);
+      return {
+        // Binding identifiers stay server-side; the page only learns
+        // whether the plan's original instance is still available.
+        plans: plans.map(({ generation,bindingKey,port,expectedBinding,...plan }) => ({
+          ...plan, targetAvailable:Boolean(dispatch.schedulePlanTarget(id,
+            { ...plan,generation,bindingKey,port,expectedBinding }))
+        })),
+        runs, employees:dispatch.employees(id)
+      };
+    }, principal.spaceId);
     return html(response,data ? status : 503,schedulesPage(principal,data,{ ...view,schedulesEnabled }));
   }
 
@@ -425,6 +434,14 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       return renderSchedules(response,principal,{message:"无效的暂停或继续操作。"},400);
     }
     try {
+      if (operation==="resume") {
+        const plan=store.dailyScheduleForSpace(principal.spaceId,id);
+        if (!plan) return renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
+        if (!dispatch.schedulePlanTarget(principal.spaceId,plan)) {
+          return renderSchedules(response,principal,{message:
+            "原执行实例已不可用，计划未恢复，未改派到新实例。请编辑计划并明确保存新目标后再继续。"},409);
+        }
+      }
       if (!store.setDailySchedulePaused(principal.spaceId,id,operation==="pause",scheduleClock())) {
         return renderSchedules(response,principal,{message:"计划不存在或不可访问。"},404);
       }
