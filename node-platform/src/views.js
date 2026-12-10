@@ -475,7 +475,9 @@ export function tasksTriagePage(principal, data, filter) {
 const scheduleRunLabels = {
   triggered:"已触发，等待提交",accepted:"实例已接收",unconfirmed:"接收未确认",
   "target-unavailable":"原实例不可用",rejected:"派工已被拒绝",conflict:"原派工冲突",
-  reported:"已记录结果","owner-accepted":"已人工验收"
+  reported:"已记录结果","owner-accepted":"已人工验收",
+  "handed-back":"原实例确认退回任务",stopped:"原实例已确认停止",
+  "ended-without-result":"原实例已结束，未给出成功报告"
 };
 
 export function schedulesPage(principal, data, { edit, message, schedulesEnabled }) {

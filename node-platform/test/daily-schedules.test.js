@@ -11,6 +11,7 @@ import { createPlatformServer } from "../src/server.js";
 import { conversationDispatch } from "../src/conversation-dispatch.js";
 import { createScheduleRunner } from "../src/schedule-runner.js";
 import { nextDaily, scheduleFields } from "../src/daily-schedules.js";
+import { schedulesPage } from "../src/views.js";
 import { tokenDigest, sessionCookieName } from "../src/auth.js";
 
 const before=Date.parse("2026-12-10T00:59:00Z");
@@ -204,4 +205,28 @@ test("resuming an employee skips missed slots and cannot revive an unsent lease"
   assert.equal(store.claimDailySchedule(third+60_002),null);
   assert.equal(store.recordDispatchIntent(1,existing,approval,{id:recovered.id,key:recovered.leaseKey,now:third+30_004}).state,"lease-stale");
   assert.equal(store.recordDispatchIntent(1,existing,approval).state,"already-recorded","manual retry can still use the original work order");
+});
+
+test("schedule run history shows the verified terminal observation, not only accepted",t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const {approval,principal}=seed(store,1,31901);
+  assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+  const claim=store.claimDailySchedule(due);
+  assert.ok(claim);
+  const {intent}=store.recordDispatchIntent(1,{memberId:1,title:"Fixture",instruction:claim.instruction,
+    requestId:claim.requestId},approval,{id:claim.id,key:claim.leaseKey,now:due});
+  const proof={intentId:intent.id,bindingGeneration:intent.bindingGeneration,
+    attemptKey:intent.attemptKey,bridgeBinding:approval.expectedBinding};
+  assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
+  assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"accepted",
+    "a stop that is not yet verified must not read as stopped");
+  assert.equal(store.recordDispatchTerminalObservation(1,proof,"stopped",due+1000),true);
+  const run=store.dailySchedulesForSpace(1).runs[0];
+  assert.equal(run.status,"stopped");
+  const render=status=>schedulesPage(principal,{employees:[],plans:[],runs:[{...run,status}]},
+    {edit:null,message:null,schedulesEnabled:true});
+  assert.match(render(run.status),/原实例已确认停止/);
+  assert.match(render("handed-back"),/原实例确认退回任务/);
+  assert.match(render("ended-without-result"),/原实例已结束，未给出成功报告/);
 });
