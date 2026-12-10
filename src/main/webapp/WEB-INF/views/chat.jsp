@@ -9,10 +9,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav1">
+<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav2">
 <link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<script src="${ctx}/assets/ui.js?v=20261210-nav2"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
@@ -36,7 +36,6 @@
       <span style="flex:1"></span>
       <a class="btn secondary mini" id="headDetail" href="#" style="display:none"><i data-lucide="list-checks"></i>协作记录</a>
       <button type="button" class="panel-toggle leader-toggle" id="leaderToggle" aria-controls="leaderPanel" aria-label="展开右侧栏" title="展开右侧栏"><i data-lucide="panel-right"></i></button>
-      <span class="userchip">${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}</span>
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">

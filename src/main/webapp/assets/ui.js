@@ -20,6 +20,11 @@
   }
 
   function placeThemeToggle() {
+    var settings = document.querySelector("[data-workspace-settings]");
+    if (settings) {
+      if (themeToggle.parentNode !== settings) settings.append(themeToggle);
+      return;
+    }
     // 任务详情与智能体控制台会在请求完成后替换顶栏。
     var bar = document.querySelector(".chat-head, .topbar");
     var target = bar || document.querySelector(".login-wrap, .main");

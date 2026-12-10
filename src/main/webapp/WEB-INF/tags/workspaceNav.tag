@@ -1,4 +1,5 @@
 <%@ tag pageEncoding="UTF-8" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ attribute name="contextPath" required="true" type="java.lang.String" %>
 <%@ attribute name="activePath" required="true" type="java.lang.String" %>
 <%@ attribute name="variant" required="true" type="java.lang.String" %>
@@ -14,3 +15,12 @@
   <a href="${contextPath}/rules" class="${activePath eq '/rules' ? 'active' : ''}" aria-current="${activePath eq '/rules' ? 'page' : 'false'}"><i data-lucide="sliders-horizontal" aria-hidden="true"></i>规则配置</a>
   <a href="${contextPath}/logout" class="${activePath eq '/logout' ? 'active' : ''}" aria-current="${activePath eq '/logout' ? 'page' : 'false'}"><i data-lucide="log-out" aria-hidden="true"></i>退出登录</a>
 </nav>
+<div class="workspace-settings" data-workspace-settings>
+  <div class="workspace-account" title="${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}">
+    <span class="workspace-account-icon" aria-hidden="true"><i data-lucide="user-round"></i></span>
+    <span class="workspace-account-label">
+      <strong>${fn:escapeXml(sessionScope.loginUser.realName)}</strong>
+      <small>${fn:escapeXml(sessionScope.loginUser.role)}</small>
+    </span>
+  </div>
+</div>

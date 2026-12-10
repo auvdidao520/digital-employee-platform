@@ -545,3 +545,19 @@ a.emp-cur:hover{background:var(--accent-soft)}
   .chat-head .theme-toggle svg.lucide{display:block}
   .chat-head .theme-toggle:has(svg) span{display:none}
 }
+
+/* 账号与外观是工作区设置，与正文和导航列表分开。 */
+.workspace-settings{flex:none;margin-top:auto;display:flex;align-items:center;gap:8px;padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.workspace-account{display:flex;flex:1;gap:8px;align-items:center;min-width:0;color:var(--ink)}
+.workspace-account-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--line2);color:var(--muted)}
+.workspace-account-icon .lucide,.workspace-settings .theme-toggle .lucide{display:block;width:17px;height:17px}
+.workspace-account-label{display:grid;gap:1px;min-width:0}
+.workspace-account-label>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-account-label strong{font-size:13px;line-height:18px}
+.workspace-account-label small{font-size:11px;line-height:15px;color:var(--muted)}
+.workspace-settings .theme-toggle{width:36px;min-height:36px;padding:0;display:grid;place-items:center;border-radius:9px}
+.workspace-settings .theme-toggle span{display:none}
+.workspace-settings .theme-toggle:not(:has(svg))::before{content:"◐";font-size:17px}
+.workspace-settings .theme-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.workspace-sidebar.is-collapsed .workspace-settings{flex-direction:column;padding-inline:0}
+.workspace-sidebar.is-collapsed .workspace-account-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

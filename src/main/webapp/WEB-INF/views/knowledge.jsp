@@ -9,9 +9,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知识库 · 数字员工平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav1">
+<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav2">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<script src="${ctx}/assets/ui.js?v=20261210-nav2"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
@@ -21,7 +21,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>知识库</h2></div>
-  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
+</div>
   <div class="kb-toolbar" id="kbToolbar">
     <span id="kbChips" style="display:flex;gap:8px;flex-wrap:wrap"></span>
     <label class="kb-search"><i data-lucide="search"></i><input id="kbKeyword" placeholder="搜索标题或正文"></label>
