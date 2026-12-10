@@ -121,11 +121,6 @@
         toggle.focus();
       }
     });
-    if (chat) {
-      sidebar.addEventListener("click", function (event) {
-        if (!desktop.matches && event.target.closest(".sess-new")) setCollapsed(true);
-      });
-    }
   }
 
   document.addEventListener("DOMContentLoaded", function () {
