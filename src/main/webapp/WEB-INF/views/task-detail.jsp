@@ -28,6 +28,17 @@ function post(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {}) }).then(r => r.json());
 }
+async function sendComment() {
+  const box = document.getElementById("inComment");
+  try {
+    const r = await post(CTX + "/api/tasks/" + TASK_ID + "/comments", { content: box.value });
+    if (r.code !== 0) { alert(r.msg || "留言发送失败"); return; }
+    box.value = "";
+    load();
+  } catch (e) {
+    alert("留言发送失败：" + (e && e.message ? e.message : "网络异常，请重试"));
+  }
+}
 function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
     .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
@@ -121,7 +132,7 @@ function load() {
           <h3 style="margin-top:16px">协作留言</h3>
           \${d.comments.map(c => `<div class="cmt"><b>\${esc(c.authorName)}</b><span>\${fmt(c.createTime)}</span><br>\${esc(c.content)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
           <textarea class="ta" id="inComment" placeholder="写一条协作留言" style="margin-top:10px"></textarea>
-          <div class="actions"><button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/comments',{content:document.getElementById('inComment').value}).then(r=>{if(r.code!==0)alert(r.msg);load()})"><i data-lucide="send"></i>发送留言</button></div>
+          <div class="actions"><button class="ghost" onclick="sendComment()"><i data-lucide="send"></i>发送留言</button></div>
         </div>
         <div>
           \${d.agentContext ? `<div class="panel"><h3>智能体执行上下文（配置快照）</h3>
