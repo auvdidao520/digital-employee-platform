@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { buildChatTurn } from './chat-turn.mjs';
-import { attachmentReference, chatAttachmentCapability, ensureTextAttachment } from '../../../tools/dep-connector-poc/text-attachment.mjs';
+import { attachmentReference, chatAttachmentCapability, chatAttachmentFileKey, ensureTextAttachment } from '../../../tools/dep-connector-poc/text-attachment.mjs';
 
 async function readJson(file) {
   try { return JSON.parse(await fs.readFile(file,'utf8')); }
@@ -35,9 +35,11 @@ export async function queueChatTurn(stateDirectory, binding, turn, attachment) {
       throw new Error('Attachment capability does not match the saved turn');
     }
     const {id:sha256,...ref}=attachmentReference(attachment);
-    event.content.attachments=[{...ref,id:turn.capability,sha256}];
-    // Do not expose user bytes in the queue. Publish the verified private file before its event.
-    ensureTextAttachment(root,scope.messageId,attachment);
+    const storageKey=chatAttachmentFileKey(event.actor.id,turn.attachmentId);
+    event.content.attachments=[{...ref,id:turn.capability,sha256,storage_key:storageKey}];
+    // Originals are immutable and already quota-limited. Reuse one private file per
+    // authorized upload, while keeping the media capability specific to this message.
+    ensureTextAttachment(root,storageKey,attachment);
   }
   const d=path.join(root,'queue');
   await fs.mkdir(d,{recursive:true,mode:0o700});

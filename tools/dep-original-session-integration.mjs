@@ -470,6 +470,25 @@ async function verifyChatAttachmentEntry(session, ownerA, ownerB, uploadDb, uplo
       assert.deepEqual(await readFile(media.path),content);
       assert.equal((await send()).status,200,"retry stays idempotent after connector hand-off");
       assert.equal((await readdir(join(base,"queue"))).length,0);
+
+      // Restart the Java-facing Node relay, then attach the original upload to a new message.
+      await stop(); await start();
+      const again = await send({...message,requestId:"verify-file-second-turn"});
+      assert.equal(again.status,200,await again.clone().text());
+      const secondEvent = await wait(frame=>frame.type==="EVENT");
+      const [secondRef] = secondEvent.content.attachments;
+      assert.notEqual(secondEvent.message.id,event.message.id);
+      assert.notEqual(secondRef.id,ref.id);
+      assert.equal(secondRef.storage_key,ref.storage_key);
+      assert.equal((await ask("old-key-new-message",{message_id:secondEvent.message.id,key:ref.id})).ok,false);
+      const secondRead = await ask("read-shared-file",{message_id:secondEvent.message.id,key:secondRef.id});
+      assert.equal(secondRead.ok,true);
+      assert.equal(secondRead.result.media[0].path,media.path);
+      assert.deepEqual(await readFile(media.path),content);
+      assert.deepEqual(await readdir(join(base,"attachments")),[ref.storage_key+".txt"]);
+      const original = await fetch(route+"/"+file.id,auth(ownerA));
+      assert.equal(original.status,200);
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()),content);
       cmd("stop","stop");
     } finally {
       clearTimeout(timeout);
@@ -481,6 +500,6 @@ async function verifyChatAttachmentEntry(session, ownerA, ownerB, uploadDb, uplo
     const last=(await chatAfter.json()).data.at(-1);
     assert.equal(last.attachmentName,file.name);
     assert.equal(last.assistantMarkdown,null,"connector response is not a model reply");
-    console.log("Explicit Java chat submission → actual connector message.media → byte-exact private file passed; no model was run.");
+    console.log("Java chat → actual connector media: byte-exact read, relay restart and single private copy for multiple messages passed; no model was run.");
   }
 }
