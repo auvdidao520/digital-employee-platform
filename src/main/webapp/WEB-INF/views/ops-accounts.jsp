@@ -47,9 +47,15 @@
 const CTX = "${ctx}";
 const TYPE_TAG = { "OPS_ADMIN": "t-review", "OWNER": "t-doing" };
 const TYPE_NAME = { "OPS_ADMIN": "平台管理员", "OWNER": "空间主人" };
+// 只有最近一次查询能更新列表；旧响应晚到不得覆盖当前筛选结果与操作目标（Issue #291）
+let loadSeq = 0;
 function load() {
+  const mySeq = ++loadSeq;
+  accBody.innerHTML = '<tr><td colspan="7"><div class="skel skel-line"></div><div class="skel skel-line w80"></div></td></tr>';
   const q = new URLSearchParams({ keyword: kw.value.trim(), status: st.value });
   fetch(CTX + "/api/ops/accounts?" + q).then(r => r.json()).then(res => {
+    if (mySeq !== loadSeq) return;
+    if (!Array.isArray(res.data)) throw new Error("bad response");
     accBody.innerHTML = res.data.map(a =>
       `<tr><td>\${esc(a.username)}\${a.mustChangePwd ? ' <span class="tag t-wait">须改密</span>' : ""}</td><td>\${esc(a.realName ?? "—")}</td>` +
       `<td><span class="tag \${esc(TYPE_TAG[a.accountType] || "t-pending")}">\${esc(TYPE_NAME[a.accountType] || a.accountType)}</span></td>` +
@@ -60,6 +66,10 @@ function load() {
         `<button class="tbtn" onclick="resetPwd(\${esc(a.id)})"><i data-lucide="key-round"></i>重置密码</button>`}</td></tr>`).join("")
       || '<tr><td colspan="7">没有符合条件的账号</td></tr>';
     icons(); reveal(document);
+  }).catch(() => {
+    if (mySeq !== loadSeq) return;
+    accBody.innerHTML = '<tr><td colspan="7">账号列表读取失败 <button class="tbtn" onclick="load()">重试</button></td></tr>';
+    reveal(document);
   });
 }
 function toggleStatus(id, enabled) {
@@ -76,6 +86,13 @@ function resetPwd(id) {
 }
 btnSearch.onclick = load;
 kw.addEventListener("keydown", e => { if (e.key === "Enter") load(); });
+// 筛选一变，旧列表即不再代表当前条件：失效在途响应并撤下旧操作按钮
+function filterChanged() {
+  loadSeq++;
+  accBody.innerHTML = '<tr><td colspan="7">筛选已变更，点击查询查看结果</td></tr>';
+}
+kw.addEventListener("input", filterChanged);
+st.addEventListener("change", filterChanged);
 load();
 </script>
 </body>

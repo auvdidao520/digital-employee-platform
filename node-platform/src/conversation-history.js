@@ -46,12 +46,16 @@ export const conversationHistoryMigration = `
   ) STRICT;
 `;
 
+// SQLite lower() only folds ASCII, so title matching folds in JS instead:
+// NFC-normalize then Unicode-lowercase both sides; stored titles are untouched.
+const foldTitle = value => value.normalize("NFC").toLowerCase();
+
 export function conversationHistoryStore(db, transaction) {
   const employees = db.prepare("SELECT id,name FROM team_members WHERE space_id=? AND role='employee' ORDER BY id");
   const selector = db.prepare(`
     SELECT k.anchor,i.title,i.created_at AS createdAt,m.name AS employee,
       a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport,
-      c.archived_at AS archivedAt,v.decision
+      c.archived_at AS archivedAt,v.decision,o.state AS terminalState
     FROM dispatch_intents i
     JOIN dispatch_public_anchors k ON k.intent_id=i.id
     JOIN team_members m ON m.id=i.member_id AND m.space_id=i.space_id
@@ -60,13 +64,13 @@ export function conversationHistoryStore(db, transaction) {
     LEFT JOIN dispatch_results r ON r.intent_id=i.id
     LEFT JOIN task_owner_reviews v ON v.intent_id=r.intent_id
     LEFT JOIN conversation_archives c ON c.intent_id=i.id
+    LEFT JOIN dispatch_terminal_observations o ON o.intent_id=a.intent_id
     WHERE i.space_id=? AND (a.intent_id IS NOT NULL OR d.intent_id IS NOT NULL)
       AND (c.intent_id IS NOT NULL)=?
       AND (? IS NULL OR i.member_id=?)
-      AND instr(lower(i.title), lower(?))>0
       AND (? IS NULL OR i.created_at>=?) AND (? IS NULL OR i.created_at<?)
       AND (? IS NULL OR i.id<?)
-    ORDER BY i.id DESC LIMIT 101
+    ORDER BY i.id DESC
   `);
   const pageFrom = db.prepare(`
     SELECT i.id FROM dispatch_public_anchors k JOIN dispatch_intents i ON i.id=k.intent_id
@@ -88,8 +92,14 @@ export function conversationHistoryStore(db, transaction) {
         if(filters.member!==null && !roster.some(row=>row.id===filters.member)) return null;
         const beforeId=filters.cursor ? pageFrom.get(spaceId, filters.cursor)?.id : null;
         if(beforeId === undefined) return null;
-        const result=selector.all(spaceId,Number(filters.state==="archived"),filters.member,filters.member,
-          filters.q,filters.start,filters.start,filters.before,filters.before,beforeId,beforeId);
+        const foldedQuery=foldTitle(filters.q);
+        const result=[];
+        for(const row of selector.iterate(spaceId,Number(filters.state==="archived"),filters.member,filters.member,
+          filters.start,filters.start,filters.before,filters.before,beforeId,beforeId)){
+          if(!foldTitle(row.title).includes(foldedQuery)) continue;
+          result.push(row);
+          if(result.length>100) break;
+        }
         const hasMore=result.length>100;
         if(hasMore)result.pop();
         return {roster,rows:result,nextCursor:hasMore ? result.at(-1).anchor : null};

@@ -23,6 +23,20 @@
         LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
         WHERE k.id = #{id}
     </select>
+    <select id="findIdenticalDeposit" resultType="KnowledgeEntry">
+        SELECT k.id, k.space_id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
+               k.create_time, k.update_time, e.name AS source_employee_name, COALESCE(e.archived, 0) AS source_employee_archived, t.title AS source_task_title
+        FROM knowledge_entry k
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id AND e.space_id = k.space_id
+        LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
+        WHERE k.space_id = #{spaceId}
+          AND k.source_task_id = #{sourceTaskId}
+          AND k.title = #{title}
+          AND k.category = #{category}
+          AND COALESCE(k.content, '') = #{content}
+        ORDER BY k.id ASC
+        LIMIT 1
+    </select>
     <insert id="insert" parameterType="KnowledgeEntry" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO knowledge_entry (space_id, title, category, content, source_type, source_employee_id, source_task_id)
         VALUES (#{spaceId}, #{title}, #{category}, #{content}, #{sourceType}, #{sourceEmployeeId}, #{sourceTaskId})

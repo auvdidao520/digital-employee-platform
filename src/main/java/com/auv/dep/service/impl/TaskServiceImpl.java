@@ -199,6 +199,9 @@ public class TaskServiceImpl implements TaskService {
                 if (newAssigneeId == null) {
                     throw new com.auv.dep.common.TaskInputException("转交必须指定新负责人 newAssigneeId");
                 }
+                if (newAssigneeId.equals(task.getAssigneeId())) {
+                    throw new com.auv.dep.common.TaskInputException("新负责人与当前负责人相同，无需转交");
+                }
                 DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
                 if (newAssignee == null || !spaceId.equals(newAssignee.getSpaceId())) {
                     throw new com.auv.dep.common.TaskInputException("智能体不存在：" + newAssigneeId);

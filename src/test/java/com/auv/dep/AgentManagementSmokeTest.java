@@ -211,4 +211,22 @@ public class AgentManagementSmokeTest {
         assertTrue("应列出实际引用工具", run.getTools().contains("单元测试运行"));
         assertEquals("测试运行不应新增任务", before, taskService.list(1, null, null).size());
     }
+
+    @Test
+    public void explicitEmptyToolsPersistInsteadOfRestoringDefaults() {
+        AgentService agentService = ctx.getBean(AgentService.class);
+        DigitalEmployee e = newEmployee("冒烟：无工具智能体");
+
+        // 显式取消全部工具（前端发送空串）应原样保存，不得恢复岗位默认（#285）
+        AgentConfig none = new AgentConfig();
+        none.setTools("");
+        agentService.saveConfig(1, e.getId(), none);
+        assertEquals("显式空工具应保存为空", "", agentService.configOf(1, e.getId()).getTools());
+
+        // 未提供 tools（null）仍回落岗位默认
+        AgentConfig omitted = new AgentConfig();
+        agentService.saveConfig(1, e.getId(), omitted);
+        assertFalse("未提供工具应回落岗位默认",
+                agentService.configOf(1, e.getId()).getTools().isEmpty());
+    }
 }

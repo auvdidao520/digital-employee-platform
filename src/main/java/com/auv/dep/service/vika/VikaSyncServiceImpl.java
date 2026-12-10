@@ -58,21 +58,9 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         recordResult(task, reply, result.getEvents(), false);
     }
 
-    private enum SyncState { RECLAIMED, WAITING, FAILED }
-
-    private static final class SyncResult {
-        final SyncState state;
-        final String message;
-
-        SyncResult(SyncState state, String message) {
-            this.state = state;
-            this.message = message;
-        }
-    }
-
     @Override
-    public String syncTask(Integer taskId) {
-        return sync(taskId).message;
+    public SyncResult syncTask(Integer taskId) {
+        return sync(taskId);
     }
 
     private SyncResult sync(Integer taskId) {
@@ -127,8 +115,8 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         for (Task task : pending) {
             try {
                 SyncResult result = sync(task.getId());
-                log.info("Vika 定时同步任务 {}：{}", task.getId(), result.message);
-                switch (result.state) {
+                log.info("Vika 定时同步任务 {}：{}", task.getId(), result.getMessage());
+                switch (result.getState()) {
                     case RECLAIMED: reclaimed++; break;
                     case WAITING: waiting++; break;
                     case FAILED: failed++; break;
