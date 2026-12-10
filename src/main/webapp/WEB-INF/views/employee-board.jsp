@@ -40,7 +40,10 @@ async function api(path) {
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
 async function load() {
-  const [emps, tasks, agents] = await Promise.all([api("/api/employees"), api("/api/tasks"), api("/api/agents")]);
+  // 配置接口只提供并发上限，失败时降级为未知，不得拖垮员工与工单浏览。
+  const agentsPromise = api("/api/agents").catch(() => null);
+  const [emps, tasks, agents] = await Promise.all([api("/api/employees"), api("/api/tasks"), agentsPromise]);
+  const configUnavailable = agents === null;
   const limitOf = {};
   (agents || []).forEach(a => { if (a.employee && a.config) limitOf[a.employee.id] = a.config.concurrencyLimit; });
   const grid = document.getElementById("boardGrid");
@@ -49,9 +52,9 @@ async function load() {
     const mine = tasks.filter(t => t.assigneeId === e.id && ACTIVE.includes(t.status))
       .sort((a, b) => ACTIVE.indexOf(a.status) - ACTIVE.indexOf(b.status));
     const status = e.agentStatus === "已停用" ? "已停用" : (mine.length ? mine[0].status : "空闲");
-    const limit = limitOf[e.id] || 2;
+    const limit = configUnavailable ? null : (limitOf[e.id] || 2);
     const activeCount = e.activeTaskCount || 0;
-    const pct = Math.min(100, Math.round(activeCount / limit * 100));
+    const pct = limit == null ? 0 : Math.min(100, Math.round(activeCount / limit * 100));
     const cur = mine.length
       ? mine.map(t => '<a class="emp-cur" href="' + CTX + '/task/detail/' + Number(t.id) + '"><span class="ct" title="' + esc(t.title) + '">' + esc(t.title) + '</span>' + badge(t.status) + '<i data-lucide="chevron-right"></i></a>').join("")
       : '<div class="emp-cur none">暂无待处理任务</div>';
@@ -61,7 +64,7 @@ async function load() {
       '<div class="emp-id"><b><a href="' + CTX + '/agent/console/' + Number(e.id) + '" title="打开智能体控制台">' + esc(e.name) + '</a></b><span>' + esc(e.roleType || "") + '</span></div>' +
       '<span class="tag ' + (AGENT_TAG[status] || STATUS_CLASS[status]) + '">' + esc(status) + '</span></div>' +
       '<div class="emp-sec">当前任务</div>' + cur +
-      '<div class="emp-load"><div class="emp-load-t"><span>并发占用</span><span>' + activeCount + ' / ' + limit + '</span></div>' +
+      '<div class="emp-load"><div class="emp-load-t"><span>并发占用</span><span>' + activeCount + ' / ' + (limit == null ? "配置暂不可用" : limit) + '</span></div>' +
       '<div class="pbar"><div class="pbar-fill" data-bar="' + pct + '"></div></div></div>' +
       '<div class="emp-stats"><span>今日分配 <b>' + (e.todayTaskCount || 0) + '</b></span><span>累计完成 <b>' + (e.totalTasks || 0) + '</b></span><span>平均绩效 <b>' + (e.avgScore == null ? "—" : e.avgScore) + '</b></span></div>' +
       '<div class="emp-skills">' + skills + '</div></article>';
