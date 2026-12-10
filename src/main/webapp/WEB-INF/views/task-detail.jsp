@@ -51,7 +51,7 @@ async function sendComment(btn) {
       { content, requestId: commentRequest.requestId });
     if (r.code !== 0) { alert(r.msg || "留言发送失败"); return; }
     commentRequest = null;
-    box.value = "";
+    if (box.value === content) box.value = ""; // 等待期间新写的草稿不属于本次提交，不清（#407 同类）
     load();
   } catch (e) {
     alert("留言发送失败：" + (e && e.message ? e.message : "网络异常，请重试"));
@@ -64,12 +64,13 @@ let stepSending = false;
 async function appendStep(btn) {
   if (stepSending) return;
   const box = document.getElementById("inStep");
+  const content = box.value;
   stepSending = true;
   if (btn) btn.disabled = true;
   try {
-    const r = await post(CTX + "/api/tasks/" + TASK_ID + "/steps", { content: box.value });
+    const r = await post(CTX + "/api/tasks/" + TASK_ID + "/steps", { content });
     if (r.code !== 0) { alert(r.msg || "追加步骤失败"); return; }
-    box.value = "";
+    if (box.value === content) box.value = "";
     load();
   } catch (e) {
     alert("追加步骤失败：" + (e && e.message ? e.message : "网络异常，请重试"));
@@ -162,6 +163,13 @@ function load() {
       ? `<div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>`
       : "";
     const p = d.performance;
+    // 全页重建前快照未提交草稿（含等待刷新期间新写的），重建后回填，避免留言/步骤
+    // 保存成功连带清空产出物、执行步骤等其他输入框（#422）；已提交并清空的字段快照为空，不受影响。
+    const drafts = {};
+    for (const id of ["inComment", "inStep", "inDeliverable", "inAssignee", "inBiz", "inKbCat"]) {
+      const el = document.getElementById(id);
+      if (el) drafts[id] = el.value;
+    }
     app.innerHTML = `
       <div class="topbar"><div><h2>\${esc(t.title)}</h2>
       <div class="sub"><a class="tbtn" href="${ctx}/task/list"><i data-lucide="arrow-left"></i>返回任务列表</a> · 创建于 \${fmt(t.createTime)} · 截止 \${fmt(t.deadline)}</div></div>
@@ -198,6 +206,10 @@ function load() {
             <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${esc(p.totalScore)}"></div></div><b data-count="\${esc(p.totalScore)}" style="color:var(--accent)">0</b></div></div>` : ""}
         </div>
       </div>`;
+    for (const [id, value] of Object.entries(drafts)) {
+      const el = document.getElementById(id);
+      if (el && el.value !== value) el.value = value;
+    }
     animateBars(app);
     if (t.nativeStage) showEvidence();
   }).catch(e => { app.innerHTML = "<p>任务详情加载失败：" + esc(e && e.message ? e.message : "网络异常") + "</p>"; });
