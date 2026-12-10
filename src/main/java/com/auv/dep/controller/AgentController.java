@@ -2,6 +2,7 @@ package com.auv.dep.controller;
 
 import com.auv.dep.common.ApiResult;
 import com.auv.dep.entity.AgentConfig;
+import com.auv.dep.entity.SysUser;
 import com.auv.dep.service.AgentService;
 import com.auv.dep.vo.AgentConsoleVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import javax.servlet.http.HttpSession;
 import java.util.Map;
 
 /**
@@ -39,29 +41,30 @@ public class AgentController {
 
     @GetMapping("/api/agents")
     @ResponseBody
-    public ApiResult list() {
-        return ApiResult.ok(agentService.listAgents());
+    public ApiResult list(HttpSession session) {
+        return ApiResult.ok(agentService.listAgents(spaceId(session)));
     }
 
     @GetMapping("/api/agents/{id}")
     @ResponseBody
-    public ApiResult console(@PathVariable Integer id) {
-        AgentConsoleVO vo = agentService.console(id);
+    public ApiResult console(@PathVariable Integer id, HttpSession session) {
+        AgentConsoleVO vo = agentService.console(spaceId(session), id);
         return vo == null ? ApiResult.fail("智能体不存在：" + id) : ApiResult.ok(vo);
     }
 
     @GetMapping("/api/agents/{id}/config")
     @ResponseBody
-    public ApiResult getConfig(@PathVariable Integer id) {
-        AgentConfig config = agentService.configOf(id);
+    public ApiResult getConfig(@PathVariable Integer id, HttpSession session) {
+        AgentConfig config = agentService.configOf(spaceId(session), id);
         return config == null ? ApiResult.fail("智能体不存在：" + id) : ApiResult.ok(config);
     }
 
     @PutMapping("/api/agents/{id}/config")
     @ResponseBody
-    public ApiResult saveConfig(@PathVariable Integer id, @RequestBody AgentConfig config) {
+    public ApiResult saveConfig(@PathVariable Integer id, @RequestBody AgentConfig config,
+                                HttpSession session) {
         try {
-            return ApiResult.ok(agentService.saveConfig(id, config));
+            return ApiResult.ok(agentService.saveConfig(spaceId(session), id, config));
         } catch (IllegalArgumentException e) {
             return ApiResult.fail(e.getMessage());
         }
@@ -70,24 +73,33 @@ public class AgentController {
     /** 启停切换：body {enabled: true/false} */
     @PostMapping("/api/agents/{id}/activation")
     @ResponseBody
-    public ApiResult activation(@PathVariable Integer id, @RequestBody Map<String, Object> body) {
+    public ApiResult activation(@PathVariable Integer id, @RequestBody Map<String, Object> body,
+                                HttpSession session) {
         Object enabled = body.get("enabled");
         if (enabled == null) {
             return ApiResult.fail("缺少 enabled 参数");
         }
-        boolean ok = agentService.setEnabled(id, Boolean.parseBoolean(String.valueOf(enabled)));
+        boolean ok = agentService.setEnabled(spaceId(session), id,
+                Boolean.parseBoolean(String.valueOf(enabled)));
         return ok ? ApiResult.ok() : ApiResult.fail("智能体不存在：" + id);
     }
 
     /** 测试运行：body {input}。平台内模拟执行，不产生真实任务（结果自带 simulated 标记） */
     @PostMapping("/api/agents/{id}/test-run")
     @ResponseBody
-    public ApiResult testRun(@PathVariable Integer id, @RequestBody Map<String, Object> body) {
+    public ApiResult testRun(@PathVariable Integer id, @RequestBody Map<String, Object> body,
+                             HttpSession session) {
         try {
             Object input = body.get("input");
-            return ApiResult.ok(agentService.testRun(id, input == null ? null : String.valueOf(input)));
+            return ApiResult.ok(agentService.testRun(spaceId(session), id,
+                    input == null ? null : String.valueOf(input)));
         } catch (IllegalArgumentException e) {
             return ApiResult.fail(e.getMessage());
         }
+    }
+
+    /** 当前空间标识 = 登录空间主人账号 id（Issue #64：只信服务端会话，不接受前端提交） */
+    private Integer spaceId(HttpSession session) {
+        return ((SysUser) session.getAttribute("loginUser")).getId();
     }
 }

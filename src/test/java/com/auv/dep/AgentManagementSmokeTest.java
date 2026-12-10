@@ -13,10 +13,11 @@ import com.auv.dep.vo.AgentTestRunVO;
 import com.auv.dep.vo.TaskDetailVO;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -31,32 +32,24 @@ import static org.junit.Assert.fail;
  * 3. 并发/每日上限真实拦截超限指派；停用智能体不能接单；
  * 4. 测试运行是平台内模拟：不新增任务、不落快照。
  *
- * 注意：与既有冒烟测试一样会删除并重建项目根目录下 data/dep.db（本地开发库）。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class AgentManagementSmokeTest {
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
 
     @BeforeClass
     public static void startFresh() {
-        deleteDbFiles();
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
     }
 
     @AfterClass
     public static void close() {
         if (ctx != null) {
             ctx.close();
-        }
-    }
-
-    private static void deleteDbFiles() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
         }
     }
 
@@ -74,21 +67,21 @@ public class AgentManagementSmokeTest {
         e.setRoleType("代码审查");
         e.setSkills("代码审查");
         e.setBaseModel("doubao-seed-1.6");
-        return ctx.getBean(EmployeeService.class).create(e);
+        return ctx.getBean(EmployeeService.class).create(1, e);
     }
 
     @Test
     public void seedAgentsHaveConfigsAndDerivedStatus() {
         AgentService agentService = ctx.getBean(AgentService.class);
-        assertTrue("种子 5 名智能体应都在列表中", agentService.listAgents().size() >= 5);
+        assertTrue("种子 5 名智能体应都在列表中", agentService.listAgents(1).size() >= 5);
 
-        AgentConfig shencha = agentService.configOf(1);
+        AgentConfig shencha = agentService.configOf(1, 1);
         assertTrue("代码审查配置应含静态分析工具", shencha.getTools().contains("静态分析"));
-        AgentConfig wenan = agentService.configOf(5);
+        AgentConfig wenan = agentService.configOf(1, 5);
         assertTrue("技术文档配置应含代码检索工具", wenan.getTools().contains("代码检索"));
         assertEquals(Integer.valueOf(4096), wenan.getMaxTokens());
 
-        AgentConsoleVO console1 = agentService.console(1);
+        AgentConsoleVO console1 = agentService.console(1, 1);
         assertEquals("小惟有进行中任务 101，应为运行中", "运行中", console1.getEmployee().getAgentStatus());
         assertTrue("当前任务数应 >=1", console1.getEmployee().getActiveTaskCount() >= 1);
         boolean has101 = false, has104 = false;
@@ -100,7 +93,7 @@ public class AgentManagementSmokeTest {
         assertNotNull("绩效摘要应有最新记录", console1.getPerformance().getLatest());
         assertFalse("绩效趋势不应为空", console1.getPerformance().getTrend().isEmpty());
 
-        AgentConsoleVO console3 = agentService.console(3);
+        AgentConsoleVO console3 = agentService.console(1, 3);
         assertEquals("小新只有已完成任务，应为空闲", "空闲", console3.getEmployee().getAgentStatus());
     }
 
@@ -118,10 +111,10 @@ public class AgentManagementSmokeTest {
         custom.setMaxTokens(3000);
         custom.setConcurrencyLimit(3);
         custom.setDailyTaskLimit(10);
-        agentService.saveConfig(3, custom);
+        agentService.saveConfig(1, 3, custom);
 
         Task task = newTask("冒烟：手动指派小新");
-        Task assigned = taskService.assign(task.getId(), 3);
+        Task assigned = taskService.assign(1, task.getId(), 3);
         assertEquals("待接单", assigned.getStatus());
         assertEquals(Integer.valueOf(3), assigned.getAssigneeId());
 
@@ -133,7 +126,7 @@ public class AgentManagementSmokeTest {
         assertEquals("消息发送,文档生成", snap.getTools());
         assertTrue("记忆关闭时快照应明确不带入历史", snap.getHistoryContext().contains("不带入"));
 
-        TaskDetailVO detail = taskService.detail(task.getId());
+        TaskDetailVO detail = taskService.detail(1, task.getId());
         assertNotNull("任务详情 VO 应带快照", detail.getAgentContext());
         boolean stepFound = false;
         for (TaskStep s : detail.getSteps()) {
@@ -145,7 +138,7 @@ public class AgentManagementSmokeTest {
 
         // 对照：阿播保持记忆开启，指派后快照应带入历史绩效
         Task task2 = newTask("冒烟：手动指派阿播");
-        taskService.assign(task2.getId(), 2);
+        taskService.assign(1, task2.getId(), 2);
         AgentTaskContext snap2 = agentService.contextOfTask(task2.getId());
         assertEquals(Boolean.TRUE, snap2.getMemoryEnabled());
         assertTrue("记忆开启时快照应带入历史绩效，实际：" + snap2.getHistoryContext(),
@@ -159,13 +152,13 @@ public class AgentManagementSmokeTest {
 
         // 并发上限=1：接一单后第二单被拦
         DigitalEmployee a = newEmployee("冒烟甲");
-        AgentConfig ca = agentService.configOf(a.getId());
+        AgentConfig ca = agentService.configOf(1, a.getId());
         ca.setConcurrencyLimit(1);
         ca.setDailyTaskLimit(10);
-        agentService.saveConfig(a.getId(), ca);
-        taskService.assign(newTask("冒烟：甲一单").getId(), a.getId());
+        agentService.saveConfig(1, a.getId(), ca);
+        taskService.assign(1, newTask("冒烟：甲一单").getId(), a.getId());
         try {
-            taskService.assign(newTask("冒烟：甲二单").getId(), a.getId());
+            taskService.assign(1, newTask("冒烟：甲二单").getId(), a.getId());
             fail("并发已满应拦截指派");
         } catch (IllegalStateException e) {
             assertTrue("拦截原因应含并发上限，实际：" + e.getMessage(), e.getMessage().contains("并发上限"));
@@ -173,13 +166,13 @@ public class AgentManagementSmokeTest {
 
         // 每日上限=1：今日接一单后第二单被拦
         DigitalEmployee b = newEmployee("冒烟乙");
-        AgentConfig cb = agentService.configOf(b.getId());
+        AgentConfig cb = agentService.configOf(1, b.getId());
         cb.setConcurrencyLimit(5);
         cb.setDailyTaskLimit(1);
-        agentService.saveConfig(b.getId(), cb);
-        taskService.assign(newTask("冒烟：乙一单").getId(), b.getId());
+        agentService.saveConfig(1, b.getId(), cb);
+        taskService.assign(1, newTask("冒烟：乙一单").getId(), b.getId());
         try {
-            taskService.assign(newTask("冒烟：乙二单").getId(), b.getId());
+            taskService.assign(1, newTask("冒烟：乙二单").getId(), b.getId());
             fail("每日已满应拦截指派");
         } catch (IllegalStateException e) {
             assertTrue("拦截原因应含每日任务上限，实际：" + e.getMessage(), e.getMessage().contains("每日任务上限"));
@@ -193,29 +186,29 @@ public class AgentManagementSmokeTest {
         TaskService taskService = ctx.getBean(TaskService.class);
 
         DigitalEmployee c = newEmployee("冒烟丙");
-        assertTrue(agentService.setEnabled(c.getId(), false));
-        assertEquals("已停用", employeeService.get(c.getId()).getAgentStatus());
+        assertTrue(agentService.setEnabled(1, c.getId(), false));
+        assertEquals("已停用", employeeService.get(1, c.getId()).getAgentStatus());
         try {
-            taskService.assign(newTask("冒烟：丙接单").getId(), c.getId());
+            taskService.assign(1, newTask("冒烟：丙接单").getId(), c.getId());
             fail("已停用智能体应被拦截");
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage().contains("已停用"));
         }
-        assertTrue(agentService.setEnabled(c.getId(), true));
-        assertFalse("重新启用后不应再是已停用", "已停用".equals(employeeService.get(c.getId()).getAgentStatus()));
+        assertTrue(agentService.setEnabled(1, c.getId(), true));
+        assertFalse("重新启用后不应再是已停用", "已停用".equals(employeeService.get(1, c.getId()).getAgentStatus()));
     }
 
     @Test
     public void testRunIsSimulatedAndCreatesNothing() {
         AgentService agentService = ctx.getBean(AgentService.class);
         TaskService taskService = ctx.getBean(TaskService.class);
-        int before = taskService.list(null, null).size();
+        int before = taskService.list(1, null, null).size();
 
-        AgentTestRunVO run = agentService.testRun(3, "帮我修复一下支付回调的重复入账问题");
+        AgentTestRunVO run = agentService.testRun(1, 3, "帮我修复一下支付回调的重复入账问题");
         assertTrue("结果应自带模拟标记", run.isSimulated());
         assertTrue(run.getNotice().contains("平台内模拟"));
         assertTrue("产出应明示非真实模型回复", run.getOutput().contains("非真实模型回复"));
         assertTrue("应列出实际引用工具", run.getTools().contains("单元测试运行"));
-        assertEquals("测试运行不应新增任务", before, taskService.list(null, null).size());
+        assertEquals("测试运行不应新增任务", before, taskService.list(1, null, null).size());
     }
 }

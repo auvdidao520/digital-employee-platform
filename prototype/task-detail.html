@@ -14,9 +14,15 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
-    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="employee-board.html"><i data-lucide="users"></i>员工状态</a><a href="tasks.html" class="active"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
+    <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="knowledge.html"><i data-lucide="library"></i>知识库</a>
+    <a href="performance.html"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    <a href="tasks.html" class="active"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
+    <a href="rules.html"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
 </aside>
@@ -34,32 +40,32 @@ const ICONS = { "Router 自动派单": "sparkles", "接单": "check", "提交审
 const STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
 const stageIdx = STAGES.indexOf(t.status);
 app.innerHTML = `
-  <div class="topbar"><div><h2>${t.title}</h2>
-  <div class="sub"><a class="tbtn" href="tasks.html"><i data-lucide="arrow-left"></i>返回任务列表</a> · 创建于 ${t.createTime} · 截止 ${t.deadline}</div></div>
-  <span class="tag ${STATUS_CLASS[t.status]}" style="font-size:14px;padding:5px 14px">${t.status}</span></div>
-  <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">${t.content}</p>
-  <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：${t.creator} · 优先级：${t.priority} ·
-  负责员工：${t.assignee ? t.assignee + "（" + t.assigneeRole + "）" : "尚未派单"}</p>
-  ${t.assignee ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>${t.assignee}</b> 执行 · <a class="tbtn" href="agent-console.html?id=${(MOCK_EMPLOYEES.find(x => x.name === t.assignee) || {}).id || 1}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
-  <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="${stageIdx * 25}"></div></div><div class="progress-steps">${STAGES.map((st, i) => `<span class="${i <= stageIdx ? "on" : ""}">${st}</span>`).join("")}</div></div>
-  <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${a.includes("打回") || a.includes("转交") ? "ghost" : ""}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${t.status}」执行「${a}」')"><i data-lucide="${ICONS[a] || "check"}"></i>${a}</button>`).join("")}</div></div>
+  <div class="topbar"><div><h2>${esc(t.title)}</h2>
+  <div class="sub"><a class="tbtn" href="tasks.html"><i data-lucide="arrow-left"></i>返回任务列表</a> · 创建于 ${esc(t.createTime)} · 截止 ${esc(t.deadline)}</div></div>
+  <span class="tag ${esc(STATUS_CLASS[t.status])}" style="font-size:14px;padding:5px 14px">${esc(t.status)}</span></div>
+  <div class="panel"><h3>任务说明</h3><p style="font-size:14.5px;line-height:1.7">${esc(t.content)}</p>
+  <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：${esc(t.creator)} · 优先级：${esc(t.priority)} ·
+  负责员工：${esc(t.assignee ? t.assignee + "（" + t.assigneeRole + "）" : "尚未派单")}</p>
+  ${t.assignee ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>${esc(t.assignee)}</b> 执行 · <a class="tbtn" href="agent-console.html?id=${esc((MOCK_EMPLOYEES.find(x => x.name === t.assignee) || {}).id || 1)}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
+  <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="${esc(stageIdx * 25)}"></div></div><div class="progress-steps">${STAGES.map((st, i) => `<span class="${esc(i <= stageIdx ? "on" : "")}">${st}</span>`).join("")}</div></div>
+  <div class="actions">${(ACT[t.status] || []).map(a => `<button class="${esc(a.includes("打回") || a.includes("转交") ? "ghost" : "")}" onclick="alert('原型演示：正式版将调用状态流转接口，当前状态「${esc(t.status)}」执行「${a}」')"><i data-lucide="${esc(ICONS[a] || "check")}"></i>${a}</button>`).join("")}${t.status === "已完成" ? `<button onclick="alert('原型演示：正式版将把本任务产出沉淀为一条知识库条目（来源：任务沉淀）')"><i data-lucide="library"></i>沉淀到知识库</button>` : ""}</div></div>
   <div class="grid2">
     <div class="panel"><h3>执行步骤（Worker 留痕）</h3><div class="timeline">
-      ${t.steps.map(s => `<div><span class="tt">${s.time}</span>${s.text}</div>`).join("") || "暂无记录"}</div>
+      ${t.steps.map(s => `<div><span class="tt">${esc(s.time)}</span>${esc(s.text)}</div>`).join("") || "暂无记录"}</div>
       <h3 style="margin-top:16px">协作留言</h3>
-      ${t.comments.map(c => `<div class="cmt"><b>${c.who}</b><span>${c.time}</span><br>${c.text}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
+      ${t.comments.map(c => `<div class="cmt"><b>${esc(c.who)}</b><span>${esc(c.time)}</span><br>${esc(c.text)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
     </div>
     <div>
       ${t.assignee ? (() => { const emp = MOCK_EMPLOYEES.find(x => x.name === t.assignee); const cfg = emp ? MOCK_AGENT_CONFIGS[emp.id] : null; return cfg ? `<div class="panel"><h3>智能体执行上下文（配置快照）</h3>
-        <p style="font-size:13.5px;line-height:1.7">派单方式：Router 自动派单 · 工具：${cfg.tools.join(",")}<br>
-        长期记忆：${cfg.memoryEnabled ? "开启" : "关闭"} · temperature：${cfg.temperature} · maxTokens：${cfg.maxTokens}<br>
-        历史上下文：历史绩效平均分 ${totalScore(emp.dims, DEFAULT_WEIGHTS)}，累计完成 ${MOCK_TOTALS[emp.id]} 项任务。</p></div>` : ""; })() : ""}
+        <p style="font-size:13.5px;line-height:1.7">派单方式：Router 自动派单 · 工具：${esc(cfg.tools.join(","))}<br>
+        长期记忆：${esc(cfg.memoryEnabled ? "开启" : "关闭")} · temperature：${esc(cfg.temperature)} · maxTokens：${esc(cfg.maxTokens)}<br>
+        历史上下文：历史绩效平均分 ${esc(totalScore(emp.dims, DEFAULT_WEIGHTS))}，累计完成 ${esc(MOCK_TOTALS[emp.id])} 项任务。</p></div>` : ""; })() : ""}
       <div class="panel"><h3>子任务</h3><ul class="check">
-        ${t.subtasks.map(s => `<li class="${s.done ? "done" : ""}">${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}${s.name}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
-      <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">${t.deliverable ?? "尚未提交"}</p></div>
+        ${t.subtasks.map(s => `<li class="${esc(s.done ? "done" : "")}">${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}${esc(s.name)}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
+      <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">${esc(t.deliverable ?? "尚未提交")}</p></div>
       ${t.scoreDetail ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3>
-        ${DIMS.map(([n, k]) => `<div class="scorerow"><span>${n}</span><div class="pbar"><div class="pbar-fill" data-bar="${t.scoreDetail[k]}"></div></div><b data-count="${t.scoreDetail[k]}">0</b></div>`).join("")}
-        <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="${t.score}"></div></div><b data-count="${t.score}" style="color:var(--accent)">0</b></div></div>` : ""}
+        ${DIMS.map(([n, k]) => `<div class="scorerow"><span>${n}</span><div class="pbar"><div class="pbar-fill" data-bar="${esc(t.scoreDetail[k])}"></div></div><b data-count="${esc(t.scoreDetail[k])}">0</b></div>`).join("")}
+        <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="${esc(t.score)}"></div></div><b data-count="${esc(t.score)}" style="color:var(--accent)">0</b></div></div>` : ""}
     </div>
   </div>`;
 animateBars(app);

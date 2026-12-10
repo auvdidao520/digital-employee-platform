@@ -11,6 +11,8 @@ import java.util.Date;
  */
 public class AgentTaskContext {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer taskId;
     private Integer employeeId;
     private String systemPrompt;
@@ -57,4 +59,6 @@ public class AgentTaskContext {
     public void setExecutionContext(String executionContext) { this.executionContext = executionContext; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

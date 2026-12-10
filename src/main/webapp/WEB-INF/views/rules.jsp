@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -17,15 +18,21 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a><a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
+    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
+    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
+    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效看板</a><a href="${ctx}/rules" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
+    <a href="${ctx}/rules" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>规则配置</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="grid2">
     <div class="panel rv"><h3>五维权重</h3><div id="sliders"></div>
       
@@ -51,14 +58,14 @@ function totalScore(e, weights) {
 }
 function renderSliders() {
   sliders.innerHTML = Object.keys(w).map(k =>
-    `<div class="rule-row"><span>\${NAMES[k]}</span><input type="range" min="0" max="60" value="\${w[k]}" oninput="w.\${k}=+this.value;this.nextElementSibling.value=this.value;render()"><output>\${w[k]}</output></div>`).join("");
+    `<div class="rule-row"><span>\${esc(NAMES[k])}</span><input type="range" min="0" max="60" value="\${esc(w[k])}" oninput="w.\${k}=+this.value;this.nextElementSibling.value=this.value;render()"><output>\${esc(w[k])}</output></div>`).join("");
 }
 function render() {
   const rows = ranking.map(e => ({ ...e, total: totalScore(e, w) })).sort((a, b) => b.total - a.total);
   rankBody.innerHTML = rows.map((e, i) => {
     const d = Math.round((e.total - base[e.employeeId]) * 10) / 10;
-    return `<tr><td>\${i + 1}</td><td><b>\${e.employeeName}</b></td><td>\${e.employeeRole}</td><td><b style="color:var(--accent)">\${e.total}</b></td>` +
-      `<td style="color:\${d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)"}">\${d > 0 ? "+" : ""}\${d}</td></tr>`;
+    return `<tr><td>\${esc(i + 1)}</td><td><b>\${esc(e.employeeName)}</b></td><td>\${esc(e.employeeRole)}</td><td><b style="color:var(--accent)">\${esc(e.total)}</b></td>` +
+      `<td style="color:\${esc(d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)")}">\${esc(d > 0 ? "+" : "")}\${d}</td></tr>`;
   }).join("");
 }
 Promise.all([

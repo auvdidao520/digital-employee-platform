@@ -1,0 +1,9 @@
+{"sample":"followup-event","event":{"protocol_version":"0.2","type":"EVENT","connector":"dep","instance":"dep","id":"dep-task-2001-q1","kind":"platform_task.followup","occurred_at":1796058747938,"subject":{"type":"platform_task","id":"2001"},"actor":{"id":"dep:space-owner","type":"user"},"content":{"title":"答复追问","text":"SYNTHETIC ANSWER","attachments":[]},"reply_route":{"action":"message.reply","input":{"message_id":"2001:q1"}}}}
+{"scenario":"S3-followup","step":"question delivery accepted","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"followup new event id","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"followup same subject","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"followup kind","ok":true,"detail":"platform_task.followup"}
+{"scenario":"S3-followup","step":"followup reply_route","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"final delivery accepted","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"both deliveries recorded","ok":true,"detail":""}
+{"scenario":"S3-followup","step":"stdout purity","ok":true,"detail":""}

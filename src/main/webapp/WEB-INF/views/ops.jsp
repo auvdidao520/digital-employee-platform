@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -29,7 +30,7 @@
 <main class="main">
   <div class="topbar">
     <div><h2>总览</h2></div>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <section class="cards">
     <div class="card rv"><div class="label">注册用户</div><div class="num" id="cUser"><div class="skel skel-num"></div></div></div>
@@ -43,7 +44,7 @@
       <table><tbody>
         <tr><td>服务状态</td><td><span class="tag t-doing" id="svcStatus">—</span></td></tr>
         <tr><td>数字员工</td><td id="svcEmp">—</td></tr>
-        <tr><td>运营管理员</td><td>${sessionScope.loginUser.realName}</td></tr>
+        <tr><td>运营管理员</td><td>${fn:escapeXml(sessionScope.loginUser.realName)}</td></tr>
       </tbody></table>
     </div>
   </section>

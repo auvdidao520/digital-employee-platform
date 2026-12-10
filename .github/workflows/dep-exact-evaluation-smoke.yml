@@ -1,0 +1,54 @@
+name: Disposable Vika report exact evaluation
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dep-exact-evaluation-smoke.yml"
+      - "eval-service/**"
+      - "tools/dep-connector-poc/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: volcengine/OpenViking
+          ref: 7143a7ea43cad958befb783e44a567ff9bb709a7
+          path: pinned-upstream
+          persist-credentials: false
+          sparse-checkout: superagent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: eval-service/requirements-freeze.txt
+      - name: Install fixed Vika runtime dependencies
+        working-directory: pinned-upstream/superagent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install unchanged evaluator lock from PyPI
+        run: python -m pip --isolated install --index-url https://pypi.org/simple -r eval-service/requirements-freeze.txt
+      - name: Check two isolated Vika reports with DeepEval
+        env:
+          DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+          OPENAI_API_KEY: ""
+          DEP_FIXTURE_EVAL_PORT: "19681"
+        run: |
+          python -m uvicorn app.main:app --app-dir eval-service --host 127.0.0.1 --port "$DEP_FIXTURE_EVAL_PORT" &
+          evaluator=$!
+          trap 'kill "$evaluator" 2>/dev/null || true; wait "$evaluator" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 80); do
+            kill -0 "$evaluator"
+            if curl -fsS --noproxy '*' --max-time 1 "http://127.0.0.1:$DEP_FIXTURE_EVAL_PORT/health" >/dev/null 2>&1; then break; fi
+            sleep 0.25
+          done
+          curl -fsS --noproxy '*' --max-time 2 "http://127.0.0.1:$DEP_FIXTURE_EVAL_PORT/health" >/dev/null
+          node tools/dep-connector-poc/test/vika-web-dispatch-smoke.mjs pinned-upstream/superagent

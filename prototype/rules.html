@@ -14,9 +14,15 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="chat.html"><i data-lucide="message-square"></i>会话</a>
-    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><a href="employee-board.html"><i data-lucide="users"></i>员工状态</a><a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
+    <a href="index.html"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="employee-board.html"><i data-lucide="users"></i>员工状态</a>
+    <a href="schedules.html"><i data-lucide="alarm-clock"></i>定时任务</a>
+    <a href="knowledge.html"><i data-lucide="library"></i>知识库</a>
+    <a href="performance.html"><i data-lucide="trending-up"></i>绩效考核</a>
+    
+    <a href="tasks.html"><i data-lucide="list-checks"></i>任务协作</a>
     <a href="agents.html"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="performance.html"><i data-lucide="trending-up"></i>绩效看板</a><a href="rules.html" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
+    <a href="rules.html" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="login.html"><i data-lucide="log-out"></i>退出登录</a>
   </nav>
   
 </aside>
@@ -40,13 +46,13 @@ const NAMES = { quality: "质量", efficiency: "效率", business: "业务结果
 const w = { ...DEFAULT_WEIGHTS };
 const base = {}; MOCK_EMPLOYEES.forEach(e => base[e.id] = totalScore(e.dims, DEFAULT_WEIGHTS));
 sliders.innerHTML = Object.keys(w).map(k =>
-  `<div class="rule-row"><span>${NAMES[k]}</span><input type="range" min="0" max="60" value="${w[k]}" oninput="w.${k}=+this.value;this.nextElementSibling.value=this.value;render()"><output>${w[k]}</output></div>`).join("");
+  `<div class="rule-row"><span>${esc(NAMES[k])}</span><input type="range" min="0" max="60" value="${esc(w[k])}" oninput="w.${k}=+this.value;this.nextElementSibling.value=this.value;render()"><output>${esc(w[k])}</output></div>`).join("");
 function render() {
   const rows = [...MOCK_EMPLOYEES].map(e => ({ ...e, total: totalScore(e.dims, w) })).sort((a, b) => b.total - a.total);
   rankBody.innerHTML = rows.map((e, i) => {
     const d = Math.round((e.total - base[e.id]) * 10) / 10;
-    return `<tr><td>${i + 1}</td><td><b>${e.name}</b></td><td>${e.role}</td><td><b style="color:var(--accent)">${e.total}</b></td>` +
-      `<td style="color:${d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)"}">${d > 0 ? "+" : ""}${d}</td></tr>`;
+    return `<tr><td>${esc(i + 1)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.role)}</td><td><b style="color:var(--accent)">${esc(e.total)}</b></td>` +
+      `<td style="color:${esc(d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)")}">${esc(d > 0 ? "+" : "")}${d}</td></tr>`;
   }).join("");
 }
 render(); reveal(document);

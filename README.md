@@ -2,12 +2,14 @@
 
 《Web 服务器端开发》期末大作业。基于 SSM（Spring + Spring MVC + MyBatis）框架开发。
 
-平台以 OpenViking SuperAgent（OVSA）为数字员工原型：一名数字员工即一个 OVSA 实例。整体分四层：
+平台以 OpenViking SuperAgent（OVSA）为数字员工原型：原生模式一空间一 OVSA 实例，数字员工是业务岗位，不是固定 Worker 槽位。现阶段仅限单账号演示，#67/#70 尚未完成。整体分四层：
 
-1. **交互层 — 数字领导 Bot 会话（首页）**：用户登录后进入会话页，向「数字领导」（管理型数字员工）交代需求；数字领导确认派单、同步进度、汇报结果与绩效。一条会话对应一个任务，会话列表即任务列表。任务详情页是数字领导与数字员工的协作记录（派单记录、执行步骤、留言、审核）。
+1. **交互层 — 数字领导会话（首页）**：用户向 Vika Router 提交任务，由 Vika Worker 执行。右侧工单列表进入任务详情，查看派单、执行步骤、留言和审核记录。
 2. **管理层 — 本平台（SSM）**：Router 派单（技能匹配、当前负载、历史绩效加权）、任务状态机（待派发 → 待接单 → 执行中 → 待审核 → 已完成）、全流程留痕（子任务、执行步骤、留言、产出），以及数据总览与绩效看板。
 3. **执行底层 — Vika（OVSA）**：已绑定的数字员工即 Vika 实例，任务经 VikingBot Gateway 的 Chat API 下发执行、执行事件回流，上下文由 OpenViking 承载；未绑定员工走平台内流转（见下「Vika 接入」一节）。
-4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**本系统并未集成 DeepEval 本体**，结算是 QLExpress 公式引擎按可配置公式执行的。
+4. **绩效评估**：指标体系参考 DeepEval 式评估维度（最终回复质量、步骤级工具调用正确性、轨迹评估），落到本平台五维加权模型（质量 35%、效率 20%、业务结果 20%、可靠性与合规 15%、成本效益 10%）；任务验收时自动结算，绩效分回流 Router 影响后续派单，形成闭环。口径说明：DeepEval 是指标设计参考，**DeepEval 独立 PoC 已合入，尚未接入真实业务绩效结算**，结算是 QLExpress 公式引擎按可配置公式执行的。
+
+Node.js 迁移版提供独立的登录与个人空间入口。见 [Node.js 本地启动与测试](node-platform/README.md)。
 
 ## 开发流程
 
@@ -27,10 +29,29 @@
 数据源为 SQLite 嵌入式数据库（单文件、零服务、零账号），应用首次启动时自动建表并导入种子数据。
 
 1. 打包：`mvn package -DskipTests`，将 `target/digital-employee-platform.war` 复制到 Tomcat 的 `webapps/`，启动 Tomcat。
-2. 访问 `http://localhost:8080/digital-employee-platform/`，默认账号 **admin / 123456**（种子数据，另有查看者账号 viewer / 123456；运营管理员账号 **opsadmin / 123456** 登录后进入运营控制台，见下节——以上均为演示密码，上线必须修改）。
+2. 访问 `http://localhost:8080/digital-employee-platform/`，默认账号 **admin / 123456**（种子数据，另有查看者账号 viewer / 123456；运营管理员账号 **opsadmin / 123456** 登录后进入运营控制台，见下节）。
+   **生产警示：以上均为公开的演示默认密码，绝不可直接用于生产环境。** 上线前必须逐个修改种子账号密码，并处理 #49 的强制改密落地（must_change_pwd 在被运营重置后已置位，须由登录强制改密流程消费），在此之前不得开放公网注册与访问。密码存储为 PBKDF2-HMAC-SHA256（600_000 次迭代，对齐 OWASP Password Storage Cheat Sheet 现行推荐），种子口令以哈希入库。
 3. 数据文件落在 Tomcat 工作目录的 `data/dep.db`，重启不丢；想恢复初始数据，停服后删掉该文件再启动即可（会自动重新建表灌种子）。
 
-为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，八张表的结构语义不变（建表脚本需换回 MySQL 方言，见 git 历史中的 sql/schema.sql）。
+为什么选 SQLite 而不是 PostgreSQL：PG 仍需独立安装并常驻数据库服务，违背本项目「零安装、部署即跑」的目标；SQLite 随应用走，最贴合课程演示与单机部署。如需切回 MySQL：把 `pom.xml` 的驱动依赖换回 mysql-connector-j、改 `src/main/resources/db.properties` 的 driver/url/账号密码即可，十六张表的结构语义不变（建表与种子脚本以 `src/main/resources/sql/schema.sql`、`seed.sql` 为唯一事实源，换方言时改此二文件；仓库根目录的旧副本已于 Issue #52 删除）。
+
+## 数字领导的原生工单接入
+
+数字领导是 Vika Router。网页提交需求后，平台登记工单，通过 External Connector 0.2 交给 Router。Vika Worker 执行，平台按实际状态和产出更新工单。网页对话按账号保存在 SQLite。
+
+在 Tomcat 的 `conf/dep-vika.properties` 中配置环回桥接进程和获准派工的网页登录账号。**这是独立单 OWNER 演示库**：配置原生桥接后其他 OWNER 的全部业务页面/API 暂时拒绝访问；已有原生记录时不得通过关闭桥接或更换账号解除限制。不要在混有其他用户私有数据的旧共享库启用。运营面维持仅聚合权限。该临时限制不是 #67/#70 的多租户隔离。
+
+```properties
+dep.vika.bridge-url=http://127.0.0.1:18498
+dep.vika.username=admin
+dep.vika.bridge-token=<与桥接进程 DEP_BRIDGE_TOKEN 一致的至少32字符随机值>
+```
+
+桥接进程必须配置 `DEP_BRIDGE_TOKEN`，不提交真实 token；它是平台与桥接之间的认证凭据，不是 Vika/OV 凭据。运行时数据目录内 `.dep-binding-id` 随同原生数据库保存，替换/恢复数据库时必须轮换标记；旧工单禁止跨绑定重投。工单已登记不代表已建单，原生 SQLite `done`、草稿与未分类回传仅为待核对证据，暂不自动进入待审核，需在工单详情中查看原生草稿与未分类持久化回传，人工核实全部原生工单已结束，选择实际最终成果；系统重新读取证据并比对快照、回传键和正文哈希，确认后才进入业务审核。人工核对记录操作者、时间、证据快照哈希、所选回传键及结果哈希。该核对是当前时点的人工确认，不证明 Router 后续不再建单；正式闭环仍依赖 #69。绩效仍待 #74。浏览器派工要求 HTTPS 或 localhost（Web Crypto 与会话存储用于稳定请求标识）。
+
+## 测试
+
+在项目根目录运行 `mvn test`。各冒烟测试类使用 JUnit 独立临时 SQLite 数据库，保留真实 Spring/MyBatis 初始化及重启验证；测试结束后清理临时文件。测试不删除或修改默认 `data/dep.db`，后台定时器禁用，Vika 接入测试只使用 fake client。
 
 ## 运营控制台（Issue #30）
 
@@ -54,6 +75,10 @@
 | 拉会话记录（消息级对账回收） | `GET /bot/v1/sessions/{id}` |
 
 鉴权：Gateway 非本机监听时需配置 `bot.gateway.token`，本系统下发时以请求头 `X-Gateway-Token` 发送（对应配置项 `vika.api-key`）；同机 loopback 且 Gateway 未配 token 时可留空。
+
+> **执行隔离边界（Issue #64 / PR #67 Review 明确）**：平台的个人空间隔离只作用于平台数据（任务、员工、知识、绩效等按 `space_id` 隔离）。**legacy Vika 网关执行不具备空间隔离**：`vika.base-url` 与 `vika.api-key` 是全局共享配置，所有空间的任务都经同一个 Gateway 执行；员工的「Vika 实例标识」只是 chat 的 `user_id` 会话归属字段，不是独立 runtime、没有独立调度与数据隔离。因此 legacy 执行**仅限受控演示 / 单空间场景**，不得声称多个空间主人已拥有互相隔离的执行环境；平台数据隔离不等于执行隔离。执行面的隔离架构由 Issue #70 在 #57 设计框架下后续设计，本节口径在其落地前持续有效。
+
+> **存量数据归属迁移（Issue #64 / PR #67 第二轮 CR）**：旧共享库升级时按证据归属——任务按创建者、子数据跟随父任务、无创建者信息的表按种子指纹认定；**无证据确认归属的数据不归任何真实空间**，而是进入隔离空间（`space_id = 0`，对全部空间不可见、待人工认领）。迁移前自动备份数据库文件（`.pre-space-v2.bak`），全部归属更新在单个事务内执行，每行决定记入 `space_attribution_log` 清单（表/行/原归属/新归属/依据）。认领路径：核对清单确认归属后，由运维按行 `UPDATE ... SET space_id = <空间主人 id>` 并补记清单一行；本期不提供认领 UI。
 
 配置（`src/main/resources/vika.properties`）：
 

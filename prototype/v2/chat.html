@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话（原型） · 数字员工平台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, icon = DS.icon;
+  var M = window.MOCK;
+  var currentId = null;
+
+  /* ---------- 左栏 ---------- */
+  var sessList = h("div", { "class": "sess-list", id: "sessList" },
+    h("div", { "class": "skel skel-sess" }), h("div", { "class": "skel skel-sess" }),
+    h("div", { "class": "skel skel-sess" }), h("div", { "class": "skel skel-sess" }));
+  var navDefs = [
+    ["chat.html", "message-square", "会话", true], ["dashboard.html", "layout-dashboard", "数据总览", false],
+    ["employee-board.html", "users", "员工状态", false], ["schedules.html", "alarm-clock", "定时任务", false],
+    ["knowledge.html", "library", "知识库", false], ["performance.html", "trending-up", "绩效考核", false],
+    ["task-detail.html", "list-checks", "任务协作", false]
+  ];
+  var sessNav = h("nav", { "class": "sess-nav" },
+    navDefs.map(function (n) { return h("a", { href: n[0], "class": n[3] ? "active" : "" }, icon(n[1]), n[2]); }));
+  var sessCol = h("aside", { "class": "sess-col" },
+    h("div", { "class": "sess-brand" },
+      h("h1", { text: "数字员工平台" }),
+      h("div", { "class": "leader-row" },
+        h("span", { "class": "avatar solid s34" }, icon("bot")),
+        h("div", null, h("b", { text: "数字领导" }), h("span", { text: "派单 · 跟进 · 汇报" })),
+        h("span", { "class": "dot-on" })),
+      h("button", { "class": "btn block", onclick: showNew }, icon("plus"), "新建会话")),
+    sessList, sessNav);
+
+  /* ---------- 右栏 ---------- */
+  var headTitle = h("h2", { text: "数字领导" });
+  var headBadge = h("span", null);
+  var headProgFill = h("div", { "class": "pbar-fill" });
+  var headProg = h("div", { "class": "pbar", style: "display:none" }, headProgFill);
+  var headDetail = h("a", { "class": "btn secondary mini", id: "headDetail", href: "task-detail.html", style: "display:none" }, icon("list-checks"), "协作记录");
+  var backBtn = h("button", { "class": "mini back", onclick: backToList }, icon("arrow-left"), "会话");
+  var flow = h("div", { "class": "chat-flow", id: "chatFlow" });
+  var input = h("textarea", { rows: "1", placeholder: "给数字领导发消息…", id: "composerInput" });
+  input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  var composer = h("div", { "class": "composer" },
+    h("div", { "class": "composer-box" }, input,
+      h("button", { "class": "send-btn", title: "发送", onclick: send }, icon("send"))));
+  var chatMain = h("section", { "class": "chat-main" },
+    h("header", { "class": "chat-head" }, backBtn, headTitle, headBadge, headProg,
+      h("span", { style: "flex:1" }), headDetail,
+      h("span", { "class": "userchip", text: M.me.name + " · " + M.me.role })),
+    flow, composer);
+  var shell = h("div", { "class": "chat-shell" }, sessCol, chatMain);
+  document.body.appendChild(shell);
+  document.body.appendChild(DS.protoBadge());
+  DS.icons();
+
+  /* ---------- 渲染 ---------- */
+  function msg(kind, metaText, bubble, srcKind) {
+    var av = kind === "me" ? null
+      : h("span", { "class": "avatar s30" + (kind === "worker" ? " worker" : "") }, icon(kind === "worker" ? "briefcase" : "bot"));
+    var meta = h("div", { "class": "meta" }, metaText, srcKind ? DS.srcTag(srcKind) : null);
+    return h("div", { "class": "msg " + kind }, av, h("div", { "class": "body" }, meta, bubble));
+  }
+  function bubble(text) { return h("div", { "class": "bubble", text: text }); }
+  function dispatchCard(t, reasonText) {
+    return h("div", { "class": "dispatch-card" },
+      h("div", { "class": "dc-t" }, icon("send"), "派单确认"),
+      h("p", { text: reasonText }),
+      h("div", { "class": "dc-m" }, DS.statusTag(t.status),
+        t.assignee ? h("span", { "class": "tag t-doing", text: t.assignee }) : null,
+        DS.srcTag("platform")));
+  }
+  function renderSessions() {
+    sessList.textContent = "";
+    M.tasks.forEach(function (t) {
+      var item = h("div", { "class": "sess-item" + (t.id === currentId ? " on" : ""), onclick: function () { openTask(t.id); } },
+        h("div", { "class": "t", text: t.title }),
+        h("div", { "class": "m" },
+          h("span", { "class": "sum", text: t.content }),
+          t.status === "待审核" ? h("span", { "class": "tag t-review", text: "待你审核" })
+                                : h("span", { "class": "tm", text: t.created })));
+      sessList.appendChild(item);
+    });
+    DS.icons();
+  }
+  function showHome() {
+    currentId = null; shell.classList.remove("in-flow");
+    headTitle.textContent = "数字领导"; headBadge.textContent = "";
+    headProg.style.display = "none"; headDetail.style.display = "none";
+    flow.textContent = "";
+    flow.appendChild(msg("bot", "数字领导", bubble("你好，我是数字领导。把新需求直接发给我，我来拆解并派给合适的数字员工；进行中的任务点左侧会话跟进。")));
+    var doing = M.tasks.filter(function (t) { return t.status === "执行中"; }).length;
+    var review = M.tasks.filter(function (t) { return t.status === "待审核"; });
+    var done = M.tasks.filter(function (t) { return t.status === "已完成"; }).length;
+    flow.appendChild(msg("bot", "数字领导", bubble("当前进度：执行中 " + doing + " 项 · 待审核 " + review.length + " 项 · 已完成 " + done + " 项。")));
+    if (review.length) flow.appendChild(msg("bot", "数字领导", bubble("待你审核：" + review.map(function (t) { return t.title; }).join("、"))));
+    renderSessions(); DS.icons();
+  }
+  function openTask(id) {
+    var t = M.tasks.filter(function (x) { return x.id === id; })[0]; if (!t) return;
+    currentId = id; shell.classList.add("in-flow");
+    headTitle.textContent = t.title;
+    headBadge.textContent = ""; headBadge.appendChild(DS.statusTag(t.status));
+    headProg.style.display = ""; headDetail.style.display = "inline-flex";
+    requestAnimationFrame(function () { headProgFill.style.width = t.stage + "%"; });
+    flow.textContent = "";
+    flow.appendChild(h("div", { "class": "skel skel-bubble", style: "width:46%" }));
+    flow.appendChild(h("div", { "class": "skel skel-bubble", style: "width:62%" }));
+    setTimeout(function () {
+      flow.textContent = "";
+      if (id === 101) {
+        M.steps101.forEach(function (s) {
+          if (s.kind === "dispatch") {
+            flow.appendChild(msg("bot", "数字领导 · " + s.time,
+              h("div", { style: "padding:0" }, dispatchCard(t, s.text))));
+          } else {
+            var m = msg("step", "数字领导 · 进度同步 · " + s.time, bubble(s.text), s.source);
+            flow.appendChild(m);
+          }
+        });
+        M.comments101.forEach(function (c) {
+          var kind = c.author === M.me.name ? "me" : (c.author === "数字领导" ? "bot" : "worker");
+          flow.appendChild(msg(kind, c.author + " · " + c.time, bubble(c.text)));
+        });
+      } else {
+        flow.appendChild(msg("bot", "数字领导", bubble("任务「" + t.title + "」当前状态：" + t.status + "。详情见协作记录页。")));
+        if (t.id === 104 && M.perf104) {
+          var p = M.perf104;
+          flow.appendChild(msg("bot", "数字领导 · 绩效汇报",
+            h("div", { "class": "score-card" },
+              h("div", { "class": "big", text: String(p.total) }),
+              h("div", { "class": "dims", text: "质量 " + p.quality + " · 效率 " + p.efficiency + "\n业务 " + p.business + " · 合规 " + p.compliance + " · 成本 " + p.cost }))));
+        }
+      }
+      renderSessions(); DS.icons();
+      flow.scrollTop = flow.scrollHeight;
+    }, 450);
+  }
+  function backToList() { shell.classList.remove("in-flow"); }
+  function showNew() {
+    shell.classList.add("in-flow");
+    headTitle.textContent = "新建会话"; headBadge.textContent = "";
+    headProg.style.display = "none"; headDetail.style.display = "none";
+    var titleF = fieldWithErr("任务标题", "nTitle", "如：订单服务代码审查", "请填写任务标题");
+    var contentF = fieldWithErr("需求说明", "nContent", "把要做的事交代清楚，数字领导会拆解并派单", "请填写需求说明", true);
+    var form = h("div", { "class": "new-sess" },
+      h("h3", { text: "向数字领导交代需求" }), titleF.wrap, contentF.wrap,
+      h("div", { "class": "form-actions" },
+        h("button", { "class": "btn", onclick: function () {
+          var ok = true;
+          if (!titleF.input.value.trim()) { titleF.wrap.classList.add("err"); ok = false; } else titleF.wrap.classList.remove("err");
+          if (!contentF.input.value.trim()) { contentF.wrap.classList.add("err"); ok = false; } else contentF.wrap.classList.remove("err");
+          if (!ok) { (titleF.wrap.classList.contains("err") ? titleF.input : contentF.input).focus(); return; }
+          DS.toast("已发送给数字领导（原型模拟）"); showHome();
+        } }, icon("send"), "发送给数字领导")));
+    flow.textContent = ""; flow.appendChild(form); DS.icons();
+  }
+  function fieldWithErr(label, id, ph, errText, isArea) {
+    var input = isArea ? h("textarea", { id: id, rows: "4", placeholder: ph }) : h("input", { id: id, placeholder: ph });
+    var wrap = h("div", { "class": "field" },
+      h("label", null, label, h("span", { "class": "req", text: "*" })),
+      input, h("div", { "class": "err-msg", text: errText }));
+    return { wrap: wrap, input: input };
+  }
+  function send() {
+    var text = input.value.trim(); if (!text) return;
+    input.value = "";
+    flow.appendChild(msg("me", "我 · 刚刚", bubble(text)));
+    var typing = msg("bot", "数字领导", h("div", { "class": "bubble" },
+      h("span", { "class": "typing" }, h("i", null), h("i", null), h("i", null))));
+    flow.appendChild(typing); DS.icons(); flow.scrollTop = flow.scrollHeight;
+    setTimeout(function () {
+      typing.remove();
+      flow.appendChild(msg("bot", "数字领导", bubble("已收到（原型模拟回复）：我来拆解并派单，进度会在会话里同步。")));
+      DS.icons(); flow.scrollTop = flow.scrollHeight;
+    }, 900);
+  }
+
+  /* 首屏：骨架后渲染（模拟加载）；?task=<id> 直达会话（原型演示用） */
+  setTimeout(function () {
+    var q = new URLSearchParams(location.search).get("task");
+    if (q) { showHome(); openTask(Number(q)); } else showHome();
+  }, 500);
+})();
+</script>
+</body>
+</html>

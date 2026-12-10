@@ -1,0 +1,14 @@
+{"sample":"event-envelope","event":{"protocol_version":"0.2","type":"EVENT","connector":"dep","instance":"dep","id":"dep-task-1001-a1","kind":"platform_task.submitted","occurred_at":1796058745042,"subject":{"type":"platform_task","id":"1001"},"actor":{"id":"dep:space-owner","type":"user"},"content":{"title":"给登录页加记住我","text":"SYNTHETIC TASK BODY","attachments":[]},"reply_route":{"action":"message.reply","input":{"message_id":"1001:a1"}}}}
+{"sample":"delivery-record","delivery":{"idempotencyKey":"ld_fake_s2","action":"message.reply","messageId":"1001:a1","body":"SYNTHETIC RESULT BODY","bodySha256":"3898b8a4e732fd505a61888a94554e5a1654875027ecf9b701d98cee5ab1c36e","classification":"unclassified","classificationNote":"协议 payload 无区分普通回复/提问/中间进展/最终成果的结构化字段，未做文本猜测","receivedAt":1796058745228,"attempts":1,"lastAttemptAt":1796058745228,"resultMessageId":"dep:19f46b7f182abf49"}}
+{"scenario":"S2-task-and-reply","step":"event id deterministic","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"event identity","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"event kind","ok":true,"detail":"platform_task.submitted"}
+{"scenario":"S2-task-and-reply","step":"subject","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"reply_route","ok":true,"detail":"{\"action\":\"message.reply\",\"input\":{\"message_id\":\"1001:a1\"}}"}
+{"scenario":"S2-task-and-reply","step":"action RESULT ok","ok":true,"detail":"{\"protocol_version\":\"0.2\",\"type\":\"RESULT\",\"request_id\":\"fake-req-8\",\"ok\":true,\"result\":{\"message_id\":\"dep:19f46b7f182abf49\"}}"}
+{"scenario":"S2-task-and-reply","step":"result message_id dep:*","ok":true,"detail":"dep:19f46b7f182abf49"}
+{"scenario":"S2-task-and-reply","step":"delivery persisted before RESULT (state file has record)","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"delivery keeps message_id + classification unclassified","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"delivery persists FULL body, not a preview","ok":true,"detail":"SYNTHETIC RESULT BODY"}
+{"scenario":"S2-task-and-reply","step":"stdout purity","ok":true,"detail":""}
+{"scenario":"S2-task-and-reply","step":"stop exits 0","ok":true,"detail":""}

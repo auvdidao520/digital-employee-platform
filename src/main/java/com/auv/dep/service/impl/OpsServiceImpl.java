@@ -56,12 +56,13 @@ public class OpsServiceImpl implements OpsService {
     private VikaProperties vikaProperties;
 
     /**
-     * 口径说明（Issue #30）：
-     * - 个人空间数 = OWNER 账号数（一账号一空间）；
+     * 口径说明（Issue #30 / #64）：
+     * - 个人空间数 = OWNER 账号数（一账号一空间，空间标识即空间主人账号 id）；
      * - 今日活跃 = last_login_time 在今天的账号数（登录活跃近似，系统未做行为埋点）；
-     * - 当前数据模型为单空间：全部业务数据归属最早创建的 OWNER 账号的个人空间（种子空间），
-     *   其余空间暂无业务数据，规模聚合为 0；空间「最近活跃」取该空间任务最晚创建时间
-     *   与空间主人最近登录时间的较晚者。
+     * - 空间规模按 space_id 真实归属逐空间聚合（Issue #64 起业务数据已按空间隔离，
+     *   不再使用「全部数据归给最早 OWNER」的单空间近似口径）；
+     *   空间「最近活跃」取该空间任务最晚创建时间与空间主人最近登录时间的较晚者。
+     * - 总览的员工/任务总量为平台口径（跨空间求和），与单空间规模是两个口径，不混用。
      */
     @Override
     public Map<String, Object> overview() {
@@ -104,23 +105,19 @@ public class OpsServiceImpl implements OpsService {
                 owners.add(u);
             }
         }
-        int employeeCount = employeeMapper.countAll();
-        int taskCount = taskMapper.countAll();
-        String taskLatest = taskMapper.maxCreateTime();
         List<Map<String, Object>> spaces = new ArrayList<>();
-        for (int i = 0; i < owners.size(); i++) {
-            SysUser owner = owners.get(i);
+        for (SysUser owner : owners) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("ownerId", owner.getId());
             item.put("ownerUsername", owner.getUsername());
             item.put("ownerName", owner.getRealName());
             item.put("accountStatus", owner.getStatus());
-            boolean seedSpace = i == 0; // 单空间口径：种子数据集归属最早的 OWNER 空间
-            item.put("employeeCount", seedSpace ? employeeCount : 0);
-            item.put("taskCount", seedSpace ? taskCount : 0);
-            item.put("lastActiveTime", seedSpace
-                    ? laterOf(taskLatest, formatTime(owner.getLastLoginTime()))
-                    : formatTime(owner.getLastLoginTime()));
+            // 按 space_id 真实归属逐空间计数（Issue #64）
+            item.put("employeeCount", employeeMapper.countInSpace(owner.getId()));
+            item.put("taskCount", taskMapper.countInSpace(owner.getId()));
+            item.put("lastActiveTime", laterOf(
+                    taskMapper.maxCreateTimeInSpace(owner.getId()),
+                    formatTime(owner.getLastLoginTime())));
             spaces.add(item);
         }
         return spaces;
@@ -182,7 +179,9 @@ public class OpsServiceImpl implements OpsService {
         if (target == null) {
             return false;
         }
-        boolean ok = sysUserMapper.resetPassword(accountId, DEFAULT_PASSWORD) > 0;
+        // 入库的是默认口令的哈希（Issue #47），明文只在本机内存中短暂存在
+        boolean ok = sysUserMapper.resetPassword(accountId,
+                com.auv.dep.common.PasswordHasher.hash(DEFAULT_PASSWORD)) > 0;
         if (ok) {
             audit(operator, "重置密码", target.getUsername(), "已重置为默认密码并标记须改密");
         }

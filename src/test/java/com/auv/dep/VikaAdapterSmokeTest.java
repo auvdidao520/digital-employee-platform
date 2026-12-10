@@ -20,10 +20,11 @@ import com.auv.dep.vo.TaskDetailVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import java.io.File;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,10 +50,9 @@ import static org.junit.Assert.assertTrue;
  *   2. HttpVikaClient 的请求构造/响应解析由 HttpVikaClientParseTest 单测覆盖。
  * 未覆盖的只有 HttpURLConnection 的 socket 传输本身，需在用户本地按 README 真连验证。
  *
- * 配置覆盖说明：spring 的 property-placeholder 为本地文件优先，系统属性盖不住 vika.properties，
- * 故测试在上下文启动后直接改 VikaProperties 单例字段（仅测试内生效）。
+ * 测试上下文默认禁用真实 Vika；仅在 fake client 安装完毕后启用适配层。
  *
- * 注意：与 SqliteSmokeTest 一样会删除并重建项目根目录下 data/dep.db（本地开发库）。
+ * 每个测试类使用独立临时数据库，关闭上下文后由 JUnit 清理。
  */
 public class VikaAdapterSmokeTest {
 
@@ -69,6 +69,9 @@ public class VikaAdapterSmokeTest {
             + "{\"type\":\"response\",\"data\":{\"content\":\"" + REPLY + "\",\"response_id\":\"resp-1\"}"
             + ",\"timestamp\":\"2026-11-30T20:00:40\"}]"
             + ",\"token_usage\":{\"prompt_tokens\":100,\"completion_tokens\":50,\"total_tokens\":150}}";
+
+    @ClassRule
+    public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
 
     private static ClassPathXmlApplicationContext ctx;
     private static FakeVikaClient fake;
@@ -124,14 +127,13 @@ public class VikaAdapterSmokeTest {
 
     @BeforeClass
     public static void startContext() throws Exception {
-        deleteDbFiles();
-        ctx = new ClassPathXmlApplicationContext("spring.xml");
+        ctx = SmokeTestContext.open(databaseDir.getRoot());
         VikaProperties props = ctx.getBean(VikaProperties.class);
-        setField(props, "enabled", true);
         setField(props, "apiKey", "test-gateway-token");
         fake = new FakeVikaClient();
         setField(ctx.getBean(VikaDispatchServiceImpl.class), "vikaClient", fake);
         setField(ctx.getBean(VikaSyncServiceImpl.class), "vikaClient", fake);
+        setField(props, "enabled", true);
     }
 
     @AfterClass
@@ -149,11 +151,11 @@ public class VikaAdapterSmokeTest {
         VikaSyncService vikaSyncService = ctx.getBean(VikaSyncService.class);
 
         // 1. 种子员工小研已绑定 Vika 实例
-        DigitalEmployee xiaoyan = employeeService.get(5);
+        DigitalEmployee xiaoyan = employeeService.get(1, 5);
         assertEquals("vika-xiaoyan", xiaoyan.getVikaInstance());
 
         // 2. 派单任务 106（所需技能「文档编写」，Router 应派给小研）并触发 Vika 下发
-        DispatchResultVO dispatch = taskService.dispatch(106);
+        DispatchResultVO dispatch = taskService.dispatch(1, 106);
         assertEquals(Integer.valueOf(5), dispatch.getEmployeeId());
 
         // 3. fake 收到下发：以绑定实例为 user_id，任务全文在 message 里
@@ -166,7 +168,7 @@ public class VikaAdapterSmokeTest {
         assertTrue("下发内容应含工具约束", fake.lastMessage.get().contains("代码检索"));
 
         // 4. 回流落库：状态推到待审核、会话 ID 已存、Vika 来源步骤齐全
-        TaskDetailVO detail = taskService.detail(106);
+        TaskDetailVO detail = taskService.detail(1, 106);
         assertEquals("待审核", detail.getTask().getStatus());
         assertEquals(SESSION_ID, detail.getTask().getVikaSessionId());
         int vikaSteps = 0;
@@ -199,10 +201,10 @@ public class VikaAdapterSmokeTest {
         int stepsBefore = detail.getSteps().size();
         String syncMsg = vikaSyncService.syncTask(106);
         assertTrue("同步应说明无需同步，实际：" + syncMsg, syncMsg.contains("无需同步"));
-        assertEquals(stepsBefore, taskService.detail(106).getSteps().size());
+        assertEquals(stepsBefore, taskService.detail(1, 106).getSteps().size());
 
         // 7. 审核通过 → 绩效结算走既有路径出分（绩效引擎未改）
-        taskService.changeStatus(106, "审核通过", 90.0, null, null);
+        taskService.changeStatus(1, 106, "审核通过", 90.0, null, null);
         PerformanceRecord record = performanceService.recordOfTask(106);
         assertNotNull("审核通过后应有绩效记录", record);
         assertEquals(Integer.valueOf(5), record.getEmployeeId());
@@ -214,7 +216,7 @@ public class VikaAdapterSmokeTest {
     public void unboundEmployeeUnaffected() {
         TaskService taskService = ctx.getBean(TaskService.class);
         // 任务 101 负责人小惟未绑定 Vika：无会话、无 Vika 来源步骤
-        TaskDetailVO detail = taskService.detail(101);
+        TaskDetailVO detail = taskService.detail(1, 101);
         assertNull(detail.getTask().getVikaSessionId());
         for (TaskStep step : detail.getSteps()) {
             assertTrue("未绑定任务不应有 Vika 来源步骤",
@@ -228,13 +230,4 @@ public class VikaAdapterSmokeTest {
         field.set(target, value);
     }
 
-    private static void deleteDbFiles() {
-        String[] suffixes = {"", "-journal", "-wal", "-shm"};
-        for (String s : suffixes) {
-            File f = new File("data/dep.db" + s);
-            if (f.exists() && !f.delete()) {
-                throw new IllegalStateException("无法删除旧数据文件：" + f);
-            }
-        }
-    }
 }

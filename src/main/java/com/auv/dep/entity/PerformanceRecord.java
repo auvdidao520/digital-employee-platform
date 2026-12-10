@@ -7,6 +7,8 @@ import java.util.Date;
 /** 绩效记录（一次结算一条，历史不回改），对应 performance_record 表 */
 public class PerformanceRecord {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     /** 来源任务，历史补录数据可为 null */
     private Integer taskId;
     private Integer employeeId;
@@ -47,4 +49,6 @@ public class PerformanceRecord {
     public void setEmployeeName(String employeeName) { this.employeeName = employeeName; }
     public String getEmployeeRole() { return employeeRole; }
     public void setEmployeeRole(String employeeRole) { this.employeeRole = employeeRole; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

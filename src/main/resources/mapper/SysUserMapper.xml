@@ -3,12 +3,12 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.SysUserMapper">
     <select id="findByUsername" resultType="SysUser">
-        SELECT id, username, password, real_name, role, account_type, status, must_change_pwd, last_login_time, create_time
+        SELECT id, username, password, real_name, role, account_type, status, must_change_pwd, pwd_version, last_login_time, create_time
         FROM sys_user WHERE username = #{username}
     </select>
 
     <select id="findById" resultType="SysUser">
-        SELECT id, username, real_name, role, account_type, status, must_change_pwd, last_login_time, create_time
+        SELECT id, username, real_name, role, account_type, status, must_change_pwd, pwd_version, last_login_time, create_time
         FROM sys_user WHERE id = #{id}
     </select>
 
@@ -35,8 +35,22 @@
         VALUES (#{username}, #{password}, #{realName}, #{role}, #{accountType}, #{status}, IFNULL(#{mustChangePwd}, 0))
     </insert>
 
+    <!-- 重置密码同时递增 pwd_version（Issue #48）：该账号既有会话下一次请求即被拦截器强制下线 -->
     <update id="resetPassword">
-        UPDATE sys_user SET password = #{password}, must_change_pwd = 1 WHERE id = #{id}
+        UPDATE sys_user SET password = #{password}, must_change_pwd = 1,
+               pwd_version = IFNULL(pwd_version, 0) + 1 WHERE id = #{id}
+    </update>
+
+    <!-- CAS 更新（PR #76 CR）：WHERE 带旧值条件，与运营重置并发时旧值不匹配即 0 行，调用方重读验证 -->
+    <update id="updatePasswordCas">
+        UPDATE sys_user SET password = #{password} WHERE id = #{id} AND password = #{expectedPassword}
+    </update>
+
+    <update id="changePasswordCas">
+        UPDATE sys_user SET password = #{password}, must_change_pwd = 0,
+               pwd_version = IFNULL(pwd_version, 0) + 1
+        WHERE id = #{id} AND password = #{expectedPassword}
+          AND IFNULL(pwd_version, 0) = #{expectedVersion} AND status = '启用'
     </update>
 
     <select id="countAll" resultType="int">
@@ -51,8 +65,9 @@
         SELECT COUNT(*) FROM sys_user WHERE last_login_time &gt;= date('now', 'localtime')
     </select>
 
+    <!-- 状态变更同时递增 pwd_version（Issue #48）：停用立即踢下线；重新启用后旧会话也不复活，须重新登录 -->
     <update id="updateStatus">
-        UPDATE sys_user SET status = #{status} WHERE id = #{id}
+        UPDATE sys_user SET status = #{status}, pwd_version = IFNULL(pwd_version, 0) + 1 WHERE id = #{id}
     </update>
 
     <update id="updateLastLogin">
