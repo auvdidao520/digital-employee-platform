@@ -10,8 +10,10 @@ export function workFollowupHref(anchor,back) {
   return "/tasks/followups?"+params;
 }
 
+export const workFollowupLimit=50;
+
 export function validFollowupSequence(value) {
-  return Number.isInteger(value) && value>0 && value<=50;
+  return Number.isInteger(value) && value>0 && value<=workFollowupLimit;
 }
 
 export function validFollowupText(value) {
@@ -123,7 +125,11 @@ export function workFollowupsStore(db, transaction) {
           return {state:"existing",item:prior};
         }
         const seq=(latest?.seq ?? 0)+1;
-        if (!validFollowupSequence(seq) || (latest && !["result","rejected"].includes(latest.state))) return {state:"blocked"};
+        // Reaching the round limit is terminal, unlike waiting for the
+        // previous round: report it separately so callers do not tell the
+        // user to wait for a result that can never unlock a new round.
+        if (seq>workFollowupLimit) return {state:"limit"};
+        if (latest && !["result","rejected"].includes(latest.state)) return {state:"blocked"};
         // After a rejection the base is the last verified result (or the
         // original report), never the rejected round the bridge never saw.
         const base=latest?.state==="result" ? latest : latestResult.get(intentId) ?? original;
