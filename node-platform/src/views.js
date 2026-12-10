@@ -217,7 +217,7 @@ export function leaderPlansPage(principal, { goals = [], goal = null, unavailabl
   const link = "/team/leader/plans";
   const note = error ? `<p class="error" role="alert">${escape(error)}</p>` : "";
   const stepLabels = {
-    ready:"待派工", blocked:"等待前置报告", unconfirmed:"接收未确认",
+    ready:"待派工", paused:"员工暂停接单", blocked:"等待前置报告", unconfirmed:"接收未确认",
     accepted:"已接收，待报告", reported:"已核验报告", ended:"已结束，未报告"
   };
   const returned = goal?.steps.filter(step=>step.state==="reported").length ?? 0;
@@ -230,6 +230,7 @@ export function leaderPlansPage(principal, { goals = [], goal = null, unavailabl
       <strong>${escape(step.id)} · ${escape(employeeNames?.get(step.employee) ?? "员工编号 " + step.employee)}</strong>
       <p>${escape(step.text)}</p><p>依赖：${step.dependsOn.length ? escape(step.dependsOn.join("、")) : "无"}</p>
       ${step.state ? `<p>${stepLabels[step.state]}</p>` : ""}
+      ${step.state === "paused" ? '<p class="list-note">恢复接单后即可派发，无需重新绑定。</p>' : ""}
       ${step.anchor ? `<p><a class="conversation-link" href="/tasks/detail?anchor=${escape(step.anchor)}&amp;leaderGoal=${escape(goal.id)}">查看原工单</a></p>` : ""}
       ${["ready","unconfirmed"].includes(step.state) ? `<form method="post" action="${link}/dispatch">
         <input type="hidden" name="id" value="${escape(goal.id)}"><input type="hidden" name="step" value="${escape(step.id)}">

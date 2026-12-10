@@ -61,7 +61,8 @@ function projectFiles(prefix, rows) {
       const summary = typeof item.abstract === "string" ? [...item.abstract.trim()].slice(0, 280).join("") : "";
       selected.set(name, { name, summary });
     }
-    if (selected.size >= 40) break;
+    // 不在此截断：未发布导入会占满名额把已发布资料藏掉（Issue #363）；
+    // 发布判定在 published-knowledge.js，展示上限在过滤后施加。响应体本身有 256KB 上限兜底。
   }
   return [...selected.values()];
 }

@@ -59,6 +59,7 @@ function load() {
     regOpen = res.data.registrationOpen; render(); reveal(document);
   }).catch(() => {
     if (mySeq !== seq) return;
+    regOpen = null; // 读取失败即状态未核实，重试只能重读，不能按旧值翻转
     regState.textContent = "读取失败";
     regState.className = "tag t-wait";
     btnReg.textContent = "重试";
@@ -73,13 +74,25 @@ btnReg.onclick = () => {
   fetch(CTX + "/api/ops/settings/registration", { method: "POST",
     body: new URLSearchParams({ open: !regOpen }) }).then(r => r.json()).then(res => {
     if (mySeq !== seq) return;
+    if (res && typeof res.code === "number" && res.code !== 0) {
+      // 服务端明确拒绝，状态确实未改变
+      render();
+      toast(res.msg || "保存失败，注册状态未改变");
+      return;
+    }
     if (!res.data || typeof res.data.registrationOpen !== "boolean") throw new Error("bad response");
     regOpen = res.data.registrationOpen; render();
     toast(regOpen ? "开放注册已开启" : "开放注册已关闭");
   }).catch(() => {
     if (mySeq !== seq) return;
-    render();
-    toast("保存失败，注册状态未改变");
+    // 回执不明确：服务端可能已保存，不能断言状态未改变；标记待核对并重读（Issue #343）
+    regOpen = null;
+    regState.textContent = "待核对";
+    regState.className = "tag t-wait";
+    btnReg.textContent = "核对中…";
+    btnReg.disabled = true;
+    toast("保存回执不明确，正在核对注册状态");
+    load();
   });
 };
 load();

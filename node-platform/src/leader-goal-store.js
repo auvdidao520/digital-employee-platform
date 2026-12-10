@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { validDispatchRequestId } from "./dispatch-intents.js";
 import { validateLeaderPlan } from "./leader-plan.js";
 import { validVikaOrderText } from "./vika-submit-order.js";
+import { dispatchPauseLookup } from "./member-dispatch-control.js";
 
 export const leaderGoalsMigration = `
   CREATE TABLE leader_goals (
@@ -56,6 +57,17 @@ export function leaderGoalStore(db,transaction) {
       LEFT JOIN dispatch_results r ON r.intent_id=a.intent_id
       WHERE i.space_id=? AND i.request_id=? AND i.member_id=? AND i.binding_generation=?
         AND b.binding_key=? AND d.bridge_port=? AND d.bridge_binding=?`);
+  const paused = dispatchPauseLookup(db);
+  const currentBinding = db.prepare(`SELECT 1 FROM team_members m JOIN vika_bindings b ON b.member_id=m.id
+    WHERE m.space_id=? AND m.id=? AND b.generation=? AND b.binding_key=? AND b.state='pending_verification'`);
+  // Pausing is not a binding change: only report it while the approved
+  // binding is still the employee's current one, so a rebound employee
+  // keeps the original binding-unavailable refusal instead.
+  function dispatchPaused(spaceId, step) {
+    const { generation, bindingKey } = step.target;
+    return Boolean(currentBinding.get(spaceId, step.employee, generation, bindingKey)) &&
+      paused(spaceId, step.employee, generation);
+  }
   function readEvidence(spaceId, step) {
     const { generation,bindingKey,port,expectedBinding } = step.target;
     return evidence.get(spaceId, step.requestId, step.employee, generation, bindingKey, port, expectedBinding);
@@ -64,9 +76,12 @@ export function leaderGoalStore(db,transaction) {
     const verified = new Map(plan.map(step => [step.id, readEvidence(spaceId, step)]));
     return plan.map(step => {
       const actual = verified.get(step.id);
-      if (!actual) return {state:step.dependsOn.every(id => verified.get(id)?.state === "reported") ? "ready" : "blocked"};
+      if (!actual) {
+        if (!step.dependsOn.every(id => verified.get(id)?.state === "reported")) return {state:"blocked"};
+        return {state:dispatchPaused(spaceId, step) ? "paused" : "ready"};
+      }
       const {state,anchor,taskId,round,reportId,summary} = actual;
-      const view = {state,anchor};
+      const view = {state:state === "unconfirmed" && dispatchPaused(spaceId, step) ? "paused" : state, anchor};
       if (includeReports && state === "reported") {
         view.report = {taskId,round,reportId,summary:summary.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g,"").trim()};
       }
