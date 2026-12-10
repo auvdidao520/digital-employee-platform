@@ -229,6 +229,11 @@ public class ScheduleServiceImpl implements ScheduleService {
         Date now = new Date();
         int fired = 0;
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        // 两段式（Issue #404）：先把本轮全部到期计划逐条领取、建工单、登记执行历史，
+        // 再逐条派单。派单可能同步等待 Vika 长回复，若领取与派单交错在同一循环里，
+        // 一条等回复就会堵住后面无关到期计划的登记与工单生成。领取仍走 claimDueRun
+        // 的条件更新，同一计划同一触发点不会重复生成；派单语义与顺序不变。
+        List<RunToDispatch> pendingDispatch = new java.util.ArrayList<>();
         for (ScheduledTask snapshot : scheduleMapper.findDue(now)) {
             RunToDispatch prepared;
             try {
@@ -240,7 +245,10 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
             if (prepared == null) continue;
             fired++;
-            if (prepared.run.getTaskId() != null) dispatchPreparedRun(prepared);
+            if (prepared.run.getTaskId() != null) pendingDispatch.add(prepared);
+        }
+        for (RunToDispatch prepared : pendingDispatch) {
+            dispatchPreparedRun(prepared);
         }
         return fired;
     }
