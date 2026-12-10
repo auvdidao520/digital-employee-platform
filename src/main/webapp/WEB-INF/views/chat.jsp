@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,7 +9,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
+<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav1">
 <link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
@@ -23,21 +24,7 @@
       <h1>数字员工平台</h1>
       <button class="btn sess-new" type="button" onclick="showNew()" aria-label="新建工单" title="新建工单"><i data-lucide="plus"></i><span>新建工单</span></button>
     </div>
-    <nav class="sess-nav">
-      <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
-      <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    
-      <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
-      <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-      
-      <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
-      <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-    </nav>
+    <dep:workspaceNav contextPath="${ctx}" activePath="/chat" variant="chat" />
     <div class="chat-resize" id="leftResize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" aria-controls="workspaceSidebar" tabindex="0"></div>
   </aside>
   <section class="chat-main">

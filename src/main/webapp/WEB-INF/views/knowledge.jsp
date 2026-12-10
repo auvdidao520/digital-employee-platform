@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,7 +9,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知识库 · 数字员工平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
+<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav1">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
@@ -16,21 +17,7 @@
 <body>
 <aside class="sidebar">
   <div class="logo"><h1>数字员工平台</h1></div>
-  <nav class="nav">
-    <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge" class="active"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    
-    <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
-    <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-    
-    <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
-    <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-  </nav>
+  <dep:workspaceNav contextPath="${ctx}" activePath="/board/knowledge" variant="workspace" />
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>知识库</h2></div>
