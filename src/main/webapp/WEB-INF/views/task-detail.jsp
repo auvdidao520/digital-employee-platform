@@ -32,6 +32,11 @@ function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
     .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
 }
+function approveWithBusinessScore() {
+  const raw = document.getElementById("inBiz").value.trim();
+  // 留空表示不指定业务结果分，后台按默认值结算；显式输入 0 才是最低分（Issue #267）
+  act("审核通过", raw === "" ? {} : { businessScore: +raw });
+}
 async function showEvidence() {
   const box = document.getElementById("nativeEvidence");
   if (!box) return;
@@ -92,7 +97,7 @@ function load() {
                  <select id="inAssignee">\${employees.map(e => `<option value="\${esc(e.id)}">\${esc(e.name)}</option>`).join("")}</select>
                  <button class="ghost" onclick="act('转交',{assigneeId:+document.getElementById('inAssignee').value})"><i data-lucide="arrow-right"></i>转交</button>`,
       "待审核": `<input id="inBiz" type="number" min="0" max="100" value="85" style="width:110px" title="业务结果分">
-                 <button onclick="act('审核通过',{businessScore:+document.getElementById('inBiz').value})"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
+                 <button onclick="approveWithBusinessScore()"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
                  <button class="ghost" onclick="act('打回')"><i data-lucide="rotate-ccw"></i>打回重做</button>`,
       "已完成": `<select id="inKbCat"><option>复盘经验</option><option>编码规范</option><option>常见 Bug 模式</option><option>接口约定</option></select>
                  <button onclick="post(CTX+'/api/knowledge/from-task/'+TASK_ID,{category:document.getElementById('inKbCat').value}).then(r=>{if(r.code!==0){alert(r.msg);return;}toast('已沉淀到知识库')})"><i data-lucide="library"></i>沉淀到知识库</button>`
