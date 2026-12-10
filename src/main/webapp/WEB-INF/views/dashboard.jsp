@@ -74,7 +74,8 @@ function renderTrend(tasks) {
     const d = new Date(Date.UTC(beijingNow.getUTCFullYear(), beijingNow.getUTCMonth(), beijingNow.getUTCDate() - i));
     const key = d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
     days.push(key.slice(5));
-    counts.push(tasks.filter(x => (x.createTime || "").slice(0, 10) === key).length);
+    // tasks 为 null 表示读取失败、数据未知：柱高留空，不得误显示为 0（Issue #432）。
+    counts.push(tasks ? tasks.filter(x => (x.createTime || "").slice(0, 10) === key).length : null);
   }
   safeChart(document.getElementById("chartTrend7"), {
     animationDuration: 700, tooltip: {}, grid: { left: 30, right: 12, top: 22, bottom: 24 },
@@ -84,6 +85,7 @@ function renderTrend(tasks) {
   });
 }
 let dashRequest = 0;
+let dashTasksLoaded = false; // 动态/趋势是否已有接口确认过的数据（Issue #432）
 function loadDash() {
   // 代次校验（同 #391）：两轮刷新重叠时，较早一轮晚到的成功响应不得覆盖新结果。
   const gen = ++dashRequest;
@@ -106,8 +108,20 @@ function loadDash() {
   });
   fetch(CTX + "/api/tasks").then(r => r.json()).then(res => {
     if (gen !== dashRequest) return;
-    renderFeed(res.data || []); renderTrend(res.data || []);
-  });
+    // 业务失败（code != 0、data=null）不是空列表：不得把动态清空、趋势误报为 0（Issue #432）。
+    if (!res || res.code !== 0 || !Array.isArray(res.data)) { tasksUnavailable(); return; }
+    dashTasksLoaded = true;
+    renderFeed(res.data); renderTrend(res.data);
+  }).catch(() => { if (gen === dashRequest) tasksUnavailable(); });
+}
+function tasksUnavailable() {
+  if (dashTasksLoaded) { // 保留上次确认的动态与趋势，仅提示本轮暂不可刷新
+    toast("任务动态与近 7 日趋势暂不可刷新，已保留上次数据");
+    return;
+  }
+  // 首次加载即失败：显示未知/重试，只有接口确认空列表才显示 0 与「暂无动态」。
+  feedList.innerHTML = '<div class="feed-row"><span>动态读取失败，稍后自动重试</span></div>';
+  renderTrend(null);
 }
 loadDash();
 setInterval(loadDash, 30000);
