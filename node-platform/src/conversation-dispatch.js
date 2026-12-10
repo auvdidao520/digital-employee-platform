@@ -61,6 +61,18 @@ export function conversationDispatch(store, approvals) {
     return binding ? targets(spaceId).find(approval => eligible(spaceId,binding,approval)) ?? null : null;
   }
 
+  function recordTerminal(spaceId,intent,pinned,state,stillAllowed) {
+    try {
+      return store.recordDispatchTerminalObservation(spaceId, {
+        intentId:intent.id,bindingGeneration:intent.bindingGeneration,
+        attemptKey:intent.attemptKey,bridgeBinding:pinned.bridgeBinding
+      },state,Date.now(),stillAllowed);
+    } catch (error) {
+      console.error("原实例回执记录失败",error);
+      return false;
+    }
+  }
+
   const pendingReports = new Map();
   async function pullReport(spaceId, intent, pinned, approval, stillAllowed) {
     const result = await readVikaRoundResult(approval, intent.attemptKey);
@@ -71,18 +83,8 @@ export function conversationDispatch(store, approvals) {
       // a successful report; record that terminal fact so the triage board can
       // find it, while callers still see "no-result" for the detail notice.
       const observed = result.state === "no-result" ? "ended-without-result" : result.state;
-      if (observedTerminalState(observed)) {
-        try {
-          const saved = store.recordDispatchTerminalObservation(spaceId, {
-            intentId: intent.id, bindingGeneration: intent.bindingGeneration,
-            attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-          }, observed, Date.now(), stillAllowed);
-          if (!saved) return "observation-not-saved";
-        } catch (error) {
-          console.error("原实例回执记录失败", error);
-          return "observation-not-saved";
-        }
-      }
+      if (observedTerminalState(observed) &&
+          !recordTerminal(spaceId,intent,pinned,observed,stillAllowed)) return "observation-not-saved";
       return result.state;
     }
     const outcome = store.recordDispatchResult(spaceId, {
@@ -152,6 +154,8 @@ export function conversationDispatch(store, approvals) {
       if (submit && store.dispatchResultForSpace(spaceId,intent.id)) return "already-ended";
       const status=await readVikaStop(approval,intent.attemptKey,submit);
       if(reportTarget(spaceId,intent,pinned)!==approval)return "unavailable";
+      if ((status.state==="stopped" || status.state==="observed-stopped") &&
+          !recordTerminal(spaceId,intent,pinned,"stopped")) return "stopped-not-saved";
       return status.state;
     },
     followups(spaceId,anchor) {
