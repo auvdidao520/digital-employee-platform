@@ -89,7 +89,12 @@ function toggleEnabled(id, currentlyEnabled) {
 }
 function delEmp(id) {
   if (!confirm("确认归档该智能体？归档后退出在册与派单，其快照、配置与绩效历史保留备查。")) return;
-  fetch(CTX + "/api/employees/" + id, { method: "DELETE" }).then(() => { toast("智能体已归档"); load(); });
+  fetch(CTX + "/api/employees/" + id, { method: "DELETE" })
+    .then(r => r.json()).then(res => {
+      if (res.code !== 0) { alert(res.msg || "归档失败"); return; }
+      toast("智能体已归档"); load();
+    })
+    .catch(() => alert("归档请求失败，请检查网络后重试"));
 }
 empForm.onsubmit = ev => {
   ev.preventDefault();
