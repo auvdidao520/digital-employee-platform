@@ -211,7 +211,8 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         const status=reply?'complete':nativeWorkOrders.length?'dispatched':undelivered?'undelivered':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
         const notice=status==='undelivered'?UNDELIVERED_NOTICE:status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
         return {user:turn.text,...(turn.attachmentName?{attachmentName:turn.attachmentName}:{}),assistant:reply?.markdown??notice,status,
-          ...(status==='undelivered'?{requestId:turn.turnId}:{}),
+          ...(status==='undelivered'?{requestId:turn.turnId,
+            ...(turn.attachmentId?{attachmentId:turn.attachmentId}:{})}:{}),
           active:workActive||(status!=='undelivered'&&!reply&&age<replyWaitMs+latePollMs),
           assistantMarkdown:reply?.markdown??null,workOrder:null,
           ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{}),
