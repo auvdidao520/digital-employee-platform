@@ -148,7 +148,7 @@ int active = employeeMapper.countActiveTasksExcluding(employee.getId(), excludeT
 if (active >= config.getConcurrencyLimit()) {
 return false;
 }
-int today = contextMapper.countTodayAssignments(employee.getId(), excludeTaskId);
+int today = contextMapper.countTodayAssignments(employee.getId());
 return today < config.getDailyTaskLimit();
 }
 
@@ -166,7 +166,7 @@ if (active >= config.getConcurrencyLimit()) {
 throw new IllegalStateException("智能体「" + employee.getName() + "」已达并发上限（"
 + active + "/" + config.getConcurrencyLimit() + "），不能再接新任务");
 }
-int today = contextMapper.countTodayAssignments(employee.getId(), task.getId());
+int today = contextMapper.countTodayAssignments(employee.getId());
 if (today >= config.getDailyTaskLimit()) {
 throw new IllegalStateException("智能体「" + employee.getName() + "」已达每日任务上限（"
 + today + "/" + config.getDailyTaskLimit() + "），不能再接新任务");

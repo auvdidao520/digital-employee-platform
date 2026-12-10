@@ -80,7 +80,16 @@ public class DatabaseInitializer implements InitializingBean {
                     + " AND platform_task_id IN (SELECT id FROM task WHERE status<>'已完成')");
         }
         ensureSpaceIsolation(freshDatabase);
+        ensureAssignmentHistory();
         ensurePasswordHashes();
+    }
+
+    private void ensureAssignmentHistory() throws Exception {
+        ResourceDatabasePopulator migration = new ResourceDatabasePopulator();
+        migration.setSqlScriptEncoding("UTF-8");
+        migration.setSeparator("@@"); // The SQLite trigger body contains a semicolon.
+        migration.addScript(new ClassPathResource("sql/agent-assignment-history.sql"));
+        migration.execute(dataSource);
     }
 
     /**

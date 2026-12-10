@@ -41,7 +41,7 @@ public interface AgentService {
      */
     AgentTaskContext prepareContext(Task task, DigitalEmployee employee, String dispatchMode);
 
-    /** 落库快照（同任务先删后插，保证转交后只有最新一份）并写一条 task_step 配置快照留痕 */
+    /** 更新当前快照；分配历史和 task_step 留痕随事务写入 */
     AgentTaskContext saveContext(AgentTaskContext context);
 
     /** 手动指派的原子段：生成快照 + 更新任务负责人/状态 + 落快照与留痕（同一事务） */
