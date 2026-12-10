@@ -34,7 +34,8 @@ jobs:
       - name: Verify original page regressions
         run: node --test src/test/js/*.test.cjs
       - name: Build the original Java WAR
-        run: mvn -B compile war:war
+        # Use the WAR plugin version pinned in pom.xml without resolving the plugin prefix.
+        run: mvn -B compile org.apache.maven.plugins:maven-war-plugin:3.4.0:war
       - name: Install pinned Chromium test tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/dep-chat-browser" --ignore-scripts --no-audit --no-fund playwright@1.57.0
