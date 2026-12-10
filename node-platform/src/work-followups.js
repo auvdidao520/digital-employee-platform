@@ -117,8 +117,10 @@ export function workFollowupsStore(db, transaction) {
           // A definitively rejected attempt may be resubmitted under its
           // original requestId, but only while it is still the latest round;
           // reopening an older seq after a newer round would reorder history.
+          // Report that as superseded, not blocked: the newer round may
+          // already be finished, so "previous round unfinished" would lie.
           if (prior.state==="rejected") {
-            if (latest?.seq!==prior.seq) return {state:"blocked"};
+            if (latest?.seq!==prior.seq) return {state:"superseded"};
             reopen.run(intentId,prior.seq);
             return {state:"existing",item:bySeq.get(intentId,prior.seq)};
           }

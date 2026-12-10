@@ -559,14 +559,17 @@ function followupFields(anchor,back,operation) {
 }
 
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
+  // Rows are newest first; only rows[0] may be retried. An older rejected
+  // round is history once a newer round exists and must not offer retry.
   const atLimit=Boolean(data?.rows?.[0] && data.rows[0].seq>=workFollowupLimit);
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
       ${data.newWorkBlocked==="paused" ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' :
         data.newWorkBlocked==="runtime-conflict" ? '<p class="list-note">实例标记与其他绑定冲突，不能发送新追问；已有记录仍可核对。</p>' : ""}
       ${atLimit ? `<p class="list-note">原工单追问已达 ${workFollowupLimit} 轮上限，不能再发送新追问；已有记录仍可查看。</p>` : ""}
-      ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
-        <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
+      ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map((item,index)=>`<li><div class="expansion-record">
+        <strong>追问 ${item.seq}</strong><p>${item.state==="rejected" && index>0 ?
+          "原实例明确未接收，未入队；已有更新轮次，仅作历史记录" : followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
 ${escape(item.instruction)}</pre></details>
         ${item.state==="result" ? `<details class="dispatch-original" open><summary>原员工本轮报告</summary>
@@ -576,7 +579,7 @@ ${escape(item.draft)}</pre></details>` : ""}
           `<form method="post" action="/tasks/followups/action">
             ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
             <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
-        ${data.available && !data.newWorkBlocked && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
+        ${data.available && !data.newWorkBlocked && index===0 && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}

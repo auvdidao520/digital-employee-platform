@@ -642,6 +642,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (["queued","running","result","ended","mismatch"].includes(outcome)) return redirect(response,workFollowupHref(anchor,back));
     const messages={
       missing:[404,"追问不存在或不可访问。"], blocked:[409,"上一条追问尚未确认结果，不能并发再开一轮。"],
+      superseded:[409,"已有更新的追问轮次，这条旧追问不能再重试；历史记录仍可查看。"],
       limit:[409,"原工单追问已达 50 轮上限，不能再发送新追问；已有记录仍可查看。"],
       conflict:[409,"原工单已变更或收到不同的同编号内容，未改投。"],
       "target-unavailable":[409,"原员工实例不可用，未改投其他实例。"],
