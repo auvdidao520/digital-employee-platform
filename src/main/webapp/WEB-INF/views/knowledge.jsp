@@ -32,37 +32,68 @@
       <div class="field"><label>分类</label><select id="kCategory">
         <option>编码规范</option><option>常见 Bug 模式</option><option>接口约定</option><option>复盘经验</option></select></div>
       <div class="field" style="grid-column:1/-1"><label>正文</label><input id="kContent" placeholder="条目正文"></div>
-      <div class="form-actions"><button class="btn" type="submit"><i data-lucide="check"></i>保存</button></div>
+      <div class="form-actions"><button class="btn" type="submit" id="saveKnowledge"><i data-lucide="check"></i>保存</button></div>
     </form>
   </div>
 </main>
 <script>
 const CTX = "${ctx}";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let curCategory = "", curKeyword = "";
+let curCategory = "", curKeyword = "", categories = [];
+let searchVersion = 0, detailVersion = 0, categoryVersion = 0, saving = false;
+const saveKnowledge = document.getElementById("saveKnowledge");
+async function knowledgeRequest(path, init) {
+  const response = await fetch(CTX + path, {cache:"no-store", ...init});
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.code !== 0) throw Error(payload?.msg || "请求未确认，请稍后重试");
+  return payload.data;
+}
+function clearDetail() {
+  ++detailVersion;
+  kbDetail.style.display = "none";
+  kbDetail.textContent = "";
+}
 // 转义边界：srcLine 是可信构建器（用户字段在内部逐个 esc），调用处禁止再整体 esc（CR #75-2）
 function srcLine(e) {
   if (e.sourceType === "任务沉淀") return "任务沉淀" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) + (e.sourceEmployeeArchived ? "（已归档）" : "") : "") + (e.sourceTaskTitle ? " · 任务「" + esc(e.sourceTaskTitle) + "」" : "");
   if (e.sourceType === "Vika 回流") return "来源 Vika" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) + (e.sourceEmployeeArchived ? "（已归档）" : "") : "");
   return "手动新增";
 }
-function loadChips() {
-  fetch(CTX + "/api/knowledge/categories").then(r => r.json()).then(res => {
-    const cats = res.data || [];
-    kbChips.innerHTML = ['<button class="kb-chip ' + (curCategory === "" ? "on" : "") + '" data-cat="">全部</button>']
-      .concat(cats.map(c => '<button class="kb-chip ' + (curCategory === c ? "on" : "") + '" data-cat="' + esc(c) + '">' + esc(c) + "</button>")).join("");
-    kbChips.querySelectorAll(".kb-chip").forEach(b => b.onclick = () => { curCategory = b.dataset.cat; loadChips(); load(); });
-    icons(kbToolbar);
+function renderChips() {
+  kbChips.innerHTML = ['<button type="button" class="kb-chip ' + (curCategory === "" ? "on" : "") + '" data-cat="">全部</button>']
+    .concat(categories.map(c => '<button type="button" class="kb-chip ' + (curCategory === c ? "on" : "") + '" data-cat="' + esc(c) + '">' + esc(c) + "</button>")).join("");
+  kbChips.querySelectorAll(".kb-chip").forEach(b => b.onclick = () => {
+    curCategory = b.dataset.cat;
+    clearDetail();
+    renderChips();
+    load();
   });
+  icons(kbToolbar);
 }
-function load() {
+async function loadChips() {
+  const version = ++categoryVersion;
+  try {
+    const list = await knowledgeRequest("/api/knowledge/categories");
+    if (!Array.isArray(list)) throw Error("分类数据格式无效");
+    if (version !== categoryVersion) return;
+    categories = list;
+  } catch (error) {
+    if (version !== categoryVersion) return;
+    toast("分类暂不可读取：" + error.message);
+  }
+  renderChips();
+}
+async function load() {
+  const version = ++searchVersion;
   kbGrid.innerHTML = Array.from({length: 3}).map(() =>
     '<div class="kb-card"><div class="sk sk-line" style="width:45%"></div><div class="sk sk-line" style="width:80%"></div><div class="sk sk-line" style="width:65%"></div></div>').join("");
   const q = new URLSearchParams();
   if (curCategory) q.set("category", curCategory);
   if (curKeyword) q.set("keyword", curKeyword);
-  fetch(CTX + "/api/knowledge?" + q.toString()).then(r => r.json()).then(res => {
-    const list = res.data || [];
+  try {
+    const list = await knowledgeRequest("/api/knowledge?" + q.toString());
+    if (!Array.isArray(list)) throw Error("检索数据格式无效");
+    if (version !== searchVersion) return;
     kbGrid.innerHTML = list.length ? list.map(e => `
       <div class="kb-card" onclick="showDetail(\${esc(e.id)})">
         <span class="tag t-doing">\${esc(e.category || "未分类")}</span>
@@ -70,29 +101,55 @@ function load() {
         <div class="kb-src">\${srcLine(e)} · 更新于 \${esc(e.updateTime || "")}</div>
       </div>`).join("") : '<div class="kb-card"><h4>暂无条目</h4><p>换个分类或关键词试试。</p></div>';
     icons(kbGrid); reveal(document);
-  });
+  } catch (error) {
+    if (version !== searchVersion) return;
+    kbGrid.innerHTML = '<div class="kb-card" role="status"><h4>查询失败</h4><p>' + esc(error.message) + '</p></div>';
+  }
 }
-function showDetail(id) {
-  fetch(CTX + "/api/knowledge/" + id).then(r => r.json()).then(res => {
-    if (res.code !== 0) { alert(res.msg); return; }
-    const e = res.data;
+async function showDetail(id) {
+  const version = ++detailVersion;
+  kbDetail.style.display = "";
+  kbDetail.textContent = "正在读取条目…";
+  try {
+    const e = await knowledgeRequest("/api/knowledge/" + id);
+    if (!e || typeof e.title !== "string") throw Error("条目数据格式无效");
+    if (version !== detailVersion) return;
     kbDetail.innerHTML = "<h3>" + esc(e.title) + "</h3>"
       + '<div class="kb-src" style="margin:0 0 10px">' + esc(e.category || "") + " · " + srcLine(e) + " · 更新于 " + esc(e.updateTime || "") + "</div>"
       + '<div class="kb-detail-body">' + esc(e.content || "") + "</div>";
     kbDetail.style.display = "";
-    kbDetail.scrollIntoView({ behavior: "smooth" });
-  });
+    kbDetail.scrollIntoView({behavior:"smooth"});
+  } catch (error) {
+    if (version === detailVersion) kbDetail.textContent = "读取条目失败：" + error.message;
+  }
 }
 let kwTimer;
-kbKeyword.oninput = () => { clearTimeout(kwTimer); kwTimer = setTimeout(() => { curKeyword = kbKeyword.value.trim(); load(); }, 250); };
-kbForm.onsubmit = ev => {
+kbKeyword.oninput = () => {
+  ++searchVersion;
+  clearDetail();
+  clearTimeout(kwTimer);
+  curKeyword = kbKeyword.value.trim();
+  kwTimer = setTimeout(load,250);
+};
+kbForm.onsubmit = async ev => {
   ev.preventDefault();
-  fetch(CTX + "/api/knowledge", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: kTitle.value, category: kCategory.value, content: kContent.value }) })
-    .then(r => r.json()).then(res => {
-      if (res.code !== 0) { alert(res.msg || "保存失败"); return; }
-      toast("知识条目已新增"); kbForm.reset(); loadChips(); load();
-    });
+  if (saving) return;
+  saving = true;
+  saveKnowledge.disabled = true;
+  try {
+    const saved = await knowledgeRequest("/api/knowledge", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({title:kTitle.value, category:kCategory.value, content:kContent.value})});
+    if (!Number.isSafeInteger(saved?.id) || saved.id < 1) throw Error("未能确认条目编号");
+    toast("知识条目已新增");
+    kbForm.reset();
+    loadChips();
+    load();
+  } catch (error) {
+    toast("保存未确认，请先刷新列表再重试：" + error.message);
+  } finally {
+    saving = false;
+    saveKnowledge.disabled = false;
+  }
 };
 loadChips(); load();
 </script>

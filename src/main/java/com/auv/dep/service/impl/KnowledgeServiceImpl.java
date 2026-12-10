@@ -25,7 +25,9 @@ public class KnowledgeServiceImpl implements KnowledgeService {
 
     @Override
     public List<KnowledgeEntry> list(Integer spaceId, String category, String keyword) {
-        return knowledgeMapper.findList(spaceId, category, keyword);
+        String literalKeyword = keyword == null ? null : keyword
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return knowledgeMapper.findList(spaceId, category, literalKeyword);
     }
 
     @Override
