@@ -158,11 +158,11 @@ export function conversationDispatch(store, approvals) {
           !recordTerminal(spaceId,intent,pinned,"stopped")) return "stopped-not-saved";
       return status.state;
     },
-    followups(spaceId,anchor) {
+    followups(spaceId,anchor,page=1) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return null;
-      const rows=store.workFollowupsForSpace(spaceId,source.intent.id);
-      return rows ? { rows, available:Boolean(source.approval),
+      const history=store.workFollowupPageForSpace(spaceId,source.intent.id,page);
+      return history ? { ...history, available:Boolean(source.approval),
         newWorkBlocked:source.approval ? deliveryRestriction(spaceId,source.approval) : null } : null;
     },
     async startFollowup(spaceId,anchor,requestId,instruction) {
