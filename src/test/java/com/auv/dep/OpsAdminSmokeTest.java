@@ -144,6 +144,18 @@ public class OpsAdminSmokeTest {
     }
 
     @Test
+    public void accountSearchTreatsLikeWildcardsLiterally() {
+        // Issue #292：下划线/百分号是普通字符，不得当 LIKE 通配符匹配到别的账号
+        assertNull(users().register("review_owner", "abc123", "下划线账号"));
+        assertNull(users().register("reviewXowner", "abc123", "无下划线账号"));
+        List<Map<String, Object>> found = ops().accounts("review_owner", null);
+        assertEquals("查含下划线的完整账号应只命中它本身", 1, found.size());
+        assertEquals("review_owner", found.get(0).get("username"));
+        assertEquals("百分号按字面匹配，无账号含此字符应 0 命中", 0, ops().accounts("%", null).size());
+        assertEquals("正常子串关键词仍可匹配两个账号", 2, ops().accounts("review", null).size());
+    }
+
+    @Test
     public void disableEnableWithAudit() {
         Integer viewerId = accountId("viewer");
         assertNotNull(viewerId);

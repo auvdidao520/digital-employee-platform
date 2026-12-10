@@ -125,8 +125,11 @@ public class OpsServiceImpl implements OpsService {
 
     @Override
     public List<Map<String, Object>> accounts(String keyword, String status) {
+        // 关键词按字面匹配：转义 LIKE 通配符，与知识库查询同一口径（Issue #292）
+        String literalKeyword = keyword == null ? null : keyword
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_");
         List<Map<String, Object>> accounts = new ArrayList<>();
-        for (SysUser u : sysUserMapper.searchAccounts(keyword, status)) {
+        for (SysUser u : sysUserMapper.searchAccounts(literalKeyword, status)) {
             accounts.add(accountView(u));
         }
         return accounts;

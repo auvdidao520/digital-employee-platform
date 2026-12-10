@@ -23,7 +23,7 @@
         FROM sys_user
         <where>
             <if test="keyword != null and keyword != ''">
-                AND (username LIKE '%' || #{keyword} || '%' OR real_name LIKE '%' || #{keyword} || '%')
+                AND (username LIKE '%' || #{keyword} || '%' ESCAPE '!' OR real_name LIKE '%' || #{keyword} || '%' ESCAPE '!')
             </if>
             <if test="status != null and status != ''">AND status = #{status}</if>
         </where>
