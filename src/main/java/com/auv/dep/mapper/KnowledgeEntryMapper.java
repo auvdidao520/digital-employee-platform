@@ -10,6 +10,11 @@ public interface KnowledgeEntryMapper {
                                   @Param("category") String category,
                                   @Param("keyword") String keyword);
     KnowledgeEntry findById(Integer id);
+    KnowledgeEntry findIdenticalDeposit(@Param("spaceId") Integer spaceId,
+                                        @Param("sourceTaskId") Integer sourceTaskId,
+                                        @Param("title") String title,
+                                        @Param("category") String category,
+                                        @Param("content") String content);
     int insert(KnowledgeEntry entry);
     List<String> findCategories(@Param("spaceId") Integer spaceId);
 }
