@@ -19,6 +19,10 @@ public interface ScheduledTaskMapper {
     int update(ScheduledTask schedule);
     int deleteById(Integer id);
     int updateRunTimes(@Param("id") Integer id, @Param("lastRunAt") Date lastRunAt, @Param("nextRunAt") Date nextRunAt);
+    /** Advance only the still-enabled occurrence whose exact due time was read. */
+    int claimDueRun(@Param("spaceId") Integer spaceId, @Param("id") Integer id, @Param("dueAt") Date dueAt,
+                    @Param("firedAt") Date firedAt, @Param("nextRunAt") Date nextRunAt);
     int insertRun(ScheduledTaskRun run);
+    int updateRunResult(ScheduledTaskRun run);
     List<ScheduledTaskRun> findRuns(Integer scheduleId);
 }

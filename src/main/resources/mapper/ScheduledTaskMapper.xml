@@ -47,6 +47,14 @@
     <update id="updateRunTimes">
         UPDATE scheduled_task SET last_run_at = #{lastRunAt}, next_run_at = #{nextRunAt} WHERE id = #{id}
     </update>
+    <update id="claimDueRun">
+        UPDATE scheduled_task SET last_run_at = #{firedAt}, next_run_at = #{nextRunAt}
+        WHERE id = #{id} AND space_id = #{spaceId} AND enabled = 1 AND next_run_at = #{dueAt}
+    </update>
+    <update id="updateRunResult" parameterType="ScheduledTaskRun">
+        UPDATE scheduled_task_run SET result = #{result}
+        WHERE id = #{id} AND space_id = #{spaceId} AND schedule_id = #{scheduleId}
+    </update>
     <insert id="insertRun" parameterType="ScheduledTaskRun" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO scheduled_task_run (space_id, schedule_id, task_id, result)
         VALUES (#{spaceId}, #{scheduleId}, #{taskId}, #{result})

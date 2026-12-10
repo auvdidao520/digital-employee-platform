@@ -292,6 +292,17 @@ export async function verifyOriginalChat(origin, javaDb) {
     } finally {
       await tasksPage.unroute(dispatchUrl, blockDispatch);
     }
+    const tasksUrl = origin + "/api/tasks";
+    const blockTasks = route => route.abort("failed");
+    await tasksPage.route(tasksUrl, blockTasks);
+    try {
+      await tasksPage.goto(origin + "/chat");
+      await tasksPage.locator(".markdown-reply").filter({hasText:"已收到测试回复"}).waitFor({state:"visible"});
+      await tasksPage.getByText("原有工单暂不可读取", {exact:true}).waitFor({state:"visible"});
+      assert.equal(await tasksPage.locator("#composerInput").isEnabled(), true);
+    } finally {
+      await tasksPage.unroute(tasksUrl, blockTasks);
+    }
     console.log("Original task list: real Java login and SQLite; missing agent list and failed dispatch do not hide or duplicate tasks.");
     console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape, scoped drafts, explicit retry, lost acknowledgement and IME Enter passed.");
   } finally {
