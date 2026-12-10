@@ -39,6 +39,8 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Autowired
     private ScheduledTaskMapper scheduleMapper;
     @Autowired
+    private com.auv.dep.mapper.DigitalEmployeeMapper employeeMapper;
+    @Autowired
     private TaskService taskService;
     @Autowired
     private DigitalEmployeeMapper employeeMapper;
@@ -61,14 +63,32 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
     }
 
-    @Override
-    public List<ScheduledTask> list() {
-        return scheduleMapper.findAll();
+    /** 指派人必须同属该空间（Issue #64）：跨空间员工按不存在拒绝，避免到期触发时才失败 */
+    private void requireAssigneeInSpace(Integer spaceId, ScheduledTask s) {
+        if (s.getAssigneeId() == null) {
+            return;
+        }
+        com.auv.dep.entity.DigitalEmployee e = employeeMapper.findById(s.getAssigneeId());
+        if (e == null || !spaceId.equals(e.getSpaceId())) {
+            throw new IllegalArgumentException("智能体不存在：" + s.getAssigneeId());
+        }
     }
 
     @Override
-    public ScheduledTask get(Integer id) {
-        return scheduleMapper.findById(id);
+    public List<ScheduledTask> list(Integer spaceId) {
+        return scheduleMapper.findAll(spaceId);
+    }
+
+    @Override
+    public ScheduledTask get(Integer spaceId, Integer id) {
+        ScheduledTask s = scheduleMapper.findById(id);
+        return s == null || !spaceId.equals(s.getSpaceId()) ? null : s;
+    }
+
+    /** 归属校验：定时任务不存在或不属于该空间统一返回 null（Issue #64） */
+    private ScheduledTask requireInSpace(Integer spaceId, Integer id) {
+        ScheduledTask s = scheduleMapper.findById(id);
+        return s == null || !spaceId.equals(s.getSpaceId()) ? null : s;
     }
 
     /** 校验并归一：预设频率覆盖 cron；cron 必须可解析；重算下次执行时间 */
@@ -94,7 +114,9 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     @Override
     @Transactional
-    public ScheduledTask create(ScheduledTask schedule) {
+    public ScheduledTask create(Integer spaceId, ScheduledTask schedule) {
+        schedule.setSpaceId(spaceId); // 归属由服务端会话决定（Issue #64）
+        requireAssigneeInSpace(spaceId, schedule);
         normalize(schedule);
         validateAssignee(schedule);
         scheduleMapper.insert(schedule);
@@ -103,10 +125,12 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     @Override
     @Transactional
-    public ScheduledTask update(ScheduledTask schedule) {
-        if (scheduleMapper.findById(schedule.getId()) == null) {
+    public ScheduledTask update(Integer spaceId, ScheduledTask schedule) {
+        if (requireInSpace(spaceId, schedule.getId()) == null) {
             return null;
         }
+        schedule.setSpaceId(spaceId);
+        requireAssigneeInSpace(spaceId, schedule);
         normalize(schedule);
         validateAssignee(schedule);
         scheduleMapper.update(schedule);
@@ -115,14 +139,17 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     @Override
     @Transactional
-    public boolean delete(Integer id) {
+    public boolean delete(Integer spaceId, Integer id) {
+        if (requireInSpace(spaceId, id) == null) {
+            return false;
+        }
         return scheduleMapper.deleteById(id) > 0;
     }
 
     @Override
     @Transactional
-    public ScheduledTask toggle(Integer id, boolean enabled) {
-        ScheduledTask s = scheduleMapper.findById(id);
+    public ScheduledTask toggle(Integer spaceId, Integer id, boolean enabled) {
+        ScheduledTask s = requireInSpace(spaceId, id);
         if (s == null) {
             return null;
         }
@@ -138,7 +165,10 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     @Override
-    public List<ScheduledTaskRun> runs(Integer scheduleId) {
+    public List<ScheduledTaskRun> runs(Integer spaceId, Integer scheduleId) {
+        if (requireInSpace(spaceId, scheduleId) == null) {
+            return java.util.Collections.emptyList();
+        }
         return scheduleMapper.findRuns(scheduleId);
     }
 
@@ -149,6 +179,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         int fired = 0;
         for (ScheduledTask s : due) {
             ScheduledTaskRun run = new ScheduledTaskRun();
+            run.setSpaceId(s.getSpaceId());
             run.setScheduleId(s.getId());
             try {
                 if (s.getAssigneeId() != null) {
@@ -163,13 +194,14 @@ public class ScheduleServiceImpl implements ScheduleService {
                 t.setContent(s.getTaskContent());
                 t.setRequiredSkill(s.getRequiredSkill());
                 t.setPriority("中");
-                Task created = taskService.create(t, 1);
+                // 生成的任务归属该定时任务所在的空间（Issue #64；原实现写死创建人 1 是 bug）
+                Task created = taskService.create(t, s.getSpaceId());
                 run.setTaskId(created.getId());
                 if (s.getAssigneeId() != null) {
-                    taskService.assign(created.getId(), s.getAssigneeId());
+                    taskService.assign(s.getSpaceId(), created.getId(), s.getAssigneeId());
                     run.setResult("已生成任务 #" + created.getId() + "，指派给员工 #" + s.getAssigneeId());
                 } else {
-                    DispatchResultVO d = taskService.dispatch(created.getId());
+                    DispatchResultVO d = taskService.dispatch(s.getSpaceId(), created.getId());
                     run.setResult("已生成任务 #" + created.getId() + "，Router 派给" + d.getEmployeeName() + "（" + d.getReason() + "）");
                 }
             } catch (Exception e) {

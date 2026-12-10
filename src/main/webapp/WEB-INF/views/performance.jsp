@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -18,7 +19,7 @@
   <div class="logo"><h1>数字员工平台</h1></div>
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a><div class="nav-group">看板</div>
+    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
@@ -33,7 +34,7 @@
 <main class="main">
   <div class="topbar"><div><h2>绩效考核</h2></div>
   <span class="upd-note" id="updNote"></span>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="panel rv"><h3 id="rankTitle">员工排行榜</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>质量</th><th>效率</th><th>业务</th><th>合规</th><th>成本</th><th>综合分</th></tr></thead>
     <tbody id="rankBody"><tr><td colspan="9"><div class="skel skel-line"></div></td></tr><tr><td colspan="9"><div class="skel skel-line"></div></td></tr><tr><td colspan="9"><div class="skel skel-line"></div></td></tr></tbody></table></div>
@@ -51,6 +52,8 @@ function ensureCharts() {
   if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
 }
 let deltas = {};
+// 转义边界：deltaHtml 返回的是可信标记（结构为代码常量、仅插值数字名次差），调用处禁止再 esc，
+// 否则标签会被转义成文字；用户数据（姓名/岗位等）才走 esc（CR #75-2）
 function deltaHtml(id) {
   const d = deltas[id];
   if (d == null) return '<span class="delta flat">—</span>';
@@ -63,9 +66,9 @@ function dimCell(v) {
 }
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
-    `<tr class="\${e.employeeId === selId ? "sel" : ""}" style="cursor:pointer" onclick="pick(\${e.employeeId})"><td>\${i + 1}\${deltaHtml(e.employeeId)}</td><td><b>\${e.employeeName}</b>\${e.employeeArchived ? "（已归档）" : ""}</td><td>\${e.employeeRole}</td>` +
+    `<tr class="\${esc(e.employeeId === selId ? "sel" : "")}" style="cursor:pointer" onclick="pick(\${esc(e.employeeId)})"><td>\${esc(i + 1)}\${deltaHtml(e.employeeId)}</td><td><b>\${esc(e.employeeName)}</b>\${e.employeeArchived ? "（已归档）" : ""}</td><td>\${esc(e.employeeRole)}</td>` +
     dimCell(e.qualityScore) + dimCell(e.efficiencyScore) + dimCell(e.businessScore) + dimCell(e.complianceScore) + dimCell(e.costScore) +
-    `<td><b style="color:var(--accent)">\${e.totalScore}</b></td></tr>`).join("");
+    `<td><b style="color:var(--accent)">\${esc(e.totalScore)}</b></td></tr>`).join("");
   requestAnimationFrame(() => requestAnimationFrame(() => {
     rankBody.querySelectorAll(".dimbar i").forEach(b => { b.style.width = b.dataset.w + "%"; });
   }));

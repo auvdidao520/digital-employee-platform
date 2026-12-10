@@ -7,6 +7,8 @@ import java.util.Date;
 /** 数字员工（Worker，原型为 OVSA 实例），对应 digital_employee 表 */
 public class DigitalEmployee {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private String name;
     /** 岗位：代码审查 / 代码实现 / Bug 修复 / 单元测试 / 技术文档（coding 预设，总纲 #32） */
     private String roleType;
@@ -65,4 +67,6 @@ public class DigitalEmployee {
     public void setActiveTaskCount(Integer activeTaskCount) { this.activeTaskCount = activeTaskCount; }
     public Integer getTodayTaskCount() { return todayTaskCount; }
     public void setTodayTaskCount(Integer todayTaskCount) { this.todayTaskCount = todayTaskCount; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

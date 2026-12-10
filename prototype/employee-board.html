@@ -45,7 +45,6 @@
 <div class="toast" id="toast"></div>
 <script>
 const AGENT_TAG = {"运行中":"t-doing","空闲":"t-pending","已停用":"t-off"};
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
 function load() {

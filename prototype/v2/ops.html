@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运营总览（原型） · 运营控制台</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<script src="../assets/vendor/lucide.min.js"></script>
+<script src="assets/ds.js"></script>
+<script src="assets/mock-data.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  var h = DS.h, M = window.MOCK;
+  var main = DS.pageShell({ ops: true, active: "ops", title: "总览", user: M.opsMe.name + " · " + M.opsMe.role });
+  main.appendChild(h("section", { "class": "cards" },
+    [["注册用户", "3"], ["个人空间", "2"], ["今日活跃", "2"], ["任务总量", "128"]].map(function (c) {
+      return h("div", { "class": "card rv" }, h("div", { "class": "label", text: c[0] }), h("div", { "class": "num", text: c[1] }));
+    })));
+  var statusRows = [
+    ["服务状态", DS.statusTag("执行中")],
+    ["数据库", h("span", { text: "连通（自检 SELECT 1）" })],
+    ["数字员工", h("span", { text: "4" })],
+    ["任务（全部空间）", h("span", { text: "128" })]
+  ];
+  var statusTable = h("table", null, h("tbody", null, statusRows.map(function (r) {
+    return h("tr", null, h("td", { text: r[0] }), h("td", null, r[1]));
+  })));
+  /* 旧适配同步开关如实标注来源组，不与真实执行状态混排 */
+  var legacyRow = h("tr", null,
+    h("td", null, "Vika 定时同步 ", DS.srcTag("vika")),
+    h("td", { text: "未启用" }));
+  statusTable.querySelector("tbody").appendChild(legacyRow);
+  main.appendChild(h("section", { "class": "grid2" },
+    h("div", { "class": "panel rv" }, h("h3", { text: "近 7 日任务量" }), DS.stateEmpty("图表区（结构稿占位）", "实现时接 ECharts，容器高度 260。")),
+    h("div", { "class": "panel rv" }, h("h3", { text: "平台状态" }), statusTable)));
+  var auditBody = h("tbody", null);
+  [["12-01 09:31", "opsadmin", "停用账号", "viewer"], ["11-30 22:58", "opsadmin", "修改系统设置", "开放注册：开"], ["11-30 22:41", "opsadmin", "重置密码", "viewer"]]
+    .forEach(function (r) {
+      auditBody.appendChild(h("tr", null, r.map(function (c) { return h("td", { text: c }); })));
+    });
+  main.appendChild(h("div", { "class": "panel rv" },
+    h("h3", { text: "近期运营动作（审计）" }),
+    h("div", { "class": "table-wrap" }, h("table", null,
+      h("thead", null, h("tr", null, ["时间", "操作人", "动作", "对象"].map(function (x) { return h("th", { text: x }); }))), auditBody))));
+  DS.icons();
+  document.querySelectorAll(".rv").forEach(function (el, i) { setTimeout(function () { el.classList.add("on"); }, 30); });
+})();
+</script>
+</body>
+</html>

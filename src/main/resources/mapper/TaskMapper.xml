@@ -3,19 +3,21 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.TaskMapper">
     <sql id="cols">
-        t.id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
+        t.id, t.space_id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
         t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
         t.score, t.reject_count, t.transfer_count, t.vika_session_id,
-        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role
+        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage
     </sql>
     <sql id="joins">
         FROM task t
         LEFT JOIN sys_user u ON u.id = t.creator_id
-        LEFT JOIN digital_employee e ON e.id = t.assignee_id
+        LEFT JOIN digital_employee e ON e.id = t.assignee_id AND e.space_id = t.space_id
+        LEFT JOIN native_vika_order n ON n.platform_task_id = t.id
     </sql>
     <select id="findList" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
         <where>
+            AND t.space_id = #{spaceId}
             <if test="status != null and status != ''">AND t.status = #{status}</if>
             <if test="employeeId != null">AND t.assignee_id = #{employeeId}</if>
         </where>
@@ -25,9 +27,9 @@
         SELECT <include refid="cols"/> <include refid="joins"/> WHERE t.id = #{id}
     </select>
     <insert id="insert" parameterType="Task" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO task (title, content, priority, status, creator_id, assignee_id,
+        INSERT INTO task (space_id, title, content, priority, status, creator_id, assignee_id,
                           required_skill, deliverable, deadline, reject_count, transfer_count)
-        VALUES (#{title}, #{content}, #{priority}, #{status}, #{creatorId}, #{assigneeId},
+        VALUES (#{spaceId}, #{title}, #{content}, #{priority}, #{status}, #{creatorId}, #{assigneeId},
                 #{requiredSkill}, #{deliverable}, #{deadline},
                 IFNULL(#{rejectCount}, 0), IFNULL(#{transferCount}, 0))
     </insert>
@@ -51,11 +53,14 @@
         WHERE id = #{id}
     </update>
     <select id="countAll" resultType="int">SELECT COUNT(*) FROM task</select>
-    <select id="countByStatus" resultType="int">
-        SELECT COUNT(*) FROM task WHERE status = #{status}
+    <select id="countInSpace" resultType="int">
+        SELECT COUNT(*) FROM task WHERE space_id = #{spaceId}
     </select>
-    <select id="countGroupByStatus" resultType="java.util.HashMap">
-        SELECT status AS status, COUNT(*) AS cnt FROM task GROUP BY status
+    <select id="countByStatusInSpace" resultType="int">
+        SELECT COUNT(*) FROM task WHERE space_id = #{spaceId} AND status = #{status}
+    </select>
+    <select id="countGroupByStatusInSpace" resultType="java.util.HashMap">
+        SELECT status AS status, COUNT(*) AS cnt FROM task WHERE space_id = #{spaceId} GROUP BY status
     </select>
     <!-- 已下发 Vika 但尚未回收（仍在接单/执行阶段）的任务，供 Vika 定时同步对账（Issue #14） -->
     <select id="findVikaPending" resultType="Task">
@@ -64,18 +69,19 @@
           AND t.status IN ('待接单', '执行中')
         ORDER BY t.id
     </select>
-    <select id="findRecent" resultType="Task">
+    <select id="findRecentInSpace" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
+        WHERE t.space_id = #{spaceId}
         ORDER BY t.create_time DESC, t.id DESC LIMIT #{limit}
     </select>
     <select id="findByEmployeeId" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
-        WHERE t.assignee_id = #{employeeId}
+        WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL
         ORDER BY t.id DESC
     </select>
     <select id="findRecentCompletedByEmployeeId" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
-        WHERE t.assignee_id = #{employeeId} AND t.status = '已完成'
+        WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL AND t.status = '已完成'
         ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
     </select>
     <!-- 运营聚合（Issue #30）：只出数量与时间，不出任务内容 -->
@@ -84,7 +90,7 @@
         WHERE create_time &gt;= date('now', 'localtime', '-' || (#{days} - 1) || ' days')
         GROUP BY date(create_time) ORDER BY day
     </select>
-    <select id="maxCreateTime" resultType="string">
-        SELECT MAX(create_time) FROM task
+    <select id="maxCreateTimeInSpace" resultType="string">
+        SELECT MAX(create_time) FROM task WHERE space_id = #{spaceId}
     </select>
 </mapper>

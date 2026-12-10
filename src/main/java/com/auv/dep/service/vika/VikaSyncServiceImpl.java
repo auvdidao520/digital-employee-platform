@@ -154,6 +154,7 @@ public class VikaSyncServiceImpl implements VikaSyncService {
     private void addComment(Integer taskId, Task task, String reply) {
         String author = task.getAssigneeName() == null ? "Vika" : task.getAssigneeName();
         TaskComment comment = new TaskComment();
+        comment.setSpaceId(task.getSpaceId()); // 留痕归属随任务空间（Issue #64）
         comment.setTaskId(taskId);
         comment.setAuthorName(author);
         comment.setContent(HttpVikaClient.abbreviate(reply, 950));
@@ -166,6 +167,8 @@ public class VikaSyncServiceImpl implements VikaSyncService {
 
     private void addStep(Integer taskId, String source, String content) {
         TaskStep step = new TaskStep();
+        Task owner = taskMapper.findById(taskId);
+        step.setSpaceId(owner == null ? null : owner.getSpaceId()); // 留痕归属随任务空间（Issue #64）
         step.setTaskId(taskId);
         step.setSource(source);
         step.setContent(content.length() <= STEP_MAX ? content : content.substring(0, STEP_MAX));

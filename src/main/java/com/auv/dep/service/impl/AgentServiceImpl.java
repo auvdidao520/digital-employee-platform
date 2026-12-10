@@ -61,58 +61,60 @@ private EmployeeService employeeService;
 private PerformanceService performanceService;
 
 @Override
-public List<AgentConsoleVO> listAgents() {
+public List<AgentConsoleVO> listAgents(Integer spaceId) {
 List<AgentConsoleVO> list = new ArrayList<>();
-for (DigitalEmployee e: employeeService.list()) {
+for (DigitalEmployee e: employeeService.list(spaceId)) {
 AgentConsoleVO vo = new AgentConsoleVO();
 vo.setEmployee(e);
-vo.setConfig(configOf(e.getId()));
+vo.setConfig(configOf(spaceId, e.getId()));
 list.add(vo);
 }
 return list;
 }
 
 @Override
-public AgentConsoleVO console(Integer employeeId) {
-DigitalEmployee employee = employeeService.get(employeeId);
+public AgentConsoleVO console(Integer spaceId, Integer employeeId) {
+DigitalEmployee employee = employeeService.get(spaceId, employeeId);
 if (employee == null) {
 return null;
 }
 AgentConsoleVO vo = new AgentConsoleVO();
 vo.setEmployee(employee);
-vo.setConfig(configOf(employeeId));
+vo.setConfig(configOf(spaceId, employeeId));
 vo.setTasks(taskMapper.findByEmployeeId(employeeId));
-vo.setPerformance(performanceService.employeePerf(employeeId));
+vo.setPerformance(performanceService.employeePerf(spaceId, employeeId));
 return vo;
 }
 
 @Override
 @Transactional
-public AgentConfig configOf(Integer employeeId) {
+public AgentConfig configOf(Integer spaceId, Integer employeeId) {
+DigitalEmployee employee = employeeMapper.findById(employeeId);
+if (employee == null || !spaceId.equals(employee.getSpaceId())) {
+return null; // 不存在与不属于本空间不区分（Issue #64）
+}
 AgentConfig config = configMapper.findByEmployeeId(employeeId);
 if (config!= null) {
 return config;
 }
-DigitalEmployee employee = employeeMapper.findById(employeeId);
-if (employee == null) {
-return null;
-}
 config = AgentDefaults.defaultFor(employee);
+config.setSpaceId(employee.getSpaceId());
 configMapper.insert(config);
 return configMapper.findByEmployeeId(employeeId);
 }
 
 @Override
 @Transactional
-public AgentConfig saveConfig(Integer employeeId, AgentConfig config) {
+public AgentConfig saveConfig(Integer spaceId, Integer employeeId, AgentConfig config) {
 DigitalEmployee employee = employeeMapper.findById(employeeId);
-if (employee == null) {
+if (employee == null || !spaceId.equals(employee.getSpaceId())) {
 throw new IllegalArgumentException("员工不存在：" + employeeId);
 }
 if (employee.archivedFlag()) {
 throw new IllegalArgumentException("员工「" + employee.getName() + "」已归档，运行配置不可修改（历史配置保留只读）");
 }
 AgentConfig normalized = normalize(employee, config);
+normalized.setSpaceId(employee.getSpaceId());
 AgentConfig existing = configMapper.findByEmployeeId(employeeId);
 if (existing == null) {
 configMapper.insert(normalized);
@@ -124,9 +126,9 @@ return configMapper.findByEmployeeId(employeeId);
 
 @Override
 @Transactional
-public boolean setEnabled(Integer employeeId, boolean enabled) {
+public boolean setEnabled(Integer spaceId, Integer employeeId, boolean enabled) {
 DigitalEmployee employee = employeeMapper.findById(employeeId);
-if (employee == null) {
+if (employee == null || !spaceId.equals(employee.getSpaceId())) {
 return false;
 }
 DigitalEmployee update = new DigitalEmployee();
@@ -140,7 +142,7 @@ public boolean isAvailable(DigitalEmployee employee, Integer excludeTaskId) {
 if (employee == null || employee.archivedFlag() || "停用".equals(employee.getStatus())) {
 return false;
 }
-AgentConfig config = configOf(employee.getId());
+AgentConfig config = configOf(employee.getSpaceId(), employee.getId());
 int active = employeeMapper.countActiveTasksExcluding(employee.getId(), excludeTaskId);
 if (active >= config.getConcurrencyLimit()) {
 return false;
@@ -157,7 +159,7 @@ throw new IllegalStateException("智能体「" + employee.getName() + "」已归
 if ("停用".equals(employee.getStatus())) {
 throw new IllegalStateException("智能体「" + employee.getName() + "」已停用，不能接单");
 }
-AgentConfig config = configOf(employee.getId());
+AgentConfig config = configOf(employee.getSpaceId(), employee.getId());
 int active = employeeMapper.countActiveTasksExcluding(employee.getId(), task.getId());
 if (active >= config.getConcurrencyLimit()) {
 throw new IllegalStateException("智能体「" + employee.getName() + "」已达并发上限（"
@@ -174,6 +176,7 @@ String history = memory? buildHistoryContext(employee)
 : "长期记忆关闭：不带入历史绩效与历史任务上下文。";
 
 AgentTaskContext ctx = new AgentTaskContext();
+ctx.setSpaceId(task.getSpaceId());
 ctx.setTaskId(task.getId());
 ctx.setEmployeeId(employee.getId());
 ctx.setSystemPrompt(config.getSystemPrompt());
@@ -195,6 +198,7 @@ public AgentTaskContext saveContext(AgentTaskContext context) {
 contextMapper.deleteByTaskId(context.getTaskId());
 contextMapper.insert(context);
 TaskStep step = new TaskStep();
+step.setSpaceId(context.getSpaceId());
 step.setTaskId(context.getTaskId());
 step.setSource("平台");
 step.setContent(stepSummary(context));
@@ -220,9 +224,9 @@ return contextMapper.findByTaskId(taskId);
 }
 
 @Override
-public AgentTestRunVO testRun(Integer employeeId, String input) {
+public AgentTestRunVO testRun(Integer spaceId, Integer employeeId, String input) {
 DigitalEmployee employee = employeeMapper.findById(employeeId);
-if (employee == null) {
+if (employee == null || !spaceId.equals(employee.getSpaceId())) {
 throw new IllegalArgumentException("员工不存在：" + employeeId);
 }
 if (employee.archivedFlag()) {
@@ -231,7 +235,7 @@ throw new IllegalArgumentException("员工「" + employee.getName() + "」已归
 if (input == null || input.trim().isEmpty()) {
 throw new IllegalArgumentException("测试输入不能为空");
 }
-AgentConfig config = configOf(employeeId);
+AgentConfig config = configOf(spaceId, employeeId);
 boolean memory = Boolean.TRUE.equals(config.getMemoryEnabled());
 String history = memory? buildHistoryContext(employee)
 : "长期记忆关闭：不带入历史绩效与历史任务上下文。";

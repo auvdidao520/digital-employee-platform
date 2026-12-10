@@ -60,17 +60,33 @@ public class PerformanceServiceImpl implements PerformanceService {
     private TaskStepMapper taskStepMapper;
 
     @Override
-    public List<RankingVO> ranking() {
-        return performanceRecordMapper.findRanking();
+    public List<RankingVO> ranking(Integer spaceId) {
+        return performanceRecordMapper.findRanking(spaceId);
     }
 
     @Override
-    public EmployeePerfVO employeePerf(Integer employeeId) {
+    public EmployeePerfVO employeePerf(Integer spaceId, Integer employeeId) {
         EmployeePerfVO vo = new EmployeePerfVO();
-        vo.setEmployee(employeeMapper.findById(employeeId));
-        vo.setLatest(performanceRecordMapper.findLatestByEmployeeId(employeeId));
-        List<Double> trend = new ArrayList<>();
+        com.auv.dep.entity.DigitalEmployee employee = employeeMapper.findById(employeeId);
+        if (employee == null || !spaceId.equals(employee.getSpaceId())) {
+            // 不存在与不属于本空间不区分：返回空聚合，不带出他人绩效（Issue #64）
+            vo.setEmployee(null);
+            vo.setLatest(null);
+            vo.setTrend(new ArrayList<>());
+            return vo;
+        }
+        vo.setEmployee(employee);
+        // 绩效记录按空间过滤（Issue #64）：同一员工在旧共享库时代可能留有随其他
+        // 空间任务归属的记录，只取本空间记录，避免把他人空间的绩效带进本空间视图
+        List<PerformanceRecord> ownRecords = new ArrayList<>();
         for (PerformanceRecord r : performanceRecordMapper.findByEmployeeId(employeeId)) {
+            if (spaceId.equals(r.getSpaceId())) {
+                ownRecords.add(r);
+            }
+        }
+        vo.setLatest(ownRecords.isEmpty() ? null : ownRecords.get(ownRecords.size() - 1));
+        List<Double> trend = new ArrayList<>();
+        for (PerformanceRecord r : ownRecords) {
             trend.add(r.getTotalScore());
         }
         vo.setTrend(trend);
@@ -78,19 +94,145 @@ public class PerformanceServiceImpl implements PerformanceService {
     }
 
     @Override
-    public ScoreRule getRule() {
-        return scoreRuleMapper.findCurrent();
+    @Transactional
+    public ScoreRule getRule(Integer spaceId) {
+        ScoreRule rule = scoreRuleMapper.findBySpace(spaceId);
+        if (rule != null) {
+            return rule;
+        }
+        // 新空间尚无规则：按种子默认权重与公式创建本空间的一行（Issue #64）
+        ScoreRule created = new ScoreRule();
+        created.setSpaceId(spaceId);
+        created.setWeightQuality(35);
+        created.setWeightEfficiency(20);
+        created.setWeightBusiness(20);
+        created.setWeightCompliance(15);
+        created.setWeightCost(10);
+        created.setFormula("(quality*wq + efficiency*we + business*wb + compliance*wc + cost*wo) / (wq + we + wb + wc + wo)");
+        scoreRuleMapper.insert(created);
+        return scoreRuleMapper.findBySpace(spaceId);
     }
 
     @Override
     @Transactional
-    public boolean updateRule(ScoreRule rule) {
-        ScoreRule current = scoreRuleMapper.findCurrent();
+    public boolean updateRule(Integer spaceId, ScoreRule rule) {
+        ScoreRule current = scoreRuleMapper.findBySpace(spaceId);
         if (current == null) {
             return false;
         }
+        validateRule(rule, current);
         rule.setId(current.getId());
         return scoreRuleMapper.update(rule) > 0;
+    }
+
+    /**
+     * 保存前校验（Issue #54）：此前权重可负/全零、公式不试算都能落库，
+     * 错误要到下一次结算才暴露且只静默降级，改规则的人当下得不到反馈。
+     * 口径：以「生效值」校验——字段未提供（null）时按当前已存值、再按 calcTotal 的默认值兜底；
+     * 权重须全部非负且总和大于 0；公式须用一组样例五维分真实试算一次，
+     * 先校验受限算术语法，执行失败或结果非有限 0–100 数字即拒绝保存。
+     * 结算侧 calcTotal 的静默降级保留作兜底，不在此改动。
+     */
+    private void validateRule(ScoreRule rule, ScoreRule current) {
+        int wq = effectiveWeight(rule.getWeightQuality(), current.getWeightQuality(), 35);
+        int we = effectiveWeight(rule.getWeightEfficiency(), current.getWeightEfficiency(), 20);
+        int wb = effectiveWeight(rule.getWeightBusiness(), current.getWeightBusiness(), 20);
+        int wc = effectiveWeight(rule.getWeightCompliance(), current.getWeightCompliance(), 15);
+        int wo = effectiveWeight(rule.getWeightCost(), current.getWeightCost(), 10);
+        String[] names = {"质量", "效率", "业务结果", "合规", "成本"};
+        int[] weights = {wq, we, wb, wc, wo};
+        long sum = 0;
+        for (int i = 0; i < weights.length; i++) {
+            if (weights[i] < 0) {
+                throw new IllegalArgumentException("权重不能为负数：" + names[i] + "权重=" + weights[i]);
+            }
+            if (weights[i] > 100) throw new IllegalArgumentException("单项权重不得超过 100");
+            sum += weights[i];
+        }
+        if (sum <= 0) {
+            throw new IllegalArgumentException("五维权重总和必须大于 0，当前总和=" + sum);
+        }
+        String formula = rule.getFormula() != null && !rule.getFormula().trim().isEmpty()
+                ? rule.getFormula()
+                : (current.getFormula() != null && !current.getFormula().trim().isEmpty()
+                        ? current.getFormula()
+                        : "(quality * wq + efficiency * we + business * wb + compliance * wc + cost * wo) / (wq + we + wb + wc + wo)");
+        validateArithmeticFormula(formula);
+        try {
+            ExpressRunner runner = new ExpressRunner();
+            DefaultContext<String, Object> context = new DefaultContext<String, Object>();
+            context.put("quality", 90.0);
+            context.put("efficiency", 80.0);
+            context.put("business", 85.0);
+            context.put("compliance", 95.0);
+            context.put("cost", 70.0);
+            context.put("wq", (double) wq);
+            context.put("we", (double) we);
+            context.put("wb", (double) wb);
+            context.put("wc", (double) wc);
+            context.put("wo", (double) wo);
+            Object result = runner.execute(formula, context, null, true, false);
+            if (!validScore(result)) {
+                throw new IllegalArgumentException("公式试算结果须为 0–100 的有限数字");
+            }
+        } catch (Exception e) {
+            throw new IllegalArgumentException("公式试算失败：结果须为 0–100 的有限数字，请检查公式");
+        }
+    }
+
+    // Restrict user input to a small arithmetic grammar before QLExpress
+    // sees it, including legacy stored formulas at settlement time.
+    private static void validateArithmeticFormula(String formula) {
+        if (formula == null || formula.length() > 512)
+            throw new IllegalArgumentException("公式试算失败：公式长度超限");
+        java.util.Set<String> names = new java.util.HashSet<>(java.util.Arrays.asList(
+                "quality", "efficiency", "business", "compliance", "cost",
+                "wq", "we", "wb", "wc", "wo"));
+        java.util.regex.Pattern token = java.util.regex.Pattern.compile(
+                "[A-Za-z][A-Za-z0-9]*|[0-9]{1,9}(?:\\.[0-9]{1,9})?|[()+*/-]|[ \\t\\r\\n]+");
+        java.util.regex.Matcher matcher = token.matcher(formula);
+        int pos = 0, depth = 0, count = 0;
+        boolean needOperand = true;
+        while (pos < formula.length()) {
+            matcher.region(pos, formula.length());
+            if (!matcher.lookingAt()) throw new IllegalArgumentException("公式试算失败：不允许的字符");
+            String part = matcher.group();
+            pos = matcher.end();
+            if (part.trim().isEmpty()) continue;
+            if (++count > 128) throw new IllegalArgumentException("公式试算失败：公式复杂度超限");
+            if (needOperand) {
+                if ("(".equals(part)) {
+                    if (++depth > 16) throw new IllegalArgumentException("公式试算失败：括号层级超限");
+                } else if (names.contains(part) || Character.isDigit(part.charAt(0))) {
+                    needOperand = false;
+                } else {
+                    throw new IllegalArgumentException("公式试算失败：只允许五维变量、权重、数字及四则运算");
+                }
+            } else if (")".equals(part) && depth > 0) {
+                depth--;
+            } else if (part.length() == 1 && "+-*/".contains(part)) {
+                needOperand = true;
+            } else {
+                throw new IllegalArgumentException("公式试算失败：运算符或括号错误");
+            }
+        }
+        if (needOperand || depth != 0) throw new IllegalArgumentException("公式试算失败：表达式不完整");
+    }
+
+    private static boolean validScore(Object result) {
+        if (!(result instanceof Number)) return false;
+        double score = ((Number) result).doubleValue();
+        return Double.isFinite(score) && score >= 0 && score <= 100;
+    }
+
+    private int effectiveWeight(Integer provided, Integer current, int defaultValue) {
+        if (provided != null) {
+            return provided;
+        }
+        if (current != null) {
+            return current;
+        }
+        return defaultValue;
     }
 
     @Override
@@ -119,12 +261,14 @@ public class PerformanceServiceImpl implements PerformanceService {
         double cost = clamp(98 - Math.max(0, stepCount - 3) * 4.0, 50, 98);
 
         // —— 综合分：QLExpress 执行规则表中的公式 ——
-        ScoreRule rule = scoreRuleMapper.findCurrent();
+        // 结算用任务所属空间的规则（Issue #64）
+        ScoreRule rule = scoreRuleMapper.findBySpace(task.getSpaceId());
         double total = calcTotal(rule, quality, efficiency, business, compliance, cost);
         total = Math.round(total * 10.0) / 10.0;
 
         // —— 落库：绩效记录 + 任务回填得分 + 员工累计统计刷新（Router 派单会读 avgScore） ——
         PerformanceRecord record = new PerformanceRecord();
+        record.setSpaceId(task.getSpaceId());
         record.setEmployeeId(task.getAssigneeId());
         record.setTaskId(task.getId());
         record.setQualityScore(quality);
@@ -177,6 +321,7 @@ public class PerformanceServiceImpl implements PerformanceService {
             }
         }
         try {
+            validateArithmeticFormula(formula);
             ExpressRunner runner = new ExpressRunner();
             DefaultContext<String, Object> context = new DefaultContext<String, Object>();
             context.put("quality", quality);
@@ -190,12 +335,12 @@ public class PerformanceServiceImpl implements PerformanceService {
             context.put("wc", wc);
             context.put("wo", wo);
             Object result = runner.execute(formula, context, null, true, false);
-            if (result instanceof Number) {
+            if (validScore(result)) {
                 return ((Number) result).doubleValue();
             }
             log.warn("QLExpress 公式结果非数字：{}，退化为 Java 计算", result);
         } catch (Exception e) {
-            log.warn("QLExpress 执行公式失败：{}，退化为 Java 计算。公式={}", e.getMessage(), formula);
+            log.warn("QLExpress 公式不可用，退化为 Java 加权计算");
         }
         double wsum = wq + we + wb + wc + wo;
         if (wsum == 0) {

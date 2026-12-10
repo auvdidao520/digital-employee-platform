@@ -3,17 +3,18 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.ScheduledTaskMapper">
     <select id="findAll" resultType="ScheduledTask">
-        SELECT s.id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
+        SELECT s.id, s.space_id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
                e.name AS assignee_name, COALESCE(e.archived, 0) AS assignee_archived
-        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
+        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id AND e.space_id = s.space_id
+        WHERE s.space_id = #{spaceId}
         ORDER BY s.id
     </select>
     <select id="findById" resultType="ScheduledTask">
-        SELECT s.id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
+        SELECT s.id, s.space_id, s.name, s.cron_expr, s.preset, s.task_title, s.task_content, s.required_skill,
                s.assignee_id, s.enabled, s.last_run_at, s.next_run_at, s.create_time,
                e.name AS assignee_name, COALESCE(e.archived, 0) AS assignee_archived
-        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id
+        FROM scheduled_task s LEFT JOIN digital_employee e ON e.id = s.assignee_id AND e.space_id = s.space_id
         WHERE s.id = #{id}
     </select>
     <!-- 归档守卫（Issue #51 CR 修订）：统计启用中且指派给该员工的定时任务数 -->
@@ -21,15 +22,16 @@
         SELECT COUNT(*) FROM scheduled_task WHERE assignee_id = #{employeeId} AND enabled = 1
     </select>
     <select id="findDue" resultType="ScheduledTask">
-        SELECT id, name, cron_expr, preset, task_title, task_content, required_skill,
+        SELECT id, space_id, name, cron_expr, preset, task_title, task_content, required_skill,
                assignee_id, enabled, last_run_at, next_run_at, create_time
         FROM scheduled_task
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at &lt;= #{now}
+        <!-- Space 0 and NULL have no confirmed owner; wait for manual attribution. -->
+        WHERE space_id &gt; 0 AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at &lt;= #{now}
         ORDER BY next_run_at
     </select>
     <insert id="insert" parameterType="ScheduledTask" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO scheduled_task (name, cron_expr, preset, task_title, task_content, required_skill, assignee_id, enabled, next_run_at)
-        VALUES (#{name}, #{cronExpr}, #{preset}, #{taskTitle}, #{taskContent}, #{requiredSkill}, #{assigneeId}, #{enabled}, #{nextRunAt})
+        INSERT INTO scheduled_task (space_id, name, cron_expr, preset, task_title, task_content, required_skill, assignee_id, enabled, next_run_at)
+        VALUES (#{spaceId}, #{name}, #{cronExpr}, #{preset}, #{taskTitle}, #{taskContent}, #{requiredSkill}, #{assigneeId}, #{enabled}, #{nextRunAt})
     </insert>
     <update id="update" parameterType="ScheduledTask">
         UPDATE scheduled_task
@@ -45,11 +47,11 @@
         UPDATE scheduled_task SET last_run_at = #{lastRunAt}, next_run_at = #{nextRunAt} WHERE id = #{id}
     </update>
     <insert id="insertRun" parameterType="ScheduledTaskRun" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO scheduled_task_run (schedule_id, task_id, result)
-        VALUES (#{scheduleId}, #{taskId}, #{result})
+        INSERT INTO scheduled_task_run (space_id, schedule_id, task_id, result)
+        VALUES (#{spaceId}, #{scheduleId}, #{taskId}, #{result})
     </insert>
     <select id="findRuns" resultType="ScheduledTaskRun">
-        SELECT id, schedule_id, task_id, run_time, result FROM scheduled_task_run
+        SELECT id, space_id, schedule_id, task_id, run_time, result FROM scheduled_task_run
         WHERE schedule_id = #{scheduleId} ORDER BY run_time DESC, id DESC LIMIT 50
     </select>
 </mapper>

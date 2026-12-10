@@ -122,6 +122,8 @@ return sb.toString();
 
 private void addStep(Integer taskId, String source, String content) {
 TaskStep step = new TaskStep();
+Task owner = taskMapper.findById(taskId);
+step.setSpaceId(owner == null ? null : owner.getSpaceId()); // 留痕归属随任务空间（Issue #64）
 step.setTaskId(taskId);
 step.setSource(source);
 step.setContent(content.length() <= 470? content: content.substring(0, 470));

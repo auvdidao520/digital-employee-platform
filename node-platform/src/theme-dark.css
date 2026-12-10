@@ -1,0 +1,10 @@
+/* Same theme tokens for both system dark mode and explicit dark mode. */
+:root {
+  color-scheme: dark;
+  --bg: #18181b; --surface: #242428; --surface-alt: #27272c;
+  --ink: #f3f3f5; --muted: #b6b6be; --accent-text: #9bcaff; --accent-soft: #243b54;
+  --line: rgba(255,255,255,.14); --line-soft: rgba(255,255,255,.09);
+  --sidebar: rgba(33,33,37,.94); --topbar: rgba(24,24,27,.92);
+  --shadow: 0 2px 12px rgba(0,0,0,.18); --danger: #ff9ca8;
+  --wait-bg: #473521; --wait-text: #ffcd89;
+}

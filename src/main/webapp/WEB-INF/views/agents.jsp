@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -18,7 +19,6 @@
   <nav class="nav">
     <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
     <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <div class="nav-group">看板</div>
     <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
     <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
     <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
@@ -34,7 +34,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>智能体管理</h2></div>
-  <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div></div>
+  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
   <div class="panel rv"><h3 id="formTitle">新建智能体</h3>
     <form class="emp-form" id="empForm">
       <input type="hidden" id="fId">
@@ -57,7 +57,6 @@
 const CTX = "${ctx}";
 const STATUS_TAG = { "运行中": "t-doing", "空闲": "t-pending", "已停用": "t-off" };
 let agents = [];
-function esc(s) { return (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 function load() {
   fetch(CTX + "/api/agents").then(r => r.json()).then(res => {
     agents = res.data;
@@ -67,21 +66,21 @@ function load() {
       return `<div class="agent-card">
         <div class="agent-head"><span class="agent-avatar">\${esc(e.name.slice(0, 1))}</span>
           <div><b>\${esc(e.name)}</b><span>\${esc(e.roleType)} · \${esc(e.baseModel || "—")}</span></div>
-          <span class="tag \${STATUS_TAG[e.agentStatus] || "t-pending"}">\${esc(e.agentStatus)}</span></div>
+          <span class="tag \${esc(STATUS_TAG[e.agentStatus] || "t-pending")}">\${esc(e.agentStatus)}</span></div>
         <div class="skill-tags">\${(e.skills || "").split(",").filter(Boolean).map(s => `<span class="skill-tag">\${esc(s)}</span>`).join("")}</div>
         <div class="agent-stats">
-          <div><b>\${e.activeTaskCount}</b><span>当前任务</span></div>
-          <div><b>\${e.todayTaskCount}</b><span>今日已分配</span></div>
-          <div><b>\${e.totalTasks}</b><span>累计完成</span></div>
-          <div><b>\${e.avgScore}</b><span>平均绩效</span></div>
+          <div><b>\${esc(e.activeTaskCount)}</b><span>当前任务</span></div>
+          <div><b>\${esc(e.todayTaskCount)}</b><span>今日已分配</span></div>
+          <div><b>\${esc(e.totalTasks)}</b><span>累计完成</span></div>
+          <div><b>\${esc(e.avgScore)}</b><span>平均绩效</span></div>
         </div>
         <div class="agent-cfgline">Vika：\${e.vikaInstance ? "已绑定 " + esc(e.vikaInstance) : "未绑定"}<br>
-        工具 \${tools.length} 个 · 长期记忆 \${c.memoryEnabled ? "开启" : "关闭"} · 并发上限 \${c.concurrencyLimit} · 每日上限 \${c.dailyTaskLimit}</div>
+        工具 \${esc(tools.length)} 个 · 长期记忆 \${esc(c.memoryEnabled ? "开启" : "关闭")} · 并发上限 \${esc(c.concurrencyLimit)} · 每日上限 \${esc(c.dailyTaskLimit)}</div>
         <div class="actions">
-          <a class="btn" style="padding:6px 16px;font-size:13px" href="${ctx}/agent/console/\${e.id}"><i data-lucide="settings-2"></i>控制台</a>
-          <button class="mini" onclick="editEmp(\${e.id})"><i data-lucide="pencil"></i>编辑档案</button>
-          <button class="mini" onclick="toggleEnabled(\${e.id}, \${e.agentStatus !== "已停用"})"><i data-lucide="power"></i>\${e.agentStatus === "已停用" ? "启用" : "停用"}</button>
-          <button class="mini danger" onclick="delEmp(\${e.id})"><i data-lucide="archive"></i>归档</button>
+          <a class="btn" style="padding:6px 16px;font-size:13px" href="${ctx}/agent/console/\${esc(e.id)}"><i data-lucide="settings-2"></i>控制台</a>
+          <button class="mini" onclick="editEmp(\${esc(e.id)})"><i data-lucide="pencil"></i>编辑档案</button>
+          <button class="mini" onclick="toggleEnabled(\${esc(e.id)}, \${esc(e.agentStatus !== "已停用")})"><i data-lucide="power"></i>\${esc(e.agentStatus === "已停用" ? "启用" : "停用")}</button>
+          <button class="mini danger" onclick="delEmp(\${esc(e.id)})"><i data-lucide="archive"></i>归档</button>
         </div></div>`;
     }).join("");
     icons(agentGrid); reveal(document);

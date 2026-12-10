@@ -1,5 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -28,7 +29,7 @@
 <main class="main">
   <div class="topbar">
     <div><h2>账号管理</h2></div>
-    <div class="userchip">${sessionScope.loginUser.role} · ${sessionScope.loginUser.realName}</div>
+    <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div>
   </div>
   <div class="panel rv">
     <div class="actions" style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
@@ -50,13 +51,13 @@ function load() {
   const q = new URLSearchParams({ keyword: kw.value.trim(), status: st.value });
   fetch(CTX + "/api/ops/accounts?" + q).then(r => r.json()).then(res => {
     accBody.innerHTML = res.data.map(a =>
-      `<tr><td>${a.username}${a.mustChangePwd ? ' <span class="tag t-wait">须改密</span>' : ""}</td><td>${a.realName ?? "—"}</td>` +
-      `<td><span class="tag ${TYPE_TAG[a.accountType] || "t-pending"}">${TYPE_NAME[a.accountType] || a.accountType}</span></td>` +
-      `<td><span class="tag ${a.status === "启用" ? "t-done" : "t-pending"}">${a.status}</span></td>` +
-      `<td>${a.createTime ?? "—"}</td><td>${a.lastLoginTime ?? "—"}</td>` +
-      `<td>${a.accountType === "OPS_ADMIN" ? "—" :
-        `<button class="tbtn" onclick="toggleStatus(${a.id}, ${a.status !== "启用"})"><i data-lucide="${a.status === "启用" ? "ban" : "check"}"></i>${a.status === "启用" ? "停用" : "启用"}</button>` +
-        `<button class="tbtn" onclick="resetPwd(${a.id})"><i data-lucide="key-round"></i>重置密码</button>`}</td></tr>`).join("")
+      `<tr><td>\${esc(a.username)}\${a.mustChangePwd ? ' <span class="tag t-wait">须改密</span>' : ""}</td><td>\${esc(a.realName ?? "—")}</td>` +
+      `<td><span class="tag \${esc(TYPE_TAG[a.accountType] || "t-pending")}">\${esc(TYPE_NAME[a.accountType] || a.accountType)}</span></td>` +
+      `<td><span class="tag \${esc(a.status === "启用" ? "t-done" : "t-pending")}">\${esc(a.status)}</span></td>` +
+      `<td>\${esc(a.createTime ?? "—")}</td><td>\${esc(a.lastLoginTime ?? "—")}</td>` +
+      `<td>\${a.accountType === "OPS_ADMIN" ? "—" :
+        `<button class="tbtn" onclick="toggleStatus(\${esc(a.id)}, \${esc(a.status !== "启用")})"><i data-lucide="\${esc(a.status === "启用" ? "ban" : "check")}"></i>\${esc(a.status === "启用" ? "停用" : "启用")}</button>` +
+        `<button class="tbtn" onclick="resetPwd(\${esc(a.id)})"><i data-lucide="key-round"></i>重置密码</button>`}</td></tr>`).join("")
       || '<tr><td colspan="7">没有符合条件的账号</td></tr>';
     icons(); reveal(document);
   });

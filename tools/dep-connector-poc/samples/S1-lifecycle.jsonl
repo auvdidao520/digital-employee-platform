@@ -1,0 +1,10 @@
+{"sample":"manifest","manifest":{"protocol_version":"0.2","name":"dep","version":"dep-poc/0.1.0","capabilities":["events","actions"],"actions":{"message.reply":{"content":["markdown"],"idempotent":true},"message.send":{"content":["markdown"],"idempotent":true}},"queries":[],"auth_schema":{"type":"object","additionalProperties":false},"config_schema":{"type":"object","additionalProperties":false}}}
+{"scenario":"S1-lifecycle","step":"spec ok","ok":true,"detail":""}
+{"scenario":"S1-lifecycle","step":"manifest name=dep","ok":true,"detail":"dep"}
+{"scenario":"S1-lifecycle","step":"protocol 0.2","ok":true,"detail":""}
+{"scenario":"S1-lifecycle","step":"capabilities events+actions","ok":true,"detail":""}
+{"scenario":"S1-lifecycle","step":"message.reply markdown + idempotent","ok":true,"detail":""}
+{"scenario":"S1-lifecycle","step":"check reports owner","ok":true,"detail":"{\"owner\":{\"id\":\"dep:space-owner\",\"target\":{\"message_id\":\"dep:space-owner\"}}}"}
+{"scenario":"S1-lifecycle","step":"start ok","ok":true,"detail":""}
+{"scenario":"S1-lifecycle","step":"stop exits 0","ok":true,"detail":"{\"code\":0,\"signal\":null}"}
+{"scenario":"S1-lifecycle","step":"stdout purity","ok":true,"detail":""}

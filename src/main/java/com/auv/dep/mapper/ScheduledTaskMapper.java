@@ -8,7 +8,8 @@ import java.util.Date;
 import java.util.List;
 
 public interface ScheduledTaskMapper {
-    List<ScheduledTask> findAll();
+    /** 某空间的定时任务定义（Issue #64） */
+    List<ScheduledTask> findAll(@Param("spaceId") Integer spaceId);
     ScheduledTask findById(Integer id);
     /** 启用中且指派给该员工的定时任务数（员工归档守卫用，Issue #51 CR 修订） */
     int countEnabledByAssignee(Integer employeeId);

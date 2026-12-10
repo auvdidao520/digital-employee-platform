@@ -1,0 +1,5 @@
+{"scenario":"S7-restart-recovery","step":"first run stops cleanly","ok":true,"detail":""}
+{"scenario":"S7-restart-recovery","step":"event queued while down is emitted after restart","ok":true,"detail":""}
+{"scenario":"S7-restart-recovery","step":"already-emitted event is NOT re-emitted after restart (cursor/state intact)","ok":true,"detail":"events after restart: dep-task-6002-a1"}
+{"scenario":"S7-restart-recovery","step":"delivery dedupe survives restart","ok":true,"detail":""}
+{"scenario":"S7-restart-recovery","step":"stdout purity","ok":true,"detail":""}

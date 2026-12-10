@@ -1,0 +1,57 @@
+name: Original login and upload acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'pom.xml'
+      - 'node-platform/src/**'
+      - 'tools/dep-original-session-integration.mjs'
+      - 'tools/dep-original-chat-browser.mjs'
+      - 'tools/dep-connector-poc/text-attachment.mjs'
+      - 'tools/dep-connector-poc/output-artifacts.mjs'
+      - '.github/workflows/original-upload-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  java-node-attachment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the original Java WAR
+        run: mvn -B -DskipTests package
+      - name: Install pinned Chromium test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dep-chat-browser" --ignore-scripts --no-audit --no-fund playwright@1.57.0
+          "$RUNNER_TEMP/dep-chat-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify original login, uploads and chat in a fresh loopback app
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          dist=https://repo.maven.apache.org/maven2/org/apache/tomcat/tomcat/9.0.111/tomcat-9.0.111.tar.gz
+          curl --fail --silent --show-error --location --max-time 60 "$dist" --output "$tmp/tomcat.tgz"
+          # Official Apache 9.0.111 distribution SHA-512.
+          sum=2a955d97c6ed7d01fbf0392f3e2920129bcd541b259e894f441e411bac3bbe65576bcb3a314f06d624c9d70040828d26aa8a2c4f39d225d73f6a3db7523aa3ba
+          printf '%s  %s\n' "$sum" "$tmp/tomcat.tgz" | sha512sum --check
+          tar -xzf "$tmp/tomcat.tgz" -C "$tmp"
+          mkdir "$tmp/test-state"
+          ln -s "$tmp/test-state" "$tmp/test-state-link"
+          TMPDIR="$tmp/test-state-link" node tools/dep-original-session-integration.mjs "$tmp/apache-tomcat-9.0.111" target/digital-employee-platform.war
+          test -z "$(find "$tmp/test-state" -mindepth 1 -maxdepth 1 -print -quit)"
+          NODE_PATH="$RUNNER_TEMP/dep-chat-browser/node_modules" TMPDIR="$tmp/test-state-link" node tools/dep-original-session-integration.mjs "$tmp/apache-tomcat-9.0.111" target/digital-employee-platform.war --chat-browser
+          test -z "$(find "$tmp/test-state" -mindepth 1 -maxdepth 1 -print -quit)"
