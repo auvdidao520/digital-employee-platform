@@ -1,4 +1,4 @@
-import { validFollowupSequence, validFollowupText, workFollowupHref } from "./work-followups.js";
+import { validFollowupPage, validFollowupSequence, validFollowupText, workFollowupHref } from "./work-followups.js";
 import { artifactIdPattern } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleFields } from "./daily-schedules.js";
 import { triageFilters, triageHref } from "./task-triage.js";
@@ -620,14 +620,21 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   }
 
   function renderFollowups(response,principal,anchor,back,options={}) {
-    const data=readCollection(id=>dispatch.followups(id,anchor) ?? false,principal.spaceId);
+    const data=readCollection(id=>dispatch.followups(id,anchor,options.page ?? 1) ?? false,principal.spaceId);
     return html(response, data===null ? 503 : data===false ? 404 : options.status ?? 200,
       workFollowupsPage(principal,data,{anchor,back,detailHref:taskDetailHref(anchor,back),requestId:randomUUID(),...options}));
   }
 
   function showWorkFollowups({response,principal,url}) {
     const params=new URLSearchParams(url.searchParams),back=taskBackLink(params);
-    return renderFollowups(response,principal,dispatchRequestAnchor(params),back);
+    const rawPage=params.get("page");
+    const page=rawPage===null ? 1 : Number(rawPage);
+    if (params.getAll("page").length>1 || (rawPage!==null &&
+        (!/^[1-9][0-9]*$/.test(rawPage) || !validFollowupPage(page)))) {
+      throw new RequestError(400,"无效的追问分页");
+    }
+    params.delete("page");
+    return renderFollowups(response,principal,dispatchRequestAnchor(params),back,{page});
   }
 
   async function applyWorkFollowup({request,response,principal}) {
