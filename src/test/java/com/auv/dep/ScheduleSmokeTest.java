@@ -194,6 +194,41 @@ public class ScheduleSmokeTest {
     }
 
     @Test
+    public void repeatEnableOfOverdueScheduleKeepsPendingRun() {
+        ScheduledTask saved = scheduleService.create(1, base("重复启用到期-测试"));
+        try {
+            Date due = new Date(System.currentTimeMillis() - 60_000);
+            scheduleMapper.updateRunTimes(saved.getId(), null, due);
+            ScheduledTask toggled = scheduleService.toggle(1, saved.getId(), true);
+            assertEquals("repeat enable must not skip the overdue occurrence",
+                    due, toggled.getNextRunAt());
+            assertEquals(Integer.valueOf(1), toggled.getEnabled());
+            int fired = scheduleService.runDue();
+            assertTrue(fired >= 1);
+            assertFalse(scheduleService.runs(1, saved.getId()).isEmpty());
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
+    @Test
+    public void enablingADisabledScheduleRecomputesNextRun() {
+        ScheduledTask saved = scheduleService.create(1, base("停用后启用-测试"));
+        try {
+            scheduleService.toggle(1, saved.getId(), false);
+            Date stale = new Date(System.currentTimeMillis() - 60_000);
+            scheduleMapper.updateRunTimes(saved.getId(), null, stale);
+            ScheduledTask toggled = scheduleService.toggle(1, saved.getId(), true);
+            assertEquals(Integer.valueOf(1), toggled.getEnabled());
+            assertNotEquals("disabled->enabled must recompute, not keep the stale due time",
+                    stale, toggled.getNextRunAt());
+            assertTrue(toggled.getNextRunAt().after(new Date()));
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
+    @Test
     public void disabledScheduleDoesNotFire() {
         ScheduledTask saved = scheduleService.create(1, base("停用不触发-测试"));
         scheduleService.toggle(1, saved.getId(), false);
