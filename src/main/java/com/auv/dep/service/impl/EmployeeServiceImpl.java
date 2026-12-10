@@ -142,13 +142,13 @@ public class EmployeeServiceImpl implements EmployeeService {
             throw new IllegalStateException("该员工有 " + active
                     + " 个进行中任务（待接单/执行中/待审核），请先转交或完成后再归档");
         }
-        int schedules = scheduledTaskMapper.countEnabledByAssignee(id);
+        int schedules = scheduledTaskMapper.countEnabledByAssignee(id, spaceId);
         if (schedules > 0) {
             throw new IllegalStateException("该员工有 " + schedules
                     + " 个启用中的定时任务指派，请先改派或停用后再归档");
         }
-        performanceRecordMapper.archiveEmployeeIdentity(id, employee.getName(), employee.getRoleType());
-        return employeeMapper.archiveById(id) > 0;
+        performanceRecordMapper.archiveEmployeeIdentity(id, employee.getName(), employee.getRoleType(), spaceId);
+        return employeeMapper.archiveById(id, spaceId) > 0;
     }
 
     /** 推导展示状态与任务计数：已归档→已归档；停用基线→已停用；有进行中任务→运行中；否则空闲 */

@@ -13,11 +13,11 @@
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE task_id = #{taskId} ORDER BY id DESC LIMIT 1
     </select>
-    <!-- 归档盖戳（Issue #51）：只盖尚未盖戳的行，重复调用不覆盖首次归档身份；
-         空间限定在第二个提交按复核清单补齐 -->
+    <!-- 归档盖戳（Issue #51）：只盖本空间尚未盖戳的行（Issue #64 复核清单 5），
+         重复调用不覆盖首次归档身份 -->
     <update id="archiveEmployeeIdentity">
         UPDATE performance_record SET employee_name = #{employeeName}, employee_role = #{employeeRole}
-        WHERE employee_id = #{employeeId} AND employee_name IS NULL
+        WHERE employee_id = #{employeeId} AND space_id = #{spaceId} AND employee_name IS NULL
     </update>
     <!-- 排行榜员工驱动（Issue #64 的空间口径）× 归档保留（Issue #51）：以本空间员工行驱动，
          姓名/岗位只取员工行本身，跨空间关联的记录（如记录随任务归 A 空间、员工归 B 空间）

@@ -11,8 +11,9 @@ public interface DigitalEmployeeMapper {
     DigitalEmployee findById(Integer id);
     int insert(DigitalEmployee employee);
     int update(DigitalEmployee employee);
-    /** 归档（软删除，Issue #51 CR 修订）：只置 archived 标记与时间，不物理删行；不再提供物理删除入口 */
-    int archiveById(Integer id);
+    /** 归档（软删除，Issue #51 CR 修订）：只置 archived 标记与时间，不物理删行；不再提供物理删除入口。
+        更新限定当前空间（Issue #64 复核清单 1），防跨空间按 id 归档他人员工 */
+    int archiveById(@Param("id") Integer id, @Param("spaceId") Integer spaceId);
     /** 平台口径总量（运营总览用，跨空间，Issue #30） */
     int countAll();
     /** 某空间的员工数（看板与运营空间聚合用，Issue #64） */
