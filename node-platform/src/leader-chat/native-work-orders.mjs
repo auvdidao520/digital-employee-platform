@@ -4,7 +4,7 @@ const stages = new Map([
   ['queued', '已派单'], ['pending', '已派单'], ['running', '执行中'],
   ['waiting', '待答复'], ['waiting_user', '待答复'], ['blocked', '执行受阻'],
   ['done', '已完成'], ['failed', '执行失败'], ['stopped', '已停止'],
-  ['cancelled', '已停止'], ['closed', '已关闭'],
+  ['cancelled', '已停止'], ['closed', '已关闭'], ['dropped', '已关闭'],
 ]);
 
 // Scope is rebuilt from the authenticated Java account and its saved turn.
@@ -33,7 +33,9 @@ export function readNativeWorkOrders(dbPath, turns) {
           id:row.id,
           title:typeof row.title==='string'&&row.title.trim() ? row.title.trim().slice(0,180) : '数字领导派工',
           status:stages.get(row.status) ?? '状态待核对',
-          active:['queued','pending','running'].includes(row.status),
+          // Non-terminal states keep the page polling past the reply-wait deadline,
+          // so a waiting/blocked order still updates to its final reply live.
+          active:['queued','pending','running','waiting','waiting_user','blocked'].includes(row.status),
         }))
     );
   } finally {
