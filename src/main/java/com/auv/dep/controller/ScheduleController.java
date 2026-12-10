@@ -73,9 +73,13 @@ public class ScheduleController {
         if (enabled == null) {
             return ApiResult.fail("缺少 enabled 参数");
         }
-        ScheduledTask s = scheduleService.toggle(spaceId(session), id,
-                Boolean.parseBoolean(String.valueOf(enabled)));
-        return s == null ? ApiResult.fail("定时任务不存在：" + id) : ApiResult.ok(s);
+        try {
+            ScheduledTask s = scheduleService.toggle(spaceId(session), id,
+                    Boolean.parseBoolean(String.valueOf(enabled)));
+            return s == null ? ApiResult.fail("定时任务不存在：" + id) : ApiResult.ok(s);
+        } catch (IllegalArgumentException e) {
+            return ApiResult.fail(e.getMessage());
+        }
     }
 
     @GetMapping("/api/schedules/{id}/runs")
