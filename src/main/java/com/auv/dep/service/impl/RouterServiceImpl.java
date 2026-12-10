@@ -42,7 +42,8 @@ public class RouterServiceImpl implements RouterService {
     @Transactional
     public DispatchResultVO dispatch(Task task) {
         List<DigitalEmployee> candidates = new ArrayList<>();
-        for (DigitalEmployee e : employeeMapper.findAll()) {
+        // 候选只限任务所属空间的员工（Issue #64）：Router 不跨空间派单
+        for (DigitalEmployee e : employeeMapper.findAllInSpace(task.getSpaceId())) {
             // 智能体容量约束（Issue #24）：已停用、并发已满或今日已达上限的智能体不进候选
             if (agentService.isAvailable(e, task.getId())) {
                 candidates.add(e);
@@ -89,6 +90,7 @@ public class RouterServiceImpl implements RouterService {
         taskMapper.update(update);
 
         TaskStep step = new TaskStep();
+        step.setSpaceId(task.getSpaceId());
         step.setTaskId(task.getId());
         step.setContent(reason);
         taskStepMapper.insert(step);

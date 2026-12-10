@@ -2,7 +2,7 @@ import { readBoundStopStatus,registerBoundStop,stopMarker } from "./bound-stop-p
 import { nativePolicyReady, recordRouteGuard } from "./bound-followup-policy.mjs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,12 @@ const nativeTaskId = value => typeof value==="string" && /^t[1-9][0-9]{0,6}(?![\
 const nativeSequence = value => Number.isSafeInteger(value) && value>0;
 let latestRound, stoppableTask;
 const submit = fileURLToPath(new URL("./submit.mjs", import.meta.url));
+try {
+  accessSync(submit, constants.R_OK);
+} catch {
+  console.error(`Bridge cannot start: the submit script is missing or unreadable: ${submit}. Check the deployment: submit.mjs must be installed next to platform-bridge.mjs.`);
+  process.exit(1);
+}
 function authorized(request) {
   const a = Buffer.from(request.headers.authorization || "");
   const b = Buffer.from("Bearer " + token);
@@ -294,4 +300,11 @@ const bridge=createServer(async (request, response) => {
   }
 });
 bridge.once("close",()=>outputReader?.close());
-bridge.listen(port,"127.0.0.1");
+const listenHost = process.env.DEP_BRIDGE_LISTEN_HOST ?? "127.0.0.1";
+if (listenHost === "0.0.0.0" || listenHost === "::") {
+  throw new Error("DEP_BRIDGE_LISTEN_HOST must not be a wildcard address (0.0.0.0 / ::): wildcard binding is not accepted. Set it to the specific address of the private container network interface.");
+}
+bridge.listen(port, listenHost, () => {
+  const bound = bridge.address();
+  console.log(`dep bridge listening on ${bound.address}:${bound.port}`);
+});

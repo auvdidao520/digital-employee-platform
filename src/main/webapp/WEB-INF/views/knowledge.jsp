@@ -57,8 +57,8 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 let curCategory = "", curKeyword = "";
 // 转义边界：srcLine 是可信构建器（用户字段在内部逐个 esc），调用处禁止再整体 esc（CR #75-2）
 function srcLine(e) {
-  if (e.sourceType === "任务沉淀") return "任务沉淀" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "") + (e.sourceTaskTitle ? " · 任务「" + esc(e.sourceTaskTitle) + "」" : "");
-  if (e.sourceType === "Vika 回流") return "来源 Vika" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) : "");
+  if (e.sourceType === "任务沉淀") return "任务沉淀" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) + (e.sourceEmployeeArchived ? "（已归档）" : "") : "") + (e.sourceTaskTitle ? " · 任务「" + esc(e.sourceTaskTitle) + "」" : "");
+  if (e.sourceType === "Vika 回流") return "来源 Vika" + (e.sourceEmployeeName ? " · " + esc(e.sourceEmployeeName) + (e.sourceEmployeeArchived ? "（已归档）" : "") : "");
   return "手动新增";
 }
 function loadChips() {

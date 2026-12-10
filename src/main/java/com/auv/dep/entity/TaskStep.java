@@ -7,6 +7,8 @@ import java.util.Date;
 /** 执行步骤（Worker 留痕），对应 task_step 表 */
 public class TaskStep {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer taskId;
     private String content;
     /** 来源：平台 / Vika 同步（Issue #14，详情页据此标注） */
@@ -24,4 +26,6 @@ public class TaskStep {
     public void setSource(String source) { this.source = source; }
     public Date getStepTime() { return stepTime; }
     public void setStepTime(Date stepTime) { this.stepTime = stepTime; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

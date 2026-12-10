@@ -3,16 +3,16 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.TaskCommentMapper">
     <select id="findByTaskId" resultType="TaskComment">
-        SELECT id, task_id, author_name, content, create_time FROM task_comment
+        SELECT id, space_id, task_id, author_name, content, create_time FROM task_comment
         WHERE task_id = #{taskId} ORDER BY create_time, id
     </select>
     <select id="findByRequest" resultType="TaskComment">
-        SELECT id, task_id, author_name, content, create_time FROM task_comment
-        WHERE task_id = #{taskId} AND request_key = #{requestKey}
+        SELECT id, space_id, task_id, author_name, content, create_time FROM task_comment
+        WHERE space_id = #{spaceId} AND task_id = #{taskId} AND request_key = #{requestKey}
     </select>
     <insert id="insert" parameterType="TaskComment" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO task_comment (task_id, author_name, content, request_key)
-        VALUES (#{taskId}, #{authorName}, #{content}, #{requestKey})
+        INSERT INTO task_comment (space_id, task_id, author_name, content, request_key)
+        VALUES (#{spaceId}, #{taskId}, #{authorName}, #{content}, #{requestKey})
         ON CONFLICT(task_id, request_key) DO NOTHING
     </insert>
 </mapper>

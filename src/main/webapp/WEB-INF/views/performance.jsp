@@ -46,11 +46,6 @@
 <script>
 const CTX = "${ctx}";
 let ranking = [], selId = null;
-let radar = null, trend = null;
-function ensureCharts() {
-  if (!radar) radar = safeChart(document.getElementById("chartRadar"), {});
-  if (!trend) trend = safeChart(document.getElementById("chartTrend"), {});
-}
 let deltas = {};
 // 转义边界：deltaHtml 返回的是可信标记（结构为代码常量、仅插值数字名次差），调用处禁止再 esc，
 // 否则标签会被转义成文字；用户数据（姓名/岗位等）才走 esc（CR #75-2）
@@ -66,7 +61,7 @@ function dimCell(v) {
 }
 function renderRank() {
   rankBody.innerHTML = ranking.map((e, i) =>
-    `<tr class="\${esc(e.employeeId === selId ? "sel" : "")}" style="cursor:pointer" onclick="pick(\${esc(e.employeeId)})"><td>\${esc(i + 1)}\${deltaHtml(e.employeeId)}</td><td><b>\${esc(e.employeeName)}</b></td><td>\${esc(e.employeeRole)}</td>` +
+    `<tr class="\${esc(e.employeeId === selId ? "sel" : "")}" style="cursor:pointer" onclick="pick(\${esc(e.employeeId)})"><td>\${esc(i + 1)}\${deltaHtml(e.employeeId)}</td><td><b>\${esc(e.employeeName)}</b>\${e.employeeArchived ? "（已归档）" : ""}</td><td>\${esc(e.employeeRole)}</td>` +
     dimCell(e.qualityScore) + dimCell(e.efficiencyScore) + dimCell(e.businessScore) + dimCell(e.complianceScore) + dimCell(e.costScore) +
     `<td><b style="color:var(--accent)">\${esc(e.totalScore)}</b></td></tr>`).join("");
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -98,13 +93,12 @@ function pick(id) {
     const d = res.data, p = d.latest;
     if (!p) return;
     ["skelRadar", "skelTrend"].forEach(i => { const el = document.getElementById(i); if (el) el.remove(); });
-    ensureCharts();
-    if (radar) radar.setOption({ animationDuration: 700, tooltip: {}, radar: { indicator: [
+    safeChart(document.getElementById("chartRadar"), { animationDuration: 700, tooltip: {}, radar: { indicator: [
       { name: "质量", max: 100 }, { name: "效率", max: 100 }, { name: "业务结果", max: 100 },
       { name: "合规", max: 100 }, { name: "成本", max: 100 }] },
       series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
         data: [{ name: d.employee.name, value: [p.qualityScore, p.efficiencyScore, p.businessScore, p.complianceScore, p.costScore] }] }] });
-    if (trend) trend.setOption({ animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
+    safeChart(document.getElementById("chartTrend"), { animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
       yAxis: { type: "value", min: 60, max: 100 },
       series: [{ type: "line", smooth: true, color: "#0071e3", name: d.employee.name, data: d.trend }] });
   });

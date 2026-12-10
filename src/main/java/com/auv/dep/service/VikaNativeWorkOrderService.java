@@ -4,6 +4,8 @@ import com.auv.dep.common.TaskInputException;
 import com.auv.dep.common.TaskStateException;
 import com.auv.dep.entity.Task;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
@@ -23,6 +26,8 @@ import java.util.Map;
 
 @Service
 public class VikaNativeWorkOrderService {
+    private static final Logger log = LoggerFactory.getLogger(VikaNativeWorkOrderService.class);
+
     private final TaskService tasks;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -125,7 +130,10 @@ public class VikaNativeWorkOrderService {
                     || !java.util.Objects.equals(old.get("request_skill"), draft.getRequiredSkill())
                     || chat != (old.get("chat_request_id") != null))
                 throw new TaskInputException("请求标识已被不同工单使用");
-            return tasks.detail(((Number)old.get("platform_task_id")).intValue()).getTask();
+            com.auv.dep.vo.TaskDetailVO existing =
+                    tasks.detail(userId, ((Number)old.get("platform_task_id")).intValue());
+            if (existing == null) throw new TaskInputException("工单不存在");
+            return existing.getTask();
         }
         String binding = readyBinding();
         Task task = tasks.create(draft, userId);
@@ -252,6 +260,39 @@ public class VikaNativeWorkOrderService {
         }
         // Persist observations, not an inferred final deliverable. Keep polling for late orders.
         apply(item,stage,status,summary,observation,false);
+        if (item.chatRequestId != null && "delivery-unconfirmed".equals(stage) && ids.size() == 1) {
+            displayNativeReport(item, ids.get(0), observation);
+        }
+    }
+
+    // Display a genuine completed report for its original chat turn. This is not
+    // a delivery receipt or owner attestation, and does not change the work order state.
+    private void displayNativeReport(Pending item, String taskId, String observation) {
+        JsonNode response;
+        try {
+            response = call(org.springframework.http.HttpMethod.GET, "/work-order-results/" + item.key, null, item.binding);
+        } catch (RestClientException unavailable) {
+            // Older bridges or transient transport errors must not block manual review.
+            log.warn("原生回报展示跳过：工单 {} 的桥接结果接口不可用：{}", item.key, unavailable.getMessage());
+            return;
+        }
+        if (response == null || !item.key.equals(response.path("key").asText())
+                || !item.binding.equals(response.path("binding").asText())) return;
+        JsonNode result = response.path("result");
+        if (!"result".equals(result.path("state").asText())
+                || !taskId.equals(result.path("taskId").asText())
+                || !result.path("round").isIntegralNumber() || result.path("round").asLong() < 1
+                || !result.path("reportId").isIntegralNumber() || result.path("reportId").asLong() < 1) return;
+        String draft = result.path("draft").asText("");
+        String body = StringUtils.hasText(draft) ? draft : result.path("summary").asText("");
+        if (body.length() > 65536 || !StringUtils.hasText(body) || !authorizedOwner(item.owner)) return;
+        String reply = heading(item.id) + "Vika \u539f\u751f\u56de\u62a5\uff08\u5de5\u5355\u9001\u8fbe\u4ecd\u5f85\u6838\u5bf9\uff09\n\n" + body;
+        db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=? AND user_id=? AND reply<>?"
+                        + " AND EXISTS (SELECT 1 FROM native_vika_order n JOIN task t ON t.id=n.platform_task_id"
+                        + " WHERE n.platform_task_id=? AND n.chat_request_id=leader_chat_turn.request_id"
+                        + " AND t.creator_id=? AND n.finished=0 AND n.stage='delivery-unconfirmed'"
+                        + " AND n.binding_id=? AND n.observation=?)",
+                reply,item.chatRequestId,item.owner,reply,item.id,item.owner,item.binding,observation);
     }
 
     private void apply(Pending item, String stage, String taskStatus, String message, String observation, boolean finished) {
@@ -262,8 +303,9 @@ public class VikaNativeWorkOrderService {
                     stage,finished?1:0,observation,item.id,item.stage,item.binding);
             if (updated != 1) return null;
             db.update("UPDATE task SET status=? WHERE id=?",taskStatus,item.id);
-            db.update("INSERT INTO task_step(task_id,content,source) VALUES (?,?,?)",item.id,
-                    message.length()>500?message.substring(0,500):message,"Vika 原生观测");
+            db.update("INSERT INTO task_step(task_id,content,source,space_id)"
+                            + " SELECT id,?,?,space_id FROM task WHERE id=?",
+                    message.length()>500?message.substring(0,500):message,"Vika 原生观测",item.id);
             if (item.chatRequestId!=null) db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
                     heading(item.id)+message,item.chatRequestId);
             return null;
@@ -360,8 +402,9 @@ public class VikaNativeWorkOrderService {
             if (changed!=1) throw new TaskStateException("证据已变化，请刷新");
             if (db.update("UPDATE task SET status='待审核',deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
                     output,id,owner)!=1) throw new TaskStateException("工单状态已变化");
-            db.update("INSERT INTO task_step(task_id,content,source) VALUES (?,?,?)",id,
-                    "空间主人已人工核实选定回传与原生工单结束情况；待业务审核。","人工核对");
+            db.update("INSERT INTO task_step(task_id,content,source,space_id)"
+                            + " SELECT id,?,?,space_id FROM task WHERE id=?",
+                    "空间主人已人工核实选定回传与原生工单结束情况；待业务审核。","人工核对",id);
             db.update("UPDATE leader_chat_turn SET reply=? WHERE request_id=?",
                     heading(id)+"成果经人工核对，等待业务审核。\n\n"+output,row.get("chat_request_id"));
             return null;

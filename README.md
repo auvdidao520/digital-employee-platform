@@ -76,6 +76,10 @@ dep.vika.bridge-token=<与桥接进程 DEP_BRIDGE_TOKEN 一致的至少32字符�
 
 鉴权：Gateway 非本机监听时需配置 `bot.gateway.token`，本系统下发时以请求头 `X-Gateway-Token` 发送（对应配置项 `vika.api-key`）；同机 loopback 且 Gateway 未配 token 时可留空。
 
+> **执行隔离边界（Issue #64 / PR #67 Review 明确）**：平台的个人空间隔离只作用于平台数据（任务、员工、知识、绩效等按 `space_id` 隔离）。**legacy Vika 网关执行不具备空间隔离**：`vika.base-url` 与 `vika.api-key` 是全局共享配置，所有空间的任务都经同一个 Gateway 执行；员工的「Vika 实例标识」只是 chat 的 `user_id` 会话归属字段，不是独立 runtime、没有独立调度与数据隔离。因此 legacy 执行**仅限受控演示 / 单空间场景**，不得声称多个空间主人已拥有互相隔离的执行环境；平台数据隔离不等于执行隔离。执行面的隔离架构由 Issue #70 在 #57 设计框架下后续设计，本节口径在其落地前持续有效。
+
+> **存量数据归属迁移（Issue #64 / PR #67 第二轮 CR）**：旧共享库升级时按证据归属——任务按创建者、子数据跟随父任务、无创建者信息的表按种子指纹认定；**无证据确认归属的数据不归任何真实空间**，而是进入隔离空间（`space_id = 0`，对全部空间不可见、待人工认领）。迁移前自动备份数据库文件（`.pre-space-v2.bak`），全部归属更新在单个事务内执行，每行决定记入 `space_attribution_log` 清单（表/行/原归属/新归属/依据）。认领路径：核对清单确认归属后，由运维按行 `UPDATE ... SET space_id = <空间主人 id>` 并补记清单一行；本期不提供认领 UI。
+
 配置（`src/main/resources/vika.properties`）：
 
 | 配置项 | 默认 | 说明 |

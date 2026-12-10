@@ -7,6 +7,8 @@ import java.util.Date;
 /** 定时任务执行历史（总纲 #32 PR-B），对应 scheduled_task_run 表 */
 public class ScheduledTaskRun {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer scheduleId;
     /** 本次触发生成的任务 ID；生成失败时为空 */
     private Integer taskId;
@@ -25,4 +27,6 @@ public class ScheduledTaskRun {
     public void setRunTime(Date runTime) { this.runTime = runTime; }
     public String getResult() { return result; }
     public void setResult(String result) { this.result = result; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

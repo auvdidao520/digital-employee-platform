@@ -140,6 +140,55 @@ try {
   const result=await observed.json();
   assert.equal(result.orders.length,1);assert.equal(result.orders[0].id,"t1");assert.equal(result.delivered.length,0);
   assert.equal((await fetch(url+"/work-orders/"+key,{headers:auth})).status,409);
+  // Listen-host policy: wildcard binds are refused, a specific address is
+  // accepted (and only that address), the default stays on loopback, and the
+  // startup log names the address actually bound.
+  async function spawnBridge(extraEnv) {
+    const dir = mkdtempSync(join(tmpdir(), "dep-bridge-host-"));
+    const hostDb = new DatabaseSync(join(dir, "superagent.sqlite3"));
+    hostDb.exec("CREATE TABLE tasks(id TEXT,status TEXT,summary TEXT,question TEXT,draft TEXT,runtime TEXT,origin_source TEXT,origin_event TEXT,created_at_ms INTEGER)");
+    hostDb.close();
+    const env = { ...process.env, DEP_RUNTIME_DATA: dir, DEP_BRIDGE_TOKEN: token,
+      DEP_BRIDGE_PORT: "0", DEP_ENGINE_URL: "http://127.0.0.1:" + engine.address().port, ...extraEnv };
+    if (!("DEP_BRIDGE_LISTEN_HOST" in extraEnv)) delete env.DEP_BRIDGE_LISTEN_HOST;
+    const proc = spawn(process.execPath, ["platform-bridge.mjs"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", procStderr = "";
+    proc.stdout.on("data", d => stdout += d);
+    proc.stderr.on("data", d => procStderr += d);
+    return { proc, dir, out: () => stdout, err: () => procStderr };
+  }
+  async function boundAddress(proc, out) {
+    for (let i = 0; i < 100; i++) {
+      const line = out().split("\n").find(l => l.startsWith("dep bridge listening on "));
+      if (line) return line.slice("dep bridge listening on ".length).trim();
+      if (proc.exitCode !== null) return null;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return null;
+  }
+  for (const wildcard of ["0.0.0.0", "::"]) {
+    const refused = await spawnBridge({ DEP_BRIDGE_LISTEN_HOST: wildcard });
+    await once(refused.proc, "exit");
+    assert.notEqual(refused.proc.exitCode, 0);
+    assert.match(refused.err(), /wildcard/);
+    rmSync(refused.dir, { recursive: true, force: true });
+  }
+  const specific = await spawnBridge({ DEP_BRIDGE_LISTEN_HOST: "127.0.0.2" });
+  const specificAddress = await boundAddress(specific.proc, specific.out);
+  assert.ok(specificAddress && specificAddress.startsWith("127.0.0.2:"), "specific bind not logged: " + specific.err());
+  assert.equal(specific.proc.exitCode, null);
+  // The bridge answers only on the configured address, not on the loopback default.
+  await assert.rejects(fetch("http://127.0.0.1:" + specificAddress.split(":")[1] + "/health",
+    { signal: AbortSignal.timeout(3_000) }));
+  specific.proc.kill(); await once(specific.proc, "exit").catch(() => {});
+  rmSync(specific.dir, { recursive: true, force: true });
+  const fallback = await spawnBridge({});
+  const fallbackAddress = await boundAddress(fallback.proc, fallback.out);
+  assert.ok(fallbackAddress && fallbackAddress.startsWith("127.0.0.1:"), "default bind not loopback: " + fallback.err());
+  assert.equal((await fetch("http://" + fallbackAddress + "/health", { signal: AbortSignal.timeout(3_000) })).status, 401);
+  fallback.proc.kill(); await once(fallback.proc, "exit").catch(() => {});
+  rmSync(fallback.dir, { recursive: true, force: true });
+  console.log("bridge listen-host policy (wildcard refused, specific accepted, default loopback): PASS");
   console.log("bridge authorization, generation, idempotency, synthetic order correlation: PASS");
 } finally {
   if(child.exitCode===null && child.signalCode===null){child.kill();await once(child,"exit").catch(()=>{});}

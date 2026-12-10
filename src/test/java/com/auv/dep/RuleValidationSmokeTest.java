@@ -23,6 +23,7 @@ import static org.junit.Assert.fail;
  * 3. 合法规则保存后，下一次结算按新公式生效（结算侧静默降级兜底保持不变）。
  */
 public class RuleValidationSmokeTest {
+    private static final int SEED_SPACE = 1;
 
     @ClassRule
     public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
@@ -56,7 +57,7 @@ public class RuleValidationSmokeTest {
 
     private static void expectReject(ScoreRule rule, String... messageParts) {
         try {
-            performanceService.updateRule(rule);
+            performanceService.updateRule(SEED_SPACE, rule);
             fail("非法规则应被拒绝保存");
         } catch (IllegalArgumentException e) {
             boolean matched = false;
@@ -73,11 +74,11 @@ public class RuleValidationSmokeTest {
 
     @Test
     public void negativeWeightRejectedAndNotSaved() {
-        ScoreRule before = performanceService.getRule();
+        ScoreRule before = performanceService.getRule(SEED_SPACE);
         ScoreRule rule = baseRule();
         rule.setWeightQuality(-5);
         expectReject(rule, "权重不能为负数");
-        ScoreRule after = performanceService.getRule();
+        ScoreRule after = performanceService.getRule(SEED_SPACE);
         assertEquals("被拒后库中权重不应变化", before.getWeightQuality(), after.getWeightQuality());
         assertEquals(before.getFormula(), after.getFormula());
     }
@@ -133,12 +134,12 @@ public class RuleValidationSmokeTest {
         ScoreRule rule = baseRule();
         // 改成五维简单平均：若新规则生效，任务 102 结算综合分应等于五维均值而非默认加权
         rule.setFormula("(quality + efficiency + business + compliance + cost) / 5");
-        assertTrue("合法规则应保存成功", performanceService.updateRule(rule));
+        assertTrue("合法规则应保存成功", performanceService.updateRule(SEED_SPACE, rule));
         assertEquals("(quality + efficiency + business + compliance + cost) / 5",
-                performanceService.getRule().getFormula());
+                performanceService.getRule(SEED_SPACE).getFormula());
 
         TaskService taskService = ctx.getBean(TaskService.class);
-        taskService.changeStatus(102, "审核通过", 90.0, null, null);
+        taskService.changeStatus(SEED_SPACE, 102, "审核通过", 90.0, null, null);
         PerformanceRecord record = performanceService.recordOfTask(102);
         assertNotNull(record);
         double expected = (record.getQualityScore() + record.getEfficiencyScore()

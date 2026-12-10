@@ -47,7 +47,7 @@ public class AddStepValidationSmokeTest {
         int missingId = 999999;
         assertEquals(0, taskStepMapper.countByTaskId(missingId));
         try {
-            taskService.addStep(missingId, "不应落库的孤儿步骤");
+            taskService.addStep(1, missingId, "不应落库的孤儿步骤");
             fail("对不存在的任务追加步骤应抛出业务错误");
         } catch (IllegalArgumentException e) {
             assertTrue("错误信息应明确指向任务不存在：" + e.getMessage(),
@@ -65,7 +65,7 @@ public class AddStepValidationSmokeTest {
         Task created = taskService.create(t, 1);
         int before = taskStepMapper.countByTaskId(created.getId());
         assertTrue("任务创建应产生初始留痕", before >= 1);
-        taskService.addStep(created.getId(), "合法追加步骤");
+        taskService.addStep(1, created.getId(), "合法追加步骤");
         assertEquals(before + 1, taskStepMapper.countByTaskId(created.getId()));
     }
 }
