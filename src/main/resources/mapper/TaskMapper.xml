@@ -6,7 +6,9 @@
         t.id, t.space_id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
         t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
         t.score, t.reject_count, t.transfer_count, t.vika_session_id,
-        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage
+        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage,
+        (SELECT MAX(s.step_time) FROM task_step s
+          WHERE s.task_id = t.id AND s.space_id = t.space_id AND s.content LIKE '%提交审核%') AS submit_time
     </sql>
     <sql id="joins">
         FROM task t
