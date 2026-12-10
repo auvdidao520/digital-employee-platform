@@ -1,4 +1,4 @@
-import { workFollowupHref } from "./work-followups.js";
+import { workFollowupHref, workFollowupLimit } from "./work-followups.js";
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
 import { terminalObservationLabels, triageFilters, triageHref } from "./task-triage.js";
@@ -558,10 +558,12 @@ function followupFields(anchor,back,operation) {
 }
 
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
+  const atLimit=Boolean(data?.rows?.[0] && data.rows[0].seq>=workFollowupLimit);
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
       ${data.newWorkBlocked==="paused" ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' :
         data.newWorkBlocked==="runtime-conflict" ? '<p class="list-note">实例标记与其他绑定冲突，不能发送新追问；已有记录仍可核对。</p>' : ""}
+      ${atLimit ? `<p class="list-note">原工单追问已达 ${workFollowupLimit} 轮上限，不能再发送新追问；已有记录仍可查看。</p>` : ""}
       ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
         <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
@@ -577,7 +579,7 @@ ${escape(item.draft)}</pre></details>` : ""}
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
+      ${data.available && !data.newWorkBlocked && !atLimit && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
