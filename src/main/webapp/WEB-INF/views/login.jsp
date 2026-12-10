@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <c:set var="ctx" value="${pageContext.request.contextPath}"/>
@@ -7,12 +8,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<dep:workspaceAssets contextPath="${ctx}" />
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
-<body>
+<body class="login-page">
 <div class="login-wrap">
   <div class="brand">DIGITAL EMPLOYEE PLATFORM</div>
   <h1>数字员工任务协作<br>与绩效评估平台</h1>
@@ -30,5 +29,6 @@
   <p style="font-size:13px;margin-top:16px;text-align:center"><a class="link" href="${ctx}/register">注册新账号</a></p>
   
 </div>
+<footer class="login-appearance" data-theme-mount aria-label="页面外观"></footer>
 </body>
 </html>

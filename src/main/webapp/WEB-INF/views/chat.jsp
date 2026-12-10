@@ -9,10 +9,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav2">
+<dep:workspaceAssets contextPath="${ctx}" />
 <link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js?v=20261210-nav2"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
