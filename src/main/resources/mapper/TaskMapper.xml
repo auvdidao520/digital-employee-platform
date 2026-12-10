@@ -52,6 +52,11 @@
         </set>
         WHERE id = #{id}
     </update>
+    <update id="claimPendingAssignment">
+        UPDATE task SET assignee_id = #{assigneeId}, status = '待接单'
+        WHERE id = #{taskId} AND space_id = #{spaceId} AND status = '待派发'
+          AND NOT EXISTS (SELECT 1 FROM native_vika_order WHERE platform_task_id = #{taskId})
+    </update>
     <select id="countAll" resultType="int">SELECT COUNT(*) FROM task</select>
     <select id="countInSpace" resultType="int">
         SELECT COUNT(*) FROM task WHERE space_id = #{spaceId}

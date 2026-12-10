@@ -34,7 +34,7 @@ jobs:
       - name: Verify original page regressions
         run: node --test src/test/js/*.test.cjs
       - name: Build the original Java WAR
-        run: mvn -B -DskipTests package
+        run: mvn -B compile war:war
       - name: Install pinned Chromium test tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/dep-chat-browser" --ignore-scripts --no-audit --no-fund playwright@1.57.0

@@ -71,6 +71,26 @@ public class KnowledgeSmokeTest {
         assertEquals(before + 1, knowledgeService.list(1, null, null).size());
     }
 
+
+    @Test
+    public void searchTreatsUserTextAsLiteralSubstring() {
+        String category = "临时检索回归";
+        for (String title : new String[]{"report ! 100% done", "report ! 100x done", "file_name", "file-name"}) {
+            KnowledgeEntry entry = new KnowledgeEntry();
+            entry.setTitle(title);
+            entry.setCategory(category);
+            entry.setContent("普通正文");
+            knowledgeService.createManual(1, entry);
+        }
+        List<KnowledgeEntry> percent = knowledgeService.list(1, category, "100%");
+        assertEquals(1, percent.size());
+        assertEquals("report ! 100% done", percent.get(0).getTitle());
+        List<KnowledgeEntry> underscore = knowledgeService.list(1, category, "file_name");
+        assertEquals(1, underscore.size());
+        assertEquals("file_name", underscore.get(0).getTitle());
+        assertEquals(2, knowledgeService.list(1, category, "report !").size());
+    }
+
     @Test
     public void depositFromCompletedTask() {
         KnowledgeEntry saved = knowledgeService.depositFromTask(1, 104, null, null);
