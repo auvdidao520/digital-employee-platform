@@ -48,6 +48,23 @@ public class ScoreRulePartialUpdateSmokeTest {
         }
     }
 
+    @Test
+    public void emptyUpdateIsRejectedInsteadOfReportingSaved() {
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(database.getRoot())) {
+            PerformanceService performance = ctx.getBean(PerformanceService.class);
+            ScoreRule previous = seedCustomRule(performance);
+            try {
+                performance.updateRule(1, new ScoreRule());
+                org.junit.Assert.fail("空配置更新应被拒绝（Issue #313）");
+            } catch (IllegalArgumentException expected) {
+                // 拒绝且不落库
+            }
+            ScoreRule actual = performance.getRule(1);
+            assertEquals(previous.getWeightQuality(), actual.getWeightQuality());
+            assertEquals(previous.getFormula(), actual.getFormula());
+        }
+    }
+
     private ScoreRule seedCustomRule(PerformanceService performance) {
         ScoreRule custom = performance.getRule(1);
         custom.setWeightQuality(67);

@@ -24,7 +24,8 @@
   <div class="grid2">
     <div class="panel rv"><h3>五维权重</h3><div id="sliders"></div>
       
-      <button class="btn" id="saveBtn" type="button"><i data-lucide="save"></i>保存规则</button>
+      <button class="btn" id="saveBtn" type="button" disabled><i data-lucide="save"></i>保存规则</button>
+      <button class="btn secondary" id="retryBtn" type="button" hidden>重新加载</button>
       <p id="saveTip" style="font-size:12.5px;color:var(--accent);margin-top:10px"></p></div>
   </div>
   <div class="panel rv"><h3>排行榜</h3>
@@ -53,16 +54,34 @@ function render() {
       `<td style="color:\${esc(d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)")}">\${esc(d > 0 ? "+" : "")}\${d}</td></tr>`;
   }).join("");
 }
-Promise.all([
-  fetch(CTX + "/api/rules").then(r => r.json()),
-  fetch(CTX + "/api/performance/ranking").then(r => r.json())
-]).then(([ruleRes, rankRes]) => {
-  rule = ruleRes.data; ranking = rankRes.data;
-  Object.keys(FIELDS).forEach(k => w[k] = rule[FIELDS[k]]);
-  ranking.forEach(e => base[e.employeeId] = totalScore(e, w));
-  renderSliders(); render(); reveal(document);
-});
+// 权重未加载完成前不许保存（Issue #313）：按钮初始禁用，加载成功才启用；
+// 加载失败给明确提示与重新加载入口，草稿 w 为空时绝不发出空配置请求。
+function loadRules() {
+  saveBtn.disabled = true;
+  retryBtn.hidden = true;
+  Promise.all([
+    fetch(CTX + "/api/rules").then(r => r.json()),
+    fetch(CTX + "/api/performance/ranking").then(r => r.json())
+  ]).then(([ruleRes, rankRes]) => {
+    if (ruleRes.code !== 0 || !ruleRes.data || rankRes.code !== 0 || !Array.isArray(rankRes.data)) {
+      throw new Error("规则加载失败");
+    }
+    rule = ruleRes.data; ranking = rankRes.data;
+    Object.keys(FIELDS).forEach(k => w[k] = rule[FIELDS[k]]);
+    ranking.forEach(e => base[e.employeeId] = totalScore(e, w));
+    renderSliders(); render(); reveal(document);
+    saveTip.textContent = "";
+    saveBtn.disabled = false;
+  }).catch(() => {
+    saveTip.textContent = "规则加载失败，尚未读取到已保存权重，不能保存。请重新加载。";
+    retryBtn.hidden = false;
+    reveal(document);
+  });
+}
+retryBtn.onclick = loadRules;
+loadRules();
 saveBtn.onclick = () => {
+  if (!rule || saveBtn.disabled || Object.keys(FIELDS).some(k => typeof w[k] !== "number")) return;
   const body = {};
   Object.keys(FIELDS).forEach(k => body[FIELDS[k]] = w[k]);
   fetch(CTX + "/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" },

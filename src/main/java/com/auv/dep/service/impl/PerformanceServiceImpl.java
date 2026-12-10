@@ -120,6 +120,14 @@ public class PerformanceServiceImpl implements PerformanceService {
         if (current == null) {
             return false;
         }
+        // 空配置更新（Issue #313）：五项权重与公式全未提供时只会碰 update_time，
+        // 不得报保存成功；部分更新（只提交实际变更）不受影响。
+        if (rule.getWeightQuality() == null && rule.getWeightEfficiency() == null
+                && rule.getWeightBusiness() == null && rule.getWeightCompliance() == null
+                && rule.getWeightCost() == null
+                && (rule.getFormula() == null || rule.getFormula().trim().isEmpty())) {
+            throw new IllegalArgumentException("没有可保存的规则变更：权重尚未加载或未做任何修改");
+        }
         validateRule(rule, current);
         rule.setId(current.getId());
         return scoreRuleMapper.update(rule) > 0;
