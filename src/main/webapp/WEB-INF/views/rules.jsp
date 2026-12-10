@@ -125,18 +125,27 @@ function loadRules() {
 }
 retryBtn.onclick = loadRules;
 loadRules();
+let saveSeq = 0, confirmedSeq = 0;
 saveBtn.onclick = () => {
   if (!rule || saveBtn.disabled || Object.keys(FIELDS).some(k => typeof w[k] !== "number")) return;
+  const seq = ++saveSeq;
   const body = {};
   Object.keys(FIELDS).forEach(k => body[FIELDS[k]] = w[k]);
   fetch(CTX + "/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body) }).then(r => r.json()).then(res => {
+      if (seq <= confirmedSeq) return; // 旧回执不得覆盖较新的确认状态（Issue #298）
       if (res.code !== 0) { saveTip.textContent = res.msg; return; }
+      confirmedSeq = seq;
       rule = res.data;
-      ranking.forEach(e => base[e.employeeId] = totalScore(e, w));
+      // 已保存基线只认回执里的服务端权重；等待期间继续调整的草稿 w 仍是未保存修改
+      const saved = {};
+      Object.keys(FIELDS).forEach(k => saved[k] = rule[FIELDS[k]]);
+      ranking.forEach(e => base[e.employeeId] = totalScore(e, saved));
       render();
       saveTip.textContent = "已保存，之后的验收结算按新规则计算（更新于 " + String(rule.updateTime).replace("T", " ").slice(0, 16) + "）";
       toast("规则已保存");
+    }).catch(() => {
+      if (seq > confirmedSeq) saveTip.textContent = "保存失败，请检查网络后重试";
     });
 };
 </script>
