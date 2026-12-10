@@ -83,8 +83,12 @@ function renderTrend(tasks) {
       itemStyle: { borderRadius: [5, 5, 0, 0] }, label: { show: true, position: "top" } }]
   });
 }
+let dashRequest = 0;
 function loadDash() {
+  // 代次校验（同 #391）：两轮刷新重叠时，较早一轮晚到的成功响应不得覆盖新结果。
+  const gen = ++dashRequest;
   fetch(CTX + "/api/dashboard/summary").then(r => r.json()).then(res => {
+    if (gen !== dashRequest) return;
     const s = res.data;
     countUp(cEmp, s.employeeCount); countUp(cTask, s.taskCount);
     countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore ?? "暂无");
@@ -101,6 +105,7 @@ function loadDash() {
     reveal(document); stamp();
   });
   fetch(CTX + "/api/tasks").then(r => r.json()).then(res => {
+    if (gen !== dashRequest) return;
     renderFeed(res.data || []); renderTrend(res.data || []);
   });
 }
