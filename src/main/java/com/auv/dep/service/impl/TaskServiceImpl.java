@@ -170,6 +170,7 @@ public class TaskServiceImpl implements TaskService {
             case "提交":
                 requireStatus(task, "执行中", action);
                 update.setStatus("待审核");
+                update.setSubmitTime(new Date());
                 if (deliverable != null && !deliverable.isEmpty()) {
                     update.setDeliverable(deliverable);
                 }

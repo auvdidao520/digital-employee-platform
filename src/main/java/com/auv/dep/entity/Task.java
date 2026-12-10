@@ -40,7 +40,7 @@ public class Task {
     private String assigneeName;
     private String assigneeRole;
     private String nativeStage;
-    /** 最近一次提交审核的实际时间（取执行步骤留痕），从未提交为 null（Issue #275） */
+    /** 本轮进入待审核的实际时间（状态流转时落 task.submit_time，UTC 存储），未提交为 null（Issue #275/#401） */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date submitTime;
 

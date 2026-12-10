@@ -4,11 +4,9 @@
 <mapper namespace="com.auv.dep.mapper.TaskMapper">
     <sql id="cols">
         t.id, t.space_id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
-        t.required_skill, t.deliverable, t.deadline, t.create_time, t.finish_time,
+        t.required_skill, t.deliverable, t.deadline, t.create_time, t.submit_time, t.finish_time,
         t.score, t.reject_count, t.transfer_count, t.vika_session_id,
-        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage,
-        (SELECT MAX(s.step_time) FROM task_step s
-          WHERE s.task_id = t.id AND s.space_id = t.space_id AND s.content LIKE '%提交审核%') AS submit_time
+        u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage
     </sql>
     <sql id="joins">
         FROM task t
@@ -46,6 +44,7 @@
             <if test="requiredSkill != null">required_skill = #{requiredSkill},</if>
             <if test="deliverable != null">deliverable = #{deliverable},</if>
             <if test="deadline != null">deadline = #{deadline},</if>
+            <if test="submitTime != null">submit_time = #{submitTime},</if>
             <if test="finishTime != null">finish_time = #{finishTime},</if>
             <if test="score != null">score = #{score},</if>
             <if test="rejectCount != null">reject_count = #{rejectCount},</if>
@@ -67,7 +66,7 @@
         AND NOT EXISTS (SELECT 1 FROM native_vika_order WHERE platform_task_id = #{expected.id})
     </sql>
     <update id="startNextAttempt">
-        UPDATE task SET vika_session_id = NULL, deliverable = NULL,
+        UPDATE task SET vika_session_id = NULL, deliverable = NULL, submit_time = NULL,
         <choose>
             <when test="newAssigneeId != null">
                 status = '待接单', assignee_id = #{newAssigneeId},
@@ -99,7 +98,7 @@
     </update>
     <update id="finishVikaResult">
         UPDATE task
-        SET status = '待审核',
+        SET status = '待审核', submit_time = CURRENT_TIMESTAMP,
             deliverable = CASE WHEN deliverable IS NULL OR deliverable = '' THEN #{deliverable} ELSE deliverable END
         WHERE <include refid="sameVikaAttempt"/>
           AND vika_session_id = #{expected.vikaSessionId}
