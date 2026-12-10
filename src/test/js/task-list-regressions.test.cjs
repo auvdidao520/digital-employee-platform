@@ -41,7 +41,7 @@ function page(overrides) {
     esc:x=>String(x??""), location:{hash:""}, icons(){},reveal(){},
     fetch:async (path,init={})=>{
       const url=path.replace(/^\/dep/,"");
-      requests.push([url,init.method||"GET"]);
+      requests.push([url,init.method||"GET",init.body]);
       assert.ok(routes[url],"unexpected routing "+url);
       return routes[url](init);
     },
@@ -140,4 +140,25 @@ test("status filters cover native 待答复 and legacy 待核对 rows (Issue #30
   click("待审核");
   assert.doesNotMatch(p.get("nativeTaskBody").innerHTML,/Native awaiting reply/);
   assert.doesNotMatch(p.get("taskBody").innerHTML,/Java pending check/);
+});
+
+test("publish sends deadline as Beijing wall time regardless of browser timezone (Issue #419)",async()=>{
+  const p=page();
+  await settle();
+  p.sandbox.pDeadline.value="2026-12-11T09:30";
+  await p.form.onsubmit({preventDefault(){}});
+  const post=p.requests.find(([url,method])=>url==="/api/tasks"&&method==="POST");
+  assert.ok(post,"missing create request");
+  // 后端 Task.deadline 约定 yyyy-MM-dd HH:mm（GMT+8）：输入即北京时间，
+  // 不得经 new Date().toISOString() 按浏览器时区换算成 ISO UTC 字符串（后端会 400 拒绝）
+  assert.equal(JSON.parse(post[2]).deadline,"2026-12-11 09:30");
+  assert.match(jsp,/截止时间（北京时间）/);
+});
+
+test("publish with empty deadline still sends null (Issue #419)",async()=>{
+  const p=page();
+  await settle();
+  await p.form.onsubmit({preventDefault(){}});
+  const post=p.requests.find(([url,method])=>url==="/api/tasks"&&method==="POST");
+  assert.equal(JSON.parse(post[2]).deadline,null);
 });
