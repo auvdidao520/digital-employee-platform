@@ -19,23 +19,23 @@
         UPDATE performance_record SET employee_name = #{employeeName}, employee_role = #{employeeRole}
         WHERE employee_id = #{employeeId} AND employee_name IS NULL
     </update>
-    <!-- 排行榜记录驱动 + LEFT JOIN（Issue #51）× 空间约束（Issue #64）：在册员工用实时姓名/岗位
-         并沿用「停用不入榜」；已归档员工以盖戳身份保留历史且不受停用基线影响。
-         JOIN 按 e.space_id = pr.space_id 对齐且整体限定 pr.space_id，只约束记录空间时
-         跨空间关联会把他空间员工的姓名/岗位带进本空间排行榜（Issue #64 的泄漏口径） -->
+    <!-- 排行榜员工驱动（Issue #64 的空间口径）× 归档保留（Issue #51）：以本空间员工行驱动，
+         姓名/岗位只取员工行本身，跨空间关联的记录（如记录随任务归 A 空间、员工归 B 空间）
+         不会把 B 空间员工带进 A 的排行榜；已归档员工不受「停用不入榜」基线影响，
+         以归档身份保留历史并输出 employee_archived 标记。软删除后员工行恒存在，
+         不再需要 #51 初版记录驱动 + 盖戳姓名兜底（该兜底正是跨空间泄漏口） -->
     <select id="findRanking" resultType="com.auv.dep.vo.RankingVO">
-        SELECT pr.employee_id AS employee_id,
-               COALESCE(e.name, pr.employee_name) AS employee_name,
-               COALESCE(e.role_type, pr.employee_role) AS employee_role,
+        SELECT e.id AS employee_id,
+               e.name AS employee_name,
+               e.role_type AS employee_role,
                COALESCE(e.archived, 0) AS employee_archived,
                pr.quality_score, pr.efficiency_score, pr.business_score,
                pr.compliance_score, pr.cost_score, pr.total_score
-        FROM performance_record pr
-        LEFT JOIN digital_employee e ON e.id = pr.employee_id AND e.space_id = pr.space_id
-        WHERE pr.space_id = #{spaceId}
-          AND pr.id = (
-            SELECT id FROM performance_record WHERE employee_id = pr.employee_id AND space_id = #{spaceId} ORDER BY id DESC LIMIT 1)
-          AND (e.id IS NULL OR e.archived = 1 OR e.status != '停用')
+        FROM digital_employee e
+        JOIN performance_record pr ON pr.id = (
+            SELECT id FROM performance_record WHERE employee_id = e.id AND space_id = #{spaceId} ORDER BY id DESC LIMIT 1)
+        WHERE e.space_id = #{spaceId} AND pr.space_id = #{spaceId}
+          AND (e.archived = 1 OR e.status != '停用')
         ORDER BY pr.total_score DESC
     </select>
     <select id="findByEmployeeId" resultType="PerformanceRecord">
