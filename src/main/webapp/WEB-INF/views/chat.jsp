@@ -677,9 +677,14 @@ async function openTask(id) {
   detail.style.display = "inline-flex"; detail.href = CTX + "/task/detail/" + id;
 
   const msgs = [];
-  (d.steps || []).forEach(s => msgs.push({ time: s.stepTime, kind: s.content.indexOf("Router 派单") === 0 ? "dispatch" : "step", text: s.content, source: s.source }));
-  (d.comments || []).forEach(c => msgs.push({ time: c.createTime, kind: "comment", author: c.authorName, text: c.content }));
-  msgs.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  (d.steps || []).forEach(s => msgs.push({ time: s.stepTime, sortTime: s.stepTimeMillis, kind: s.content.indexOf("Router 派单") === 0 ? "dispatch" : "step", text: s.content, source: s.source }));
+  (d.comments || []).forEach(c => msgs.push({ time: c.createTime, sortTime: c.createTimeMillis, kind: "comment", author: c.authorName, text: c.content }));
+  // 展示只到分钟，排序按实际时刻（毫秒）；同刻或旧数据无毫秒时回退展示字符串，
+  // 再同则保持拼入顺序（步骤在前），保证稳定（Issue #423）。
+  msgs.sort((a, b) => {
+    if (typeof a.sortTime === "number" && typeof b.sortTime === "number" && a.sortTime !== b.sortTime) return a.sortTime - b.sortTime;
+    return a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
+  });
 
   let html = "";
   msgs.forEach(m => {

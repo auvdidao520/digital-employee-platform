@@ -1,6 +1,7 @@
 package com.auv.dep.entity;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Date;
 
@@ -25,6 +26,9 @@ public class TaskStep {
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
     public Date getStepTime() { return stepTime; }
+    /** 仅供会话混排按实际时刻排序（Issue #423）；展示仍用 stepTime 的分钟精度。 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public Long getStepTimeMillis() { return stepTime == null ? null : stepTime.getTime(); }
     public void setStepTime(Date stepTime) { this.stepTime = stepTime; }
     public Integer getSpaceId() { return spaceId; }
     public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
