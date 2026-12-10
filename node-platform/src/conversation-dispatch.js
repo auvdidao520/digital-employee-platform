@@ -225,7 +225,11 @@ export function conversationDispatch(store, approvals) {
       if (!approval) return {state:"unavailable"};
       const result=await readVikaArtifacts(approval,intent.attemptKey,report,fileId);
       if (reportTarget(spaceId,intent,pinned)!==approval) return {state:"unavailable"};
-      if (result.state==="missing" && fileId===null) return {state:"ready",files:[]};
+      // readVikaArtifacts returns a ready empty list itself when the report
+      // declares no files, so a missing list here means declared files could
+      // not be verified against the original instance; never fold that into
+      // a successful empty list. A missing single file stays missing.
+      if (result.state==="missing" && fileId===null) return {state:"unavailable"};
       return result;
     },
     async refreshReport(spaceId, anchor, guard = null) {
