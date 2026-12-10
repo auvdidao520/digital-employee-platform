@@ -33,6 +33,21 @@ function deliverableText(t) {
   if (t.status === "待审核") return "本次提交未记录产出物";
   return "尚未提交";
 }
+// 已停用员工不能接单（后台 prepareContext 守卫保留，防页面打开后状态变化）：
+// 转交名单须标注并禁用，不能当普通人选让用户提交才被拒；无可选员工时说明原因（Issue #451）
+function transferHtml() {
+  const selectable = employees.filter(e => e.status !== "停用");
+  if (!selectable.length) {
+    return '<span style="font-size:13px;color:var(--muted)">暂无可转交的员工：'
+      + (employees.length ? "在册员工均已停用" : "暂无在册员工") + "</span>";
+  }
+  const options = employees.map(e => e.status === "停用"
+    ? '<option value="' + esc(e.id) + '" disabled>' + esc(e.name) + "（已停用，不能接单）</option>"
+    : '<option value="' + esc(e.id) + '">' + esc(e.name) + "</option>").join("");
+  return '<select id="inAssignee">' + options + "</select> "
+    + '<button class="ghost" onclick="act(\'转交\',{assigneeId:+document.getElementById(\'inAssignee\').value})">'
+    + '<i data-lucide="arrow-right"></i>转交</button>';
+}
 function post(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {}) }).then(r => r.json());
@@ -172,8 +187,7 @@ function load() {
                  <button onclick="act('提交',{deliverable:document.getElementById('inDeliverable').value})"><i data-lucide="send"></i>提交审核</button>
                  \${employeesUnavailable
                    ? `<span style="font-size:13px;color:var(--muted)">员工列表暂不可用，转交暂不可用</span>`
-                   : `<select id="inAssignee">\${employees.map(e => `<option value="\${esc(e.id)}">\${esc(e.name)}</option>`).join("")}</select>
-                 <button class="ghost" onclick="act('转交',{assigneeId:+document.getElementById('inAssignee').value})"><i data-lucide="arrow-right"></i>转交</button>`}`,
+                   : transferHtml()}`,
       "待审核": `<input id="inBiz" type="number" min="0" max="100" value="85" style="width:110px" title="业务结果分">
                  <button onclick="approveWithBusinessScore()"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
                  <button class="ghost" onclick="act('打回')"><i data-lucide="rotate-ccw"></i>打回重做</button>`,
@@ -233,6 +247,12 @@ function load() {
     for (const [id, value] of Object.entries(drafts)) {
       const el = document.getElementById(id);
       if (el && el.value !== value) el.value = value;
+      // 刷新间隙被停用的员工即使留有草稿选择也不能恢复为选中（#451），回落首个可选人选
+      if (id === "inAssignee" && el && el.selectedOptions && el.selectedOptions[0]
+          && el.selectedOptions[0].disabled) {
+        const first = Array.from(el.options).find(o => !o.disabled);
+        if (first) el.value = first.value;
+      }
     }
     detailLoaded = true;
     animateBars(app);

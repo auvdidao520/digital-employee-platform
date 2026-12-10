@@ -577,10 +577,14 @@ public class DatabaseInitializer implements InitializingBean {
         ensureColumn("digital_employee", "archived", "INT DEFAULT 0");
         ensureColumn("digital_employee", "archived_time", "DATETIME");
         ensureColumn("task_comment", "request_key", "TEXT");
+        // 发布幂等编号（Issue #429）：存量库补列+唯一索引，口径同留言 request_key
+        ensureColumn("task", "request_key", "TEXT");
         try (Connection conn = dataSource.getConnection();
              java.sql.Statement st = conn.createStatement()) {
             st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_task_comment_request "
                     + "ON task_comment(task_id, request_key)");
+            st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_task_request "
+                    + "ON task(request_key)");
         }
     }
 

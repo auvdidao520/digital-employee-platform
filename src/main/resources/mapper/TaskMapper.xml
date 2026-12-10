@@ -5,7 +5,7 @@
     <sql id="cols">
         t.id, t.space_id, t.title, t.content, t.priority, t.status, t.creator_id, t.assignee_id,
         t.required_skill, t.deliverable, t.deadline, t.create_time, t.submit_time, t.finish_time,
-        t.score, t.reject_count, t.transfer_count, t.vika_session_id,
+        t.score, t.reject_count, t.transfer_count, t.vika_session_id, t.request_key,
         u.real_name AS creator_name, e.name AS assignee_name, e.role_type AS assignee_role, n.stage AS native_stage
     </sql>
     <sql id="joins">
@@ -26,12 +26,19 @@
     <select id="findById" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/> WHERE t.id = #{id}
     </select>
+    <select id="findByRequest" resultType="Task">
+        SELECT <include refid="cols"/> <include refid="joins"/>
+        WHERE t.space_id = #{spaceId} AND t.request_key = #{requestKey}
+    </select>
+    <!-- Issue #429：带提交编号的发布命中 uq_task_request 时不落新行（返回 0），
+         调用方按编号取回原工单；request_key 为 NULL（定时/内部建单）永不冲突。 -->
     <insert id="insert" parameterType="Task" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO task (space_id, title, content, priority, status, creator_id, assignee_id,
-                          required_skill, deliverable, deadline, reject_count, transfer_count)
+                          required_skill, deliverable, deadline, reject_count, transfer_count, request_key)
         VALUES (#{spaceId}, #{title}, #{content}, #{priority}, #{status}, #{creatorId}, #{assigneeId},
                 #{requiredSkill}, #{deliverable}, #{deadline},
-                IFNULL(#{rejectCount}, 0), IFNULL(#{transferCount}, 0))
+                IFNULL(#{rejectCount}, 0), IFNULL(#{transferCount}, 0), #{requestKey})
+        ON CONFLICT(request_key) DO NOTHING
     </insert>
     <update id="update" parameterType="Task">
         UPDATE task

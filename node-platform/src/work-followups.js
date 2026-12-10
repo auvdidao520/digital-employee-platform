@@ -4,13 +4,20 @@ import { validDispatchRequestId } from "./dispatch-intents.js";
 import { validNativeTaskId, positiveSafeInteger } from "./vika-identifiers.js";
 import { validVikaOrderText } from "./vika-submit-order.js";
 
-export function workFollowupHref(anchor,back) {
+export function workFollowupHref(anchor,back,page=1) {
   const params=new URLSearchParams({anchor});
   if (back) params.set(back.name,back.value);
+  if (page>1) params.set("page",String(page));
   return "/tasks/followups?"+params;
 }
 
 export const workFollowupLimit=50;
+export const workFollowupPageSize=10;
+
+export function validFollowupPage(value) {
+  return Number.isInteger(value) && value>=1 &&
+    value<=Math.ceil(workFollowupLimit/workFollowupPageSize);
+}
 
 export function validFollowupSequence(value) {
   return Number.isInteger(value) && value>0 && value<=workFollowupLimit;
@@ -85,6 +92,8 @@ export function workFollowupsStore(db, transaction) {
   const paused=dispatchPauseLookup(db);
   const runtimeConflict=runtimeOwnedByOtherBinding(db);
   const list=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? ORDER BY f.seq DESC LIMIT 10");
+  const pageRows=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? ORDER BY f.seq DESC LIMIT ? OFFSET ?");
+  const count=db.prepare("SELECT COUNT(*) AS total FROM dispatch_followups WHERE intent_id=?");
   const bySeq=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? AND f.seq=?");
   const byRequest=db.prepare("SELECT "+columns+" FROM dispatch_followups f WHERE f.intent_id=? AND f.request_id=?");
   const insert=db.prepare(`
@@ -101,6 +110,22 @@ export function workFollowupsStore(db, transaction) {
   return {
     workFollowupsForSpace(spaceId,intentId) {
       return transaction(()=>parent.get(spaceId,intentId) ? list.all(intentId) : null,"read");
+    },
+    // One page of history (newest first) plus the totals the page needs to
+    // offer earlier/later navigation and to judge the true latest round:
+    // rows[0] of an older page is not the latest round, so the send form
+    // and the round-limit notice must not be derived from it.
+    workFollowupPageForSpace(spaceId,intentId,page=1) {
+      return transaction(()=>{
+        if (!parent.get(spaceId,intentId)) return null;
+        const total=count.get(intentId).total;
+        const pages=Math.max(1,Math.ceil(total/workFollowupPageSize));
+        const current=Math.min(Math.max(1,page),pages);
+        const rows=pageRows.all(intentId,workFollowupPageSize,(current-1)*workFollowupPageSize);
+        const [latest]=list.all(intentId);
+        return {rows,total,page:current,pages,
+          latestSeq:latest?.seq ?? 0,latestState:latest?.state ?? null};
+      },"read");
     },
     reserveWorkFollowup(spaceId,intentId,requestId,instruction) {
       if (!validDispatchRequestId(requestId) || !validFollowupText(instruction)) return {state:"invalid"};

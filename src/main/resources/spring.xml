@@ -17,8 +17,16 @@
     <context:property-placeholder location="classpath:db.properties,classpath:vika.properties,file:${catalina.base:.}/conf/dep-vika.properties"
                                   ignore-resource-not-found="true"/>
 
-    <!-- 定时任务（Vika 执行记录定时同步，Issue #14） -->
-    <task:annotation-driven/>
+    <!-- 定时任务（Vika 执行记录定时同步，Issue #14）。
+         三条 @Scheduled 路径——普通定时派工 ScheduleTicker、原生工单投递
+         VikaNativeWorkOrderService.synchronize、Vika 定时回收
+         VikaSyncServiceImpl.scheduledSync——都可能同步等待 Vika/桥接回复。
+         默认调度器只有单线程，一条等待就会堵住另外两条（Issue #434：
+         普通定时工单等 Vika 时原生工单不能投递）。给足 3 线程让三条路径
+         各占一线互不阻塞；同一方法的防重入仍由各自的 fixedDelay 保证
+         （上一轮结束才排下一轮），不会并发重复投递同一任务。 -->
+    <task:scheduler id="taskScheduler" pool-size="3"/>
+    <task:annotation-driven scheduler="taskScheduler"/>
 
     <!-- 先建 SQLite 数据目录（驱动不自动建，Druid init 建连接前必须就绪） -->
     <bean id="dataDirCreator" class="com.auv.dep.config.DataDirectoryCreator" init-method="create">

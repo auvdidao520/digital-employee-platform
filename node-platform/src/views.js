@@ -507,7 +507,9 @@ ${escape(text)}</textarea></div>
     ${data.plans.length ? `<ul class="conversation-entries">${data.plans.map(plan=>`<li><div class="expansion-record">
       <strong>${escape(plan.instruction.split(/\r?\n/,1)[0].slice(0,80))}</strong>
       <p>${escape(plan.employee)} · 每天 ${timeOfDay(plan.minuteOfDay)} ${plan.zone==="UTC"?"UTC":"北京时间"}</p>
-      <p>${plan.paused?"已暂停":"下次触发："+scheduledTime(plan.nextDue,plan.zone)}</p>
+      <p>${plan.targetAvailable===false
+        ? (plan.paused?"已暂停 · ":"")+"原实例不可用，未改派；请编辑计划并明确保存新目标"
+        : plan.paused?"已暂停":"下次触发："+scheduledTime(plan.nextDue,plan.zone)}</p>
       <a class="conversation-link" href="/tasks/schedules?edit=${plan.id}">编辑计划</a>
       <form method="post" action="/tasks/schedules/pause">
         <input type="hidden" name="id" value="${plan.id}">
@@ -565,16 +567,22 @@ function followupFields(anchor,back,operation) {
 }
 
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
-  // Rows are newest first; only rows[0] may be retried. An older rejected
-  // round is history once a newer round exists and must not offer retry.
-  const atLimit=Boolean(data?.rows?.[0] && data.rows[0].seq>=workFollowupLimit);
+  // Rows are newest first within a page; only the latest round overall
+  // (seq === latestSeq, on page 1) may be retried. An older rejected round
+  // is history once a newer round exists and must not offer retry.
+  const latestSeq=data?.latestSeq ?? data?.rows?.[0]?.seq ?? 0;
+  const atLimit=latestSeq>=workFollowupLimit;
+  const page=data?.page ?? 1,pages=data?.pages ?? 1;
+  const paging=data && pages>1 ? `<p class="list-note">追问记录第 ${page} / ${pages} 页（共 ${data.total} 条）。
+    ${page>1 ? `<a class="conversation-link" href="${escape(workFollowupHref(anchor,back,page-1))}">查看较新的追问</a>` : ""}
+    ${page<pages ? `<a class="conversation-link" href="${escape(workFollowupHref(anchor,back,page+1))}">查看更早的追问</a>` : ""}</p>` : "";
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
       ${data.newWorkBlocked==="paused" ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' :
         data.newWorkBlocked==="runtime-conflict" ? '<p class="list-note">实例标记与其他绑定冲突，不能发送新追问；已有记录仍可核对。</p>' : ""}
       ${atLimit ? `<p class="list-note">原工单追问已达 ${workFollowupLimit} 轮上限，不能再发送新追问；已有记录仍可查看。</p>` : ""}
-      ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map((item,index)=>`<li><div class="expansion-record">
-        <strong>追问 ${item.seq}</strong><p>${item.state==="rejected" && index>0 ?
+      ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
+        <strong>追问 ${item.seq}</strong><p>${item.state==="rejected" && item.seq!==latestSeq ?
           "原实例明确未接收，未入队；已有更新轮次，仅作历史记录" : followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
 ${escape(item.instruction)}</pre></details>
@@ -585,11 +593,12 @@ ${escape(item.draft)}</pre></details>` : ""}
           `<form method="post" action="/tasks/followups/action">
             ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
             <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
-        ${data.available && !data.newWorkBlocked && index===0 && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
+        ${data.available && !data.newWorkBlocked && item.seq===latestSeq && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && !atLimit && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
+      ${paging}
+      ${page<=1 && data.available && !data.newWorkBlocked && !atLimit && (!data.rows.length || ["result","rejected"].includes(data.latestState ?? data.rows[0].state)) ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
