@@ -11,24 +11,24 @@ function source(view, start, end) {
 }
 
 function list(responses, initial = []) {
-  const timers = new Set(), renders = [], scrolls = [];
+  const timers = new Set(), renders = [], scrolls = [], delays = [];
   const notice = { hidden: true };
   const context = {
     CTX: "/dep", nativeWorkNotice: notice, nativeOrders: initial, nativeLoad: 0,
     nativeTimer: null, scrolledToOrder: false, location: { hash: "#native-order-t2" },
     fetch: async () => responses.shift(),
-    render() { renders.push(context.nativeOrders.map(order => order.id)); },
+    renderNative() { renders.push(context.nativeOrders.map(order => order.id)); },
     document: { getElementById: id => context.nativeOrders.some(order => "native-order-" + order.id === id)
       ? { scrollIntoView: () => scrolls.push(id) } : null },
     clearTimeout: timer => timers.delete(timer),
-    setTimeout: (fn, delay) => { assert.equal(delay, 8000); timers.add(fn); return fn; }
+    setTimeout: (fn, delay) => { delays.push(delay); timers.add(fn); return fn; }
   };
   runInNewContext(source("tasks.jsp", "async function loadNative()", "function load()"), context);
-  return { context, timers, renders, scrolls, notice };
+  return { context, timers, renders, scrolls, notice, delays };
 }
 
 test("native work orders recover automatically after a temporary 503, preserving the link target", async () => {
-  const { context, timers, renders, scrolls, notice } = list([
+  const { context, timers, renders, scrolls, notice, delays } = list([
     { ok: false, status: 503 },
     { ok: true, status: 200, json: async () => ({ code: 0, data: [{ nativeWorkOrders: [{ id: "t2" }] }] }) }
   ], [{ id: "t1", active: true }]);
@@ -40,7 +40,8 @@ test("native work orders recover automatically after a temporary 503, preserving
   assert.deepEqual(JSON.parse(JSON.stringify(renders)), [["t2"]]);
   assert.deepEqual(scrolls, ["native-order-t2"]);
   assert.equal(notice.hidden, true);
-  assert.equal(timers.size, 0);
+  assert.equal(timers.size, 1);
+  assert.deepEqual(delays, [8000, 30000]);
 });
 
 test("revoked access clears native work orders and does not keep polling", async () => {
