@@ -9,9 +9,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>员工工作状态 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav1">
+<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav2">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<script src="${ctx}/assets/ui.js?v=20261210-nav2"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
@@ -21,7 +21,7 @@
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>员工工作状态</h2></div>
-  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
+</div>
   <div class="board-grid" id="boardGrid">
     <div class="emp-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w80"></div></div>
     <div class="emp-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w80"></div></div>
