@@ -229,3 +229,38 @@ test('invalid native source still fails closed when cache clearing also fails',a
     {headers:{Cookie:'JSESSIONID=owner-local-test'}});
   assert.equal(r.status,503);
 });
+
+
+test('undelivered history returns original attachment id only until delivered',async t=>{
+  const root=await realpath(tmpdir());
+  const base=await mkdtemp(join(root,'dep-leader-undelivered-attachment-'));
+  const owner={accountId:1,spaceId:1};
+  const db=new DatabaseSync(':memory:');
+  const store=chatTurnStore(db);
+  const attachmentId='11111111-1111-4111-8111-111111111111';
+  const turn=store.remember(owner,{turnId:'undelivered-attachment',text:'带附件的问题',
+    receivedAt:1796880000000,attachmentId,attachmentName:'原附件.txt'});
+  const service=createServer(createOriginalChatHandler({
+    verifySession:async()=>owner,legacyHistory:async()=>[],
+    expectedOrigin:'http://127.0.0.1:8090',instance:'dep',stateDir:base,
+    nativeDb:join(base,'no-runtime.sqlite3'),store,ready:async()=>true,now:()=>1796880000000,
+  }));
+  t.after(async()=>{
+    await new Promise(resolve=>{service.close(resolve);service.closeAllConnections()});
+    db.close();
+    const target=await realpath(base);
+    if(dirname(target)!==root||!/^dep-leader-undelivered-attachment-[A-Za-z0-9]+$/.test(basename(target)))throw new Error('Unexpected cleanup path');
+    await rm(target,{recursive:true,force:true});
+  });
+  service.listen(0,'127.0.0.1');await once(service,'listening');
+  const endpoint='http://127.0.0.1:'+service.address().port+'/api/chat/leader';
+  let [saved]=(await (await fetch(endpoint)).json()).data;
+  assert.equal(saved.status,'undelivered');
+  assert.equal(saved.requestId,'undelivered-attachment');
+  assert.equal(saved.attachmentId,attachmentId);
+  store.markQueued(owner,turn);
+  [saved]=(await (await fetch(endpoint)).json()).data;
+  assert.notEqual(saved.status,'undelivered');
+  assert.equal(saved.requestId,undefined);
+  assert.equal(saved.attachmentId,undefined);
+});

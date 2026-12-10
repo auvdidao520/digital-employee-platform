@@ -35,6 +35,10 @@
 const CTX = "${ctx}";
 let ranking = [], selId = null;
 let deltas = {}, detailsById = new Map(), selectedRequest = 0, refreshing = false;
+// refreshGeneration：刷新代次，旧一轮迟到的详情补齐不得覆盖新一轮（Issue #369）
+// detailInFlight：在途详情的员工 id，自动刷新复用在途请求，不随周期叠加（Issue #369）
+let refreshGeneration = 0;
+const detailInFlight = new Set();
 // 转义边界：deltaHtml 返回的是可信标记（结构为代码常量、仅插值数字名次差），调用处禁止再 esc，
 // 否则标签会被转义成文字；用户数据（姓名/岗位等）才走 esc（CR #75-2）
 function deltaHtml(id) {
@@ -103,6 +107,18 @@ function chartState(message, loading = false) {
     status.setAttribute("aria-label", loading ? "正在加载绩效" : (message || "绩效状态"));
   }
 }
+/** 详情请求统一入口：缓存命中（含在途）直接复用同一 Promise，避免同一员工叠加请求 */
+function requestDetail(id) {
+  let pending = detailsById.get(id);
+  if (!pending) {
+    pending = fetchPerf("/api/performance/employee/" + id);
+    detailsById.set(id, pending);
+    detailInFlight.add(id);
+    const done = () => { if (detailsById.get(id) === pending) detailInFlight.delete(id); };
+    pending.then(done, done);
+  }
+  return pending;
+}
 async function pick(id, { showLoading = true } = {}) {
   const request = ++selectedRequest;
   selId = id;
@@ -110,11 +126,7 @@ async function pick(id, { showLoading = true } = {}) {
   if (showLoading) chartState("正在加载绩效", true);
   // 失败的详情请求不留在缓存里（Issue #265）：拒绝后清掉该条目，
   // 重新点击同一员工会重新请求；成功结果仍缓存复用。
-  let pending = detailsById.get(id);
-  if (!pending) {
-    pending = fetchPerf("/api/performance/employee/" + id);
-    detailsById.set(id, pending);
-  }
+  const pending = requestDetail(id);
   try {
     const d = await pending;
     if (request !== selectedRequest) return;
@@ -145,6 +157,7 @@ function stamp() {
 async function loadPerf() {
   if (refreshing) return;
   refreshing = true;
+  const generation = ++refreshGeneration;
   try {
     const [rankResult, ruleResult] = await Promise.allSettled([
       fetchPerf("/api/performance/ranking"), fetchPerf("/api/rules")
@@ -168,13 +181,25 @@ async function loadPerf() {
       return;
     }
     if (!ranking.some(e => e.employeeId === selId)) selId = null;
-    detailsById = new Map(ranking.map(e => [e.employeeId, fetchPerf("/api/performance/employee/" + e.employeeId)]));
-    const allDetails = Promise.allSettled(detailsById.values());
-    const selected = pick(selId ?? ranking[0].employeeId, { showLoading: selId === null });
-    const results = await allDetails;
-    computeDeltas(results.filter(x => x.status === "fulfilled" && x.value).map(x => x.value));
+    // 本轮详情：已返回的重新请求拿新数据；在途（含悬挂）的复用同一 Promise，
+    // 不随自动刷新周期叠加请求（Issue #369）。
+    const kept = new Map();
+    for (const e of ranking) {
+      if (detailInFlight.has(e.employeeId) && detailsById.has(e.employeeId)) {
+        kept.set(e.employeeId, detailsById.get(e.employeeId));
+      }
+    }
+    detailsById = kept;
+    const detailPromises = ranking.map(e => requestDetail(e.employeeId));
+    // 刷新锁只等排行+规则：选中图表与名次升降异步补齐，单个详情悬挂只缺它
+    // 自己的走势（升降显示 —，未确认），不挡排行与已返回详情刷新（Issue #369）。
+    pick(selId ?? ranking[0].employeeId, { showLoading: selId === null });
+    Promise.allSettled(detailPromises).then(results => {
+      if (generation !== refreshGeneration) return; // 旧一轮迟到不得覆盖新一轮
+      computeDeltas(results.filter(x => x.status === "fulfilled" && x.value).map(x => x.value));
+      renderRank(); stamp();
+    });
     renderRank(); stamp();
-    await selected;
   } finally {
     refreshing = false;
     reveal(document);

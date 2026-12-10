@@ -18,6 +18,12 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -109,6 +115,149 @@ public class AgentAssignmentHistorySmokeTest {
                     assertFalse(r.next());
                 }
             }
+        }
+    }
+
+    /**
+     * Issue #368 回归：每日派工上限按北京时间（GMT+8）分日，与宿主/JVM 时区无关。
+     * 历史快照（agent_task_context_history.create_time）与无快照旧工单
+     * （task.create_time 且无 agent_task_context 行）都计入；两种存储形态
+     * （UTC 文本、epoch 毫秒整数，见 UtcDateTypeHandler）都须识别。
+     * 本用例须在宿主 TZ=UTC 与 TZ=Asia/Shanghai 下都通过。
+     */
+    @Test
+    public void dailyLimitCountsByBeijingDayForSnapshotsAndLegacyTasks() throws Exception {
+        ZoneId beijing = ZoneId.of("Asia/Shanghai");
+        LocalDate today = LocalDate.now(beijing);
+        Instant todayStart = today.atStartOfDay(beijing).toInstant();
+        Instant today0030 = today.atTime(0, 30).atZone(beijing).toInstant();
+        Instant yesterday2359 = today.minusDays(1).atTime(23, 59).atZone(beijing).toInstant();
+        Instant tomorrowStart = today.plusDays(1).atStartOfDay(beijing).toInstant();
+        TimeZone original = TimeZone.getDefault();
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(database.getRoot())) {
+            AgentTaskContextMapper mapper = ctx.getBean(AgentTaskContextMapper.class);
+            // 历史快照：UTC 文本形态，边界两侧
+            int snapTextToday = employee(ctx, "快照文本今日", 4);
+            insertHistory(ctx, snapTextToday, utcText(today0030));
+            int snapTextYesterday = employee(ctx, "快照文本昨日", 4);
+            insertHistory(ctx, snapTextYesterday, utcText(yesterday2359));
+            int snapTextBoundary = employee(ctx, "快照文本边界", 4);
+            insertHistory(ctx, snapTextBoundary, utcText(todayStart));
+            insertHistory(ctx, snapTextBoundary, utcText(tomorrowStart));
+            // 历史快照：epoch 毫秒整数形态，边界两侧
+            int snapMillisToday = employee(ctx, "快照毫秒今日", 4);
+            insertHistory(ctx, snapMillisToday, today0030.toEpochMilli());
+            int snapMillisYesterday = employee(ctx, "快照毫秒昨日", 4);
+            insertHistory(ctx, snapMillisYesterday, yesterday2359.toEpochMilli());
+            // 无快照旧工单：UTC 文本与毫秒整数，边界两侧
+            int legacyTextToday = employee(ctx, "旧单文本今日", 4);
+            insertLegacyTask(ctx, legacyTextToday, utcText(today0030));
+            int legacyTextYesterday = employee(ctx, "旧单文本昨日", 4);
+            insertLegacyTask(ctx, legacyTextYesterday, utcText(yesterday2359));
+            int legacyMillisToday = employee(ctx, "旧单毫秒今日", 4);
+            insertLegacyTask(ctx, legacyMillisToday, today0030.toEpochMilli());
+            int legacyMillisYesterday = employee(ctx, "旧单毫秒昨日", 4);
+            insertLegacyTask(ctx, legacyMillisYesterday, yesterday2359.toEpochMilli());
+            // 有当前快照的工单只按快照计一次，不与 task 行重复计
+            int withSnapshot = employee(ctx, "有快照不重复", 4);
+            int taskId = insertLegacyTask(ctx, withSnapshot, utcText(today0030));
+            insertCurrentContext(ctx, taskId, withSnapshot, utcText(today0030));
+
+            int[][] expected = {
+                    {snapTextToday, 1}, {snapTextYesterday, 0}, {snapTextBoundary, 1},
+                    {snapMillisToday, 1}, {snapMillisYesterday, 0},
+                    {legacyTextToday, 1}, {legacyTextYesterday, 0},
+                    {legacyMillisToday, 1}, {legacyMillisYesterday, 0},
+                    {withSnapshot, 1},
+            };
+            for (String zone : new String[]{"UTC", "Asia/Shanghai", "America/Los_Angeles"}) {
+                TimeZone.setDefault(TimeZone.getTimeZone(zone));
+                for (int[] pair : expected) {
+                    assertEquals("JVM 时区 " + zone + " 下员工 " + pair[0] + " 今日分配数",
+                            pair[1], mapper.countTodayAssignments(pair[0]));
+                }
+            }
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    /** Issue #368：昨日 23:59（北京时间）的派工不占今日额度，未达限不误拦；
+     * 今日 00:30 的派工占满额度 1 时，第二单按每日上限拒绝。 */
+    @Test
+    public void dailyLimitEnforcementFollowsBeijingDay() throws Exception {
+        ZoneId beijing = ZoneId.of("Asia/Shanghai");
+        LocalDate today = LocalDate.now(beijing);
+        Instant today0030 = today.atTime(0, 30).atZone(beijing).toInstant();
+        Instant yesterday2359 = today.minusDays(1).atTime(23, 59).atZone(beijing).toInstant();
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(database.getRoot())) {
+            TaskService tasks = ctx.getBean(TaskService.class);
+            int yesterdayOnly = employee(ctx, "昨日派工", 1);
+            insertHistory(ctx, yesterdayOnly, utcText(yesterday2359));
+            tasks.assign(1, task(tasks, "今日新单"), yesterdayOnly);
+            assertEquals(1, ctx.getBean(AgentTaskContextMapper.class)
+                    .countTodayAssignments(yesterdayOnly));
+
+            int todayFull = employee(ctx, "今日已满", 1);
+            insertHistory(ctx, todayFull, today0030.toEpochMilli());
+            try {
+                tasks.assign(1, task(tasks, "超限新单"), todayFull);
+                fail("今日 00:30 已派工占满每日上限 1，应拒绝第二单");
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage().contains("每日任务上限"));
+            }
+        }
+    }
+
+    private static String utcText(Instant instant) {
+        return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(ZoneOffset.UTC).format(instant);
+    }
+
+    private static int historySeq = 920000;
+    private static int legacyTaskSeq = 910000;
+
+    private static void insertHistory(ClassPathXmlApplicationContext ctx, int employeeId,
+                                      Object createTime) throws Exception {
+        int seq = ++historySeq;
+        try (Connection c = ctx.getBean(DataSource.class).getConnection();
+             PreparedStatement s = c.prepareStatement(
+                     "INSERT INTO agent_task_context_history (id, space_id, task_id, employee_id, create_time)"
+                             + " VALUES (?, 1, ?, ?, ?)")) {
+            s.setInt(1, seq);
+            s.setInt(2, seq);
+            s.setInt(3, employeeId);
+            s.setObject(4, createTime);
+            s.executeUpdate();
+        }
+    }
+
+    private static int insertLegacyTask(ClassPathXmlApplicationContext ctx, int employeeId,
+                                        Object createTime) throws Exception {
+        int id = ++legacyTaskSeq;
+        try (Connection c = ctx.getBean(DataSource.class).getConnection();
+             PreparedStatement s = c.prepareStatement(
+                     "INSERT INTO task (id, space_id, title, content, priority, status,"
+                             + " creator_id, assignee_id, create_time)"
+                             + " VALUES (?, 1, '旧工单', '无快照旧工单', '中', '已完成', 1, ?, ?)")) {
+            s.setInt(1, id);
+            s.setInt(2, employeeId);
+            s.setObject(3, createTime);
+            s.executeUpdate();
+        }
+        return id;
+    }
+
+    private static void insertCurrentContext(ClassPathXmlApplicationContext ctx, int taskId,
+                                             int employeeId, Object createTime) throws Exception {
+        try (Connection c = ctx.getBean(DataSource.class).getConnection();
+             PreparedStatement s = c.prepareStatement(
+                     "INSERT INTO agent_task_context (space_id, task_id, employee_id, create_time)"
+                             + " VALUES (1, ?, ?, ?)")) {
+            s.setInt(1, taskId);
+            s.setInt(2, employeeId);
+            s.setObject(3, createTime);
+            s.executeUpdate();
         }
     }
 

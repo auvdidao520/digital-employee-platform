@@ -93,6 +93,8 @@ let dispatchBusy = false;
 let historyRequest = 0;
 let historyTimer;
 let renderedHistory = null;
+let undeliveredTurns = new Map();
+const retryingUndelivered = new Set();
 let visibleNativeOrders = [], nativeOrdersUnavailable = false, legacyOrders = [];
 let legacyOrdersUnavailable = false, ticketRequest = 0;
 const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
@@ -316,6 +318,7 @@ document.getElementById("chatFlow").addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button || !homeMode) return;
   if (button.dataset.chatOrder) return selectTask(Number(button.dataset.chatOrder));
+  if (button.dataset.undeliveredRetry) return retryUndelivered(button.dataset.undeliveredRetry, button);
   const draft = STARTERS.find(starter => starter.id === button.dataset.starter)?.draft;
   if (!draft) return;
   if (!composerInput.value.trim()) composerInput.value = draft;
@@ -486,6 +489,10 @@ async function refreshHomeHistory(followLatest) {
     const turns = await api("/api/chat/leader");
     if (version !== historyRequest || !homeMode) return;
     const scrollTop = flow.scrollTop;
+    undeliveredTurns = new Map(turns
+      .filter(turn => turn.status === "undelivered" &&
+        /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(turn.requestId || ""))
+      .map(turn => [turn.requestId, turn]));
     nativeOrdersUnavailable = turns.some(turn => turn.nativeWorkOrdersUnavailable);
     if (!nativeOrdersUnavailable) visibleNativeOrders = turns.flatMap(turn => turn.nativeWorkOrders || []).reverse();
     let waiting = false;
@@ -579,6 +586,12 @@ document.getElementById("sessList").addEventListener("click", e => {
   else scrollToNativeOrder();
 });
 function leaderTurn(turn) {
+  if (turn.status === "undelivered" &&
+      /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(turn.requestId || "")) {
+    const retry = '<button class="btn mini" type="button" data-undelivered-retry="' +
+      esc(turn.requestId) + '">按原编号重试</button>';
+    return markdownMessage(turn.assistantMarkdown ?? turn.assistant, "数字领导", retry);
+  }
   if (Array.isArray(turn.nativeWorkOrders) && turn.nativeWorkOrders.length) {
     const cards = turn.nativeWorkOrders.map(order => {
       const key = nativeOrderKey(order.id);
@@ -738,6 +751,31 @@ async function retryDispatch(id) {
     toast("派单未确认：" + e.message + "。请稍后重试派单。");
   } finally {
     dispatchBusy = false;
+  }
+}
+
+async function retryUndelivered(requestId, button) {
+  const turn = undeliveredTurns.get(requestId);
+  if (!turn || pendingLabel || retryingUndelivered.has(requestId)) return;
+  if (turn.attachmentName && !attachmentId.test(turn.attachmentId || "")) {
+    toast("原附件引用暂不可用，未重新发送。");
+    return;
+  }
+  retryingUndelivered.add(requestId);
+  if (button) button.disabled = true;
+  try {
+    await api("/api/chat/leader", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({text:turn.user,
+        ...(turn.attachmentId ? {attachmentId:turn.attachmentId} : {}), requestId})
+    });
+    toast("原消息已重新送达执行队列。");
+  } catch (error) {
+    toast(error.message || "原消息仍未送达，请稍后重试。");
+  } finally {
+    retryingUndelivered.delete(requestId);
+    if (button) button.disabled = false;
+    if (homeMode) refreshHomeHistory(false);
   }
 }
 

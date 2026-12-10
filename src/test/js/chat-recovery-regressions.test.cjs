@@ -117,3 +117,50 @@ test("attachment service not enabled stays hidden without retry",async()=>{
   assert.equal(p.get("chatAttachmentRetry").hidden,true);
   assert.equal(p.get("chatAttachmentStatus").textContent,"");
 });
+
+test("undelivered leader turn exposes retry with its original request id",()=>{
+  const context=createContext({
+    CTX:"/dep",esc:value=>String(value),badge:value=>"<span>"+value+"</span>",
+    nativeOrderKey:()=>"",markdownMessage:(text,author,after="")=>"<div>"+text+after+"</div>"
+  });
+  runInContext(slice("function leaderTurn(","function markdownMessage("),context);
+  const html=context.leaderTurn({status:"undelivered",requestId:"original-1",assistant:"未送达",assistantMarkdown:null});
+  assert.match(html,/data-undelivered-retry="original-1"/);
+  assert.doesNotMatch(context.leaderTurn({status:"complete",requestId:"done-1",assistant:"完成",assistantMarkdown:"完成"}),
+    /data-undelivered-retry/);
+});
+
+test("retrying undelivered turn reuses original body attachment and request id",async()=>{
+  const calls=[],toasts=[];
+  const attachmentId="11111111-1111-4111-8111-111111111111";
+  const context=createContext({
+    pendingLabel:"",homeMode:true,attachmentId:/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+    undeliveredTurns:new Map([["original-1",{status:"undelivered",requestId:"original-1",
+      user:"原正文",attachmentId,attachmentName:"原附件.txt"}]]),
+    retryingUndelivered:new Set(),
+    api:async(path,options)=>{calls.push({path,options});return "ok";},
+    toast:message=>toasts.push(message),refreshHomeHistory(){}
+  });
+  runInContext(slice("async function retryUndelivered(","function appendBubble("),context);
+  await context.retryUndelivered("original-1",{disabled:false});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].path,"/api/chat/leader");
+  assert.deepEqual(JSON.parse(calls[0].options.body),
+    {text:"原正文",attachmentId,requestId:"original-1"});
+  assert.match(toasts[0],/已重新送达/);
+});
+
+test("undelivered turn without original attachment reference is not resent without it",async()=>{
+  let calls=0;const toasts=[];
+  const context=createContext({
+    pendingLabel:"",homeMode:true,attachmentId:/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+    undeliveredTurns:new Map([["original-2",{status:"undelivered",requestId:"original-2",
+      user:"原正文",attachmentName:"原附件.txt"}]]),
+    retryingUndelivered:new Set(),
+    api:async()=>{calls++;},toast:message=>toasts.push(message),refreshHomeHistory(){}
+  });
+  runInContext(slice("async function retryUndelivered(","function appendBubble("),context);
+  await context.retryUndelivered("original-2",{disabled:false});
+  assert.equal(calls,0);
+  assert.match(toasts[0],/原附件/);
+});

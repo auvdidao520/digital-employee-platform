@@ -1,6 +1,10 @@
 package com.auv.dep.service;
 
 import org.junit.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+
+import java.util.List;
 
 import static org.junit.Assert.*;
 
@@ -32,6 +36,42 @@ public class ChatHistoryPresentationTest {
         ChatHistoryService.Turn turn = ChatHistoryService.present("提问", HEADING + "已登记", "complete", true, 42, "执行中", HEADING);
         assertEquals("已登记", turn.workOrder.note);
         assertNull(turn.assistantMarkdown);
+    }
+
+    @Test public void historyReturnsRecentWindowWithoutDeletingOlderTurns() {
+        SingleConnectionDataSource dataSource =
+                new SingleConnectionDataSource("jdbc:sqlite::memory:", true);
+        try {
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            db.execute("CREATE TABLE leader_chat_turn (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + " request_id TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL,"
+                    + " user_message TEXT NOT NULL, reply TEXT, status TEXT NOT NULL)");
+            db.execute("CREATE TABLE native_vika_order (platform_task_id INTEGER,"
+                    + " chat_request_id TEXT, finished INTEGER NOT NULL DEFAULT 0)");
+            db.execute("CREATE TABLE task (id INTEGER PRIMARY KEY, creator_id INTEGER, status TEXT)");
+            StringBuilder huge = new StringBuilder();
+            for (int i = 0; i < 70_000; i++) huge.append('x');
+            for (int i = 1; i <= 105; i++) {
+                db.update("INSERT INTO leader_chat_turn(request_id,user_id,user_message,reply,status)"
+                                + " VALUES(?,?,?,?,?)",
+                        "turn-" + i, 7, "问题" + i, i == 105 ? huge.toString() : "回复" + i, "complete");
+            }
+            ChatHistoryService service = new ChatHistoryService(dataSource, null);
+            List<ChatHistoryService.Turn> history = service.history(7);
+            assertEquals(101, history.size());
+            assertTrue(history.get(0).assistant.contains("仅显示最近一部分"));
+            assertEquals("问题6", history.get(1).user);
+            assertEquals("问题105", history.get(100).user);
+            assertTrue(history.get(100).assistant.length() < 66_000);
+            assertTrue(history.get(100).assistant.contains("仅显示开头"));
+            assertEquals(105, db.queryForObject(
+                    "SELECT COUNT(*) FROM leader_chat_turn WHERE user_id=7", Integer.class).intValue());
+            assertEquals(70_000, db.queryForObject(
+                    "SELECT length(reply) FROM leader_chat_turn WHERE request_id='turn-105'",
+                    Integer.class).intValue());
+        } finally {
+            dataSource.destroy();
+        }
     }
 
     @Test public void preservesLegacyOrUnboundContent() {

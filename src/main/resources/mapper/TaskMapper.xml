@@ -121,10 +121,28 @@
         WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL
         ORDER BY t.id DESC
     </select>
+    <!-- finish_time 混合存储（Issue #353）：历史工单为 UTC 文本、新工单为 epoch 毫秒整数
+         （Issue #274 口径，文本按 UTC 解析而非本地时间）。直接 ORDER BY finish_time 时
+         SQLite 按存储类型排序，文本整体排在整数之前，旧任务会占满近期前三条。
+         故先统一成 epoch 毫秒数值再排序：整数/实数直接取值，纯数字文本按毫秒取值，
+         其余文本经 julianday（UTC）换算并四舍五入到毫秒；NULL/空/无法解析为 NULL，
+         DESC 时排最后（保持既有不排除口径）；同一时刻以 id 倒序稳定排序。 -->
     <select id="findRecentCompletedByEmployeeId" resultType="Task">
         SELECT <include refid="cols"/> <include refid="joins"/>
         WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL AND t.status = '已完成'
-        ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
+        ORDER BY
+            CASE
+                WHEN t.finish_time IS NULL OR TRIM(CAST(t.finish_time AS TEXT)) = '' THEN NULL
+                WHEN typeof(t.finish_time) IN ('integer', 'real') THEN CAST(t.finish_time AS REAL)
+                WHEN (TRIM(CAST(t.finish_time AS TEXT)) GLOB '[0-9]*'
+                      AND TRIM(CAST(t.finish_time AS TEXT)) NOT GLOB '*[^0-9]*')
+                  OR (TRIM(CAST(t.finish_time AS TEXT)) GLOB '-[0-9]*'
+                      AND SUBSTR(TRIM(CAST(t.finish_time AS TEXT)), 2) NOT GLOB '*[^0-9]*')
+                    THEN CAST(TRIM(CAST(t.finish_time AS TEXT)) AS REAL)
+                ELSE ROUND((julianday(TRIM(CAST(t.finish_time AS TEXT))) - 2440587.5) * 86400000.0)
+            END DESC,
+            t.id DESC
+        LIMIT #{limit}
     </select>
     <!-- 运营聚合（Issue #30）：只出数量与时间，不出任务内容 -->
     <select id="countGroupByDay" resultType="map">
@@ -132,7 +150,7 @@
         WHERE create_time &gt;= date('now', 'localtime', '-' || (#{days} - 1) || ' days')
         GROUP BY date(create_time) ORDER BY day
     </select>
-    <select id="maxCreateTimeInSpace" resultType="string">
+    <select id="maxCreateTimeInSpace" resultType="date">
         SELECT MAX(create_time) FROM task WHERE space_id = #{spaceId}
     </select>
 </mapper>

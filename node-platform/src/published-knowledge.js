@@ -11,11 +11,12 @@ export function publishedKnowledgeReads(knowledge, store) {
     async list(spaceId, query) {
       const data = await knowledge.list(spaceId,query);
       if (data.state !== "ready") return data;
+      // 先判定发布状态、再给可显示资料使用 40 条展示名额（Issue #363）
       return {...data,files:data.files.flatMap(file=>{
         if (!isManagedKnowledgeImport(file.name)) return [file];
         const title=knownTitle(spaceId,file.name);
         return title ? [{...file,title}] : [];
-      })};
+      }).slice(0,40)};
     },
     async read(spaceId,name) {
       if (!knownTitle(spaceId,name)) return {state:"missing"};

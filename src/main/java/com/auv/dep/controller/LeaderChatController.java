@@ -17,11 +17,13 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import javax.servlet.http.HttpSession;
 import javax.servlet.http.HttpServletRequest;
+import java.util.Collections;
 
 @Controller
 public class LeaderChatController {
@@ -38,16 +40,25 @@ public class LeaderChatController {
 
     @GetMapping("/api/chat/leader")
     @ResponseBody
-    public ResponseEntity<?> history(HttpSession session, HttpServletRequest request) {
+    public ResponseEntity<?> history(HttpSession session, HttpServletRequest request,
+                                     @RequestParam(name = "access", required = false) String access) {
         SysUser user = user(session);
         work.requireAccess(user.getUsername());
-        if (peer.enabled()) return peer.relay(request, null);
+        if ("check".equals(access)) {
+            // Lightweight entitlement check for Node: never load history here.
+            if (peer.enabled() && !peer.authorizes(request)) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResult.fail("不存在"));
+            }
+            return ResponseEntity.ok(ApiResult.ok(Collections.emptyList()));
+        }
+        if (peer.enabled() && !peer.authorizes(request)) return peer.relay(request, null);
         return ResponseEntity.ok(ApiResult.ok(conversations.history(user.getId())));
     }
 
     @GetMapping("/api/internal/original-app/leader-history")
     @ResponseBody
-    public ResponseEntity<?> legacyHistory(HttpSession session, HttpServletRequest request) {
+    public ResponseEntity<?> legacyHistory(HttpSession session, HttpServletRequest request,
+                                           @RequestParam(name = "access", required = false) String access) {
         Object subject = request.getAttribute(LoginInterceptor.VERIFIED_OWNER_SUBJECT_ATTR);
         if (!peer.enabled() || !peer.authorizes(request) || !request.isRequestedSessionIdFromCookie()
                 || !(subject instanceof Integer)) {
@@ -58,6 +69,9 @@ public class LeaderChatController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResult.fail("不存在"));
         }
         work.requireAccess(user.getUsername());
+        if ("check".equals(access)) {
+            return ResponseEntity.ok(ApiResult.ok(Collections.emptyList()));
+        }
         return ResponseEntity.ok(ApiResult.ok(conversations.history(user.getId())));
     }
 

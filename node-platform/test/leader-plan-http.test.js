@@ -172,3 +172,81 @@ test("leader draft, owner approval and dependent execution keep exact scope and 
   assert.equal((await tools(api,planA)).status,403);
   assert.equal((await browser(detail)).status,404);
 });
+
+test("paused employee shows 员工暂停接单 without a dispatch button, resumes on the same plan, and a rebound employee keeps the binding refusal", async t => {
+  const store = openStore(":memory:");
+  t.after(() => store.close());
+  const token = () => randomBytes(32).toString("base64url");
+  assert.ok(store.createAccount("owner","owner",{salt:randomBytes(16),hash:randomBytes(64)}));
+  for (const [role,name,key] of [["leader","Leader","leader-key"],["employee","Paused","worker-key"],["employee","Rebound","rebound-key"]])
+    assert.ok(store.registerMember("owner",role,name,key));
+  const sent = [];
+  const bridge = createServer(async (req,res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const payload = JSON.parse(data);
+    sent.push({binding:req.headers["x-dep-binding"],key:payload.key,instruction:payload.text});
+    res.writeHead(202,{"Content-Type":"application/json"})
+      .end(JSON.stringify({key:payload.key,binding:req.headers["x-dep-binding"],queued:true}));
+  });
+  await once(bridge.listen(0,"127.0.0.1"),"listening");
+  t.after(() => new Promise(resolve => bridge.close(resolve)));
+  const approvals = [[2,"worker-key"],[3,"rebound-key"]].map(([memberId,bindingKey]) =>
+    ({spaceId:1,memberId,bindingKey,generation:1,port:bridge.address().port,token:token(),expectedBinding:randomUUID()}));
+  const owner = {username:"owner",displayName:"owner",accountId:1,spaceId:1,session:token()};
+  const app = { ...store, principalForSession:digest =>
+    digest === tokenDigest(owner.session) ? owner : undefined };
+  const grant = {spaceId:1,memberId:1,bindingKey:"leader-key",generation:1,token:token()};
+  const server = createPlatformServer(app,approvals,null,[],{leaderPlanAccess:[grant]});
+  await once(server.listen(0,"127.0.0.1"),"listening");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port, base = "http://127.0.0.1:"+port;
+  const plans = "/team/leader/plans", api = "/api/leader/plans";
+  const browser = (path, body) => fetch(base+path,{redirect:"manual",method:body?"POST":"GET",
+    headers:{Cookie:sessionCookieName(port)+"="+owner.session,...(body?{Origin:base}:{})},
+    body:body?new URLSearchParams(body):undefined});
+  const tools = (path, body) => fetch(base+path,{method:"POST",
+    headers:{Authorization:"Bearer "+grant.token,Origin:base,"Content-Type":"application/json"},
+    body:JSON.stringify(body)});
+  async function approvedPlan(employee, text) {
+    const created = await browser(plans,{title:text,budget:"1"});
+    assert.equal(created.status,303);
+    const detail = created.headers.get("location"), id = new URL(detail,base).searchParams.get("id");
+    assert.deepEqual(await (await tools(api,{id,steps:[{id:"only",employee,text,dependsOn:[]}]})).json(),
+      {state:"recorded",version:1});
+    assert.equal((await browser(plans+"/approve",{id,version:"1"})).status,303);
+    return {detail,id};
+  }
+  const pausedPlan = await approvedPlan(2,"Paused step");
+  const reboundPlan = await approvedPlan(3,"Rebound step");
+  assert.ok(store.setMemberDispatchPaused({spaceId:1,accountId:1},2,1,true,Date.now()));
+  assert.ok(store.setMemberDispatchPaused({spaceId:1,accountId:1},3,1,true,Date.now()));
+  assert.ok(store.rotateEmployeeBinding("owner",3,1,"rebound-key-2"));
+  // Paused, binding unchanged: accurate label, no dispatch button, no rebind hint.
+  const pausedPage = await (await browser(pausedPlan.detail)).text();
+  assert.match(pausedPage,/员工暂停接单/);
+  assert.match(pausedPage,/恢复接单后即可派发，无需重新绑定/);
+  assert.doesNotMatch(pausedPage,/派发这一步|待派工|原员工绑定不可用/);
+  assert.equal(store.leaderGoalForSpace(1,pausedPlan.id).steps[0].state,"paused");
+  const pausedPost = await browser(plans+"/dispatch",{id:pausedPlan.id,step:"only"});
+  assert.equal(pausedPost.status,409);
+  assert.match(await pausedPost.text(),/员工暂停接单，恢复接单后可派发这一步，未改派。/);
+  const pausedTool = await tools(api+"/dispatch",{id:pausedPlan.id,step:"only"});
+  assert.equal(pausedTool.status,409);
+  assert.deepEqual(await pausedTool.json(),{state:"paused"});
+  assert.deepEqual(sent,[]);
+  // Binding actually changed (after a pause): original refusal, never reassigned.
+  const reboundPage = await (await browser(reboundPlan.detail)).text();
+  assert.doesNotMatch(reboundPage,/员工暂停接单/);
+  const reboundPost = await browser(plans+"/dispatch",{id:reboundPlan.id,step:"only"});
+  assert.equal(reboundPost.status,409);
+  assert.match(await reboundPost.text(),/原员工绑定不可用，未改派。/);
+  assert.deepEqual(sent,[]);
+  // Resuming the same employee dispatches the original approved plan unchanged.
+  assert.ok(store.setMemberDispatchPaused({spaceId:1,accountId:1},2,1,false,Date.now()));
+  assert.match(await (await browser(pausedPlan.detail)).text(),/派发这一步/);
+  assert.equal((await browser(plans+"/dispatch",{id:pausedPlan.id,step:"only"})).status,303);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].binding,approvals[0].expectedBinding);
+  assert.equal(sent[0].instruction,"Paused step");
+});

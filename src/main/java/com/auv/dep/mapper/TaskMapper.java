@@ -3,6 +3,7 @@ package com.auv.dep.mapper;
 import com.auv.dep.entity.Task;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -36,6 +37,7 @@ public interface TaskMapper {
     List<Task> findVikaPending();
     /** 近 N 天按日任务量（运营总览趋势用，Issue #30；行含 day、cnt） */
     List<Map<String, Object>> countGroupByDay(@Param("days") int days);
-    /** 某空间任务最晚创建时间（运营空间「最近活跃」用，Issue #64 按真实归属计算） */
-    String maxCreateTimeInSpace(@Param("spaceId") Integer spaceId);
+    /** 某空间任务最晚创建时间（运营空间「最近活跃」用，Issue #64 按真实归属计算；
+     *  返回 Date 走 UtcDateTypeHandler 按 UTC 解析，勿退回原始文本与本地格式化串比较，Issue #341） */
+    Date maxCreateTimeInSpace(@Param("spaceId") Integer spaceId);
 }
