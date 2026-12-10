@@ -346,7 +346,8 @@ return c;
 }
 
 private String normalizeTools(String tools, String fallback) {
-if (tools == null || tools.trim().isEmpty()) {
+// null = 未提供该字段，回落岗位默认；显式提供（含空串 = 取消全部工具）按目录过滤后原样保存，可为空（#285）
+if (tools == null) {
 return fallback;
 }
 LinkedHashSet<String> picked = new LinkedHashSet<>();
@@ -356,7 +357,7 @@ if (AgentDefaults.TOOL_CATALOG.contains(name)) {
 picked.add(name);
 }
 }
-return picked.isEmpty()? fallback: String.join(",", picked);
+return String.join(",", picked);
 }
 
 private Double checkRange(Double v, Double def, double min, double max, String label) {
