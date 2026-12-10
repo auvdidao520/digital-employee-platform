@@ -267,7 +267,7 @@ export async function verifyOriginalChat(origin, javaDb) {
     await tasksPage.route(agentsUrl, blockAgents);
     try {
       await tasksPage.goto(origin + "/task/list");
-      await tasksPage.locator("#taskBody").getByRole("link", { name: taskTitle }).waitFor();
+      await tasksPage.locator("#taskBody").getByRole("link", { name: taskTitle, exact: true }).waitFor();
       await tasksPage.locator("#agentsNotice").waitFor({ state: "visible" });
     } finally {
       await tasksPage.unroute(agentsUrl, blockAgents);
