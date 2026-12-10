@@ -562,6 +562,15 @@ export function workFollowupsPage(principal,data,{anchor,back,detailHref,request
   // Rows are newest first; only rows[0] may be retried. An older rejected
   // round is history once a newer round exists and must not offer retry.
   const atLimit=Boolean(data?.rows?.[0] && data.rows[0].seq>=workFollowupLimit);
+  const canCompose=Boolean(data?.available && !data.newWorkBlocked && !atLimit &&
+    (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)));
+  // A refused submission (e.g. another tab's round still pending) hides the
+  // compose form; keep the not-enqueued draft copyable instead of dropping
+  // it. Read-only on purpose: never resend it on the user's behalf.
+  const rejectedDraft=instruction.trim() && !canCompose ? `<div class="field">
+    <label for="followup-rejected-draft">本次未入队的追问草稿（只读，可复制保存；上一轮结束后再自行发送）</label>
+    <textarea id="followup-rejected-draft" rows="4" readonly>
+${escape(instruction)}</textarea></div>` : "";
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
       ${data.newWorkBlocked==="paused" ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' :
@@ -583,7 +592,7 @@ ${escape(item.draft)}</pre></details>` : ""}
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && !atLimit && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
+      ${canCompose ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
@@ -593,7 +602,7 @@ ${escape(instruction)}</textarea></div>
           <button class="btn" type="submit">发送追问</button>
         </form>` : ""}`;
   return workspacePage(principal,"/tasks","原工单追问",`<section class="panel">
-    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${parts}
+    ${message ? `<p class="error" role="alert">${escape(message)}</p>` : ""}${rejectedDraft}${parts}
     <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
   </section>`);
 }
