@@ -119,6 +119,13 @@ export function conversationDispatch(store, approvals) {
       if (result.state==="queued" || result.state==="conflict") {
         if (!store.markWorkFollowup(spaceId,intent.id,item.seq,result)) return "unconfirmed";
       }
+      // 412/400/413 are explicit refusals before queueing: record the
+      // terminal rejection so it cannot lock later follow-ups. Anything
+      // else (timeout, 5xx, malformed 202) stays 'reserved' and must be
+      // reconciled under its original seq before a new round opens.
+      if (result.state==="capability-unavailable" || result.state==="rejected") {
+        if (!store.markWorkFollowup(spaceId,intent.id,item.seq,{state:"rejected"})) return "unconfirmed";
+      }
       return result.state;
     });
   }
@@ -165,7 +172,10 @@ export function conversationDispatch(store, approvals) {
       const source=followupTarget(spaceId,anchor);
       if (!source) return "missing";
       const item=store.workFollowupForSpace(spaceId,source.intent.id,seq);
-      return item ? enqueueFollowup(spaceId,source,item) : "missing";
+      if (!item) return "missing";
+      if (item.state!=="rejected") return enqueueFollowup(spaceId,source,item);
+      const reopened=store.reopenWorkFollowup(spaceId,source.intent.id,seq);
+      return reopened ? enqueueFollowup(spaceId,source,reopened) : "blocked";
     },
     async refreshFollowup(spaceId,anchor,seq) {
       const source=followupTarget(spaceId,anchor);
@@ -174,7 +184,7 @@ export function conversationDispatch(store, approvals) {
       if (!approval) return "target-unavailable";
       const item=store.workFollowupForSpace(spaceId,intent.id,seq);
       if (!item) return "missing";
-      if (["result","ended","mismatch"].includes(item.state)) return item.state;
+      if (["result","ended","mismatch","rejected"].includes(item.state)) return item.state;
       const status=await readVikaFollowup(approval,intent.attemptKey,item);
       if (reportTarget(spaceId,intent,pinned)!==approval) return "target-unavailable";
       const {state,taskId}=status;

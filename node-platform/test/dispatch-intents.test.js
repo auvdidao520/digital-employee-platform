@@ -102,7 +102,7 @@ test("v3 database gains the dispatch ledger and retains the roster", async t => 
   } finally { store.close(); }
   const migrated = new DatabaseSync(file, { readOnly: true });
   try {
-    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 24);
+    assert.equal(migrated.prepare("PRAGMA user_version").get().user_version, 25);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(migrated.prepare("SELECT DISTINCT state FROM vika_bindings").all().map(row => row.state),
       ["pending_verification"]);
@@ -186,7 +186,7 @@ test("v4 migration preserves the draft, creates empty evidence, and enforces rec
   } finally { upgraded.close(); }
   const db = new DatabaseSync(file);
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 24);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 25);
     assert.throws(() => db.prepare("INSERT INTO dispatch_results VALUES (?, 't1', 1, 1, 's', 'd')").run(previous.id),
       /FOREIGN KEY constraint failed/);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);

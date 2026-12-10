@@ -547,7 +547,7 @@ function artifactHref(anchor,back,fileId) {
 const followupLabels={
   reserved:"接收未确认",queued:"已入队，尚未核实续接",running:"已在原工单续接",
   ended:"原工单本轮已结束，未有成功报告",mismatch:"无法证明属于原工单，本轮结果未归入",
-  conflict:"原工单发生变化，未改投",result:"已保存原工单的本轮结果"
+  conflict:"原工单发生变化，未改投",result:"已保存原工单的本轮结果",rejected:"原实例明确未接收，未入队，可重新发送"
 };
 
 function followupFields(anchor,back,operation) {
@@ -571,11 +571,11 @@ ${escape(item.draft)}</pre></details>` : ""}
           `<form method="post" action="/tasks/followups/action">
             ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
             <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
-        ${data.available && !data.newWorkBlocked && item.state==="reserved" ? `<form method="post" action="/tasks/followups/action">
+        ${data.available && !data.newWorkBlocked && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && (!data.rows.length || data.rows[0].state==="result") ?
+      ${data.available && !data.newWorkBlocked && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
