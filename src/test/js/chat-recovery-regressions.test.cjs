@@ -85,3 +85,35 @@ test("failed submission removes optimistic bubbles even when history cannot relo
   assert.equal(bubbles.filter(b=>!b.removed).length,0);
 });
 
+
+test("first attachment list 503 shows temporary unavailable with retry and recovers",async()=>{
+  const p=attachmentPage([{ok:false,status:503,json:async()=>({code:503})},ok([item(A,"hello.txt")])]);
+  assert.equal(await p.context.updateAttachmentList(),false);
+  assert.equal(p.get("chatAttachmentArea").hidden,false);
+  assert.equal(p.get("chatAttachmentPick").hidden,true);
+  assert.equal(p.get("chatAttachmentInput").disabled,true);
+  assert.match(p.get("chatAttachmentStatus").textContent,/附件暂时不可用/);
+  assert.equal(p.get("chatAttachmentRetry").hidden,false);
+  await p.get("chatAttachmentRetry").listeners.click();
+  assert.equal(p.get("chatAttachmentPick").hidden,false);
+  assert.equal(p.get("chatAttachmentRetry").hidden,true);
+  assert.equal(p.get("chatAttachmentStatus").textContent,"");
+});
+
+test("first attachment list network failure shows temporary unavailable with retry",async()=>{
+  const p=attachmentPage([Error("offline")]);
+  assert.equal(await p.context.updateAttachmentList(),false);
+  assert.equal(p.get("chatAttachmentArea").hidden,false);
+  assert.equal(p.get("chatAttachmentPick").hidden,true);
+  assert.match(p.get("chatAttachmentStatus").textContent,/附件暂时不可用/);
+  assert.equal(p.get("chatAttachmentRetry").hidden,false);
+});
+
+test("attachment service not enabled stays hidden without retry",async()=>{
+  const p=attachmentPage([{ok:false,status:404,json:async()=>({code:404})}]);
+  assert.equal(await p.context.updateAttachmentList(),false);
+  assert.equal(p.get("chatAttachmentArea").hidden,true);
+  assert.equal(p.get("chatAttachmentPick").hidden,true);
+  assert.equal(p.get("chatAttachmentRetry").hidden,true);
+  assert.equal(p.get("chatAttachmentStatus").textContent,"");
+});
