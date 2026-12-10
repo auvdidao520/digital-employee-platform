@@ -29,7 +29,7 @@
       <div class="field"><label>技能（逗号分隔）</label><input id="fSkills" placeholder="代码审查,静态分析"></div>
       <div class="field"><label>基座模型</label><input id="fModel" value="doubao-seed-1.6"></div>
       <div class="field"><label>Vika 实例标识</label><input id="fVika" placeholder="如 vika-xiaoyan"></div>
-      <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" type="submit"><i data-lucide="save"></i>保 存</button></div>
+      <div class="field"><label>&nbsp;</label><button class="btn" id="empSaveBtn" style="margin-top:0" type="submit"><i data-lucide="save"></i>保 存</button></div>
     </form>
   </div>
   <div class="agent-grid" id="agentGrid">
@@ -103,8 +103,12 @@ function delEmp(id) {
     })
     .catch(() => alert("归档请求失败，请检查网络后重试"));
 }
+let empSaving = false;
 empForm.onsubmit = ev => {
   ev.preventDefault();
+  if (empSaving) return; // 上一份保存未返回时重复提交会创建两份员工（#383）
+  empSaving = true;
+  empSaveBtn.disabled = true;
   const body = { name: fName.value, roleType: fRole.value,
                  skills: fSkills.value, baseModel: fModel.value, vikaInstance: fVika.value };
   const id = fId.value;
@@ -116,7 +120,8 @@ empForm.onsubmit = ev => {
     if (res.code !== 0) { alert(res.msg || "保存失败"); return; }
     toast(id ? "智能体档案已保存" : "智能体已创建（已按岗位生成默认配置）");
     empForm.reset(); fId.value = ""; fModel.value = "doubao-seed-1.6"; formTitle.textContent = "新建智能体"; load();
-  });
+  }).catch(() => alert("保存请求失败，请检查网络后重试"))
+    .finally(() => { empSaving = false; empSaveBtn.disabled = false; });
 };
 load();
 </script>
