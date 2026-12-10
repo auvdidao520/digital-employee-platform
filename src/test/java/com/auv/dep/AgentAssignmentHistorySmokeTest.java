@@ -1,5 +1,6 @@
 package com.auv.dep;
 
+import com.auv.dep.common.TaskInputException;
 import com.auv.dep.entity.AgentConfig;
 import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.Task;
@@ -41,6 +42,32 @@ public class AgentAssignmentHistorySmokeTest {
             } catch (IllegalStateException e) {
                 assertTrue(e.getMessage().contains("每日任务上限"));
             }
+        }
+    }
+
+    @Test
+    public void transferToCurrentAssigneeIsRejectedWithoutResettingExecution() {
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(database.getRoot())) {
+            int a = employee(ctx, "甲", 4), b = employee(ctx, "乙", 4);
+            TaskService tasks = ctx.getBean(TaskService.class);
+            int id = task(tasks, "同负责人转交");
+            tasks.assign(1, id, a);
+            tasks.changeStatus(1, id, "接单", null, null, null);
+            try {
+                tasks.changeStatus(1, id, "转交", null, null, a);
+                fail("转交给当前负责人应被拒绝");
+            } catch (TaskInputException e) {
+                assertTrue(e.getMessage().contains("新负责人与当前负责人相同"));
+            }
+            Task current = tasks.detail(1, id).getTask();
+            assertEquals(Integer.valueOf(a), current.getAssigneeId());
+            assertEquals("执行中", current.getStatus());
+            assertEquals(Integer.valueOf(0), current.getTransferCount());
+
+            Task transferred = tasks.changeStatus(1, id, "转交", null, null, b);
+            assertEquals(Integer.valueOf(b), transferred.getAssigneeId());
+            assertEquals("待接单", transferred.getStatus());
+            assertEquals(Integer.valueOf(1), transferred.getTransferCount());
         }
     }
 
