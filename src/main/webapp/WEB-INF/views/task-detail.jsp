@@ -76,10 +76,11 @@ async function showEvidence() {
 function load() {
   Promise.all([
     fetch(CTX + "/api/tasks/" + TASK_ID).then(r => r.json()),
-    fetch(CTX + "/api/employees").then(r => r.json())
+    fetch(CTX + "/api/employees").then(r => r.json()).catch(() => ({ code: -1, data: null }))
   ]).then(([res, empRes]) => {
     if (res.code !== 0) { app.innerHTML = "<p>" + esc(res.msg) + "</p>"; return; }
-    employees = empRes.data;
+    const employeesUnavailable = !(empRes.code === 0 && Array.isArray(empRes.data));
+    employees = employeesUnavailable ? [] : empRes.data;
     const d = res.data, t = d.task;
     const STAGES = ["待派发", "待接单", "执行中", "待审核", "已完成"];
     const stageIdx = STAGES.indexOf(t.status);
@@ -89,8 +90,10 @@ function load() {
       "待接单": `<button onclick="act('接单')"><i data-lucide="check"></i>接单</button>`,
       "执行中": `<input id="inDeliverable" placeholder="产出物（提交时填写）" size="26">
                  <button onclick="act('提交',{deliverable:document.getElementById('inDeliverable').value})"><i data-lucide="send"></i>提交审核</button>
-                 <select id="inAssignee">\${employees.map(e => `<option value="\${esc(e.id)}">\${esc(e.name)}</option>`).join("")}</select>
-                 <button class="ghost" onclick="act('转交',{assigneeId:+document.getElementById('inAssignee').value})"><i data-lucide="arrow-right"></i>转交</button>`,
+                 \${employeesUnavailable
+                   ? `<span style="font-size:13px;color:var(--muted)">员工列表暂不可用，转交暂不可用</span>`
+                   : `<select id="inAssignee">\${employees.map(e => `<option value="\${esc(e.id)}">\${esc(e.name)}</option>`).join("")}</select>
+                 <button class="ghost" onclick="act('转交',{assigneeId:+document.getElementById('inAssignee').value})"><i data-lucide="arrow-right"></i>转交</button>`}`,
       "待审核": `<input id="inBiz" type="number" min="0" max="100" value="85" style="width:110px" title="业务结果分">
                  <button onclick="act('审核通过',{businessScore:+document.getElementById('inBiz').value})"><i data-lucide="badge-check"></i>审核通过并结算绩效</button>
                  <button class="ghost" onclick="act('打回')"><i data-lucide="rotate-ccw"></i>打回重做</button>`,
@@ -139,7 +142,7 @@ function load() {
       </div>`;
     animateBars(app);
     if (t.nativeStage) showEvidence();
-  });
+  }).catch(e => { app.innerHTML = "<p>任务详情加载失败：" + esc(e && e.message ? e.message : "网络异常") + "</p>"; });
 }
 load();
 </script>
