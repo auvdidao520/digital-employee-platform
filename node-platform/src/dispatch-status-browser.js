@@ -28,6 +28,7 @@ async function refresh() {
   const controller = new AbortController();
   active = controller;
   const selected = anchors.slice(next, next + dispatchStatusBatchSize);
+  const advance = () => { next = next + selected.length >= anchors.length ? 0 : next + selected.length; };
   const query = new URLSearchParams(selected.map(anchor => ["anchor", anchor]));
   try {
     const response = await fetch("/api/dispatch-status?" + query, {
@@ -54,9 +55,14 @@ async function refresh() {
       }
     }
     showNotice("");
-    next = next + selected.length === anchors.length ? 0 : next + selected.length;
+    advance();
   } catch {
-    if (!controller.signal.aborted) showNotice("暂时无法刷新。页面保留上次确认的状态。");
+    // 失败批保留上次确认的状态，游标仍推进：后续批次照常轮询，
+    // 失败批等轮转回来再重试。被中止（离线/隐藏）则不推进，恢复后重试同一批。
+    if (!controller.signal.aborted) {
+      advance();
+      showNotice("暂时无法刷新。页面保留上次确认的状态。");
+    }
   } finally {
     if (active === controller) active = undefined;
     if (eligible()) timer = setTimeout(refresh, 8000);

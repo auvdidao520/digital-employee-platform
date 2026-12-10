@@ -559,6 +559,9 @@ function followupFields(anchor,back,operation) {
 }
 
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
+  // Rows are newest first within a page; only the latest round overall
+  // (seq === latestSeq, on page 1) may be retried. An older rejected round
+  // is history once a newer round exists and must not offer retry.
   const latestSeq=data?.latestSeq ?? data?.rows?.[0]?.seq ?? 0;
   const atLimit=latestSeq>=workFollowupLimit;
   const page=data?.page ?? 1,pages=data?.pages ?? 1;
@@ -571,7 +574,8 @@ export function workFollowupsPage(principal,data,{anchor,back,detailHref,request
         data.newWorkBlocked==="runtime-conflict" ? '<p class="list-note">实例标记与其他绑定冲突，不能发送新追问；已有记录仍可核对。</p>' : ""}
       ${atLimit ? `<p class="list-note">原工单追问已达 ${workFollowupLimit} 轮上限，不能再发送新追问；已有记录仍可查看。</p>` : ""}
       ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
-        <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
+        <strong>追问 ${item.seq}</strong><p>${item.state==="rejected" && item.seq!==latestSeq ?
+          "原实例明确未接收，未入队；已有更新轮次，仅作历史记录" : followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
 ${escape(item.instruction)}</pre></details>
         ${item.state==="result" ? `<details class="dispatch-original" open><summary>原员工本轮报告</summary>
