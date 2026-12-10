@@ -23,6 +23,11 @@ public class DigitalEmployee {
     private Double avgScore;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
     private Date createTime;
+    /** 归档（软删除）标记（Issue #51 CR 修订）：1 = 已归档。归档员工行保留，
+     * 退出在册列表/Router 候选/派单与指派，快照、配置、绩效历史不删 */
+    private Integer archived;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date archivedTime;
 
     // 展示字段（服务层推导，非表列，Issue #24）：状态不靠手填——
     // 已停用（状态基线为停用）/ 运行中（有进行中任务）/ 空闲（启用且无进行中任务）
@@ -50,6 +55,12 @@ public class DigitalEmployee {
     public void setAvgScore(Double avgScore) { this.avgScore = avgScore; }
     public Date getCreateTime() { return createTime; }
     public void setCreateTime(Date createTime) { this.createTime = createTime; }
+    public Integer getArchived() { return archived; }
+    public void setArchived(Integer archived) { this.archived = archived; }
+    public Date getArchivedTime() { return archivedTime; }
+    public void setArchivedTime(Date archivedTime) { this.archivedTime = archivedTime; }
+    /** 是否已归档（软删除）。不用 is/get 前缀命名，避免与 archived 字段构成重复的 Jackson 属性 */
+    public boolean archivedFlag() { return archived != null && archived == 1; }
     public String getAgentStatus() { return agentStatus; }
     public void setAgentStatus(String agentStatus) { this.agentStatus = agentStatus; }
     public Integer getActiveTaskCount() { return activeTaskCount; }

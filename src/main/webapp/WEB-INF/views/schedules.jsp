@@ -72,7 +72,7 @@ function load() {
         <div class="sched-main"><b>\${esc(s.name)}</b>
           <span class="sched-sub">\${esc(PRESET_LABEL[s.preset] || s.preset)} · \${esc(s.cronExpr)}</span>
           <span class="sched-sub">生成任务：\${esc(s.taskTitle)}</span></div>
-        <div class="sched-meta"><span>执行人</span><b>\${s.assigneeName ? esc(s.assigneeName) : "Router 派单"}</b></div>
+        <div class="sched-meta"><span>执行人</span><b>\${s.assigneeName ? esc(s.assigneeName) + (s.assigneeArchived ? "（已归档）" : "") : "Router 派单"}</b></div>
         <div class="sched-meta"><span>上次执行</span><b>\${esc(s.lastRunAt || "—")}</b></div>
         <div class="sched-meta"><span>下次执行</span><b>\${esc(s.nextRunAt || "—")}</b></div>
         <label class="switch" title="启用/停用"><input type="checkbox" \${esc(s.enabled === 1 ? "checked" : "")} onchange="toggleSched(\${esc(s.id)}, this.checked)"><span></span></label>

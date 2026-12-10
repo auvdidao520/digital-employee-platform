@@ -19,6 +19,9 @@
     <delete id="deleteByTaskId">
         DELETE FROM agent_task_context WHERE task_id = #{taskId}
     </delete>
+    <select id="countByEmployeeId" resultType="int">
+        SELECT COUNT(*) FROM agent_task_context WHERE employee_id = #{employeeId}
+    </select>
     <select id="countTodayAssignments" resultType="int">
         SELECT COUNT(*) FROM task t
         WHERE t.assignee_id = #{employeeId}

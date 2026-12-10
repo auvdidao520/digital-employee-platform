@@ -21,7 +21,4 @@
             update_time = CURRENT_TIMESTAMP
         WHERE employee_id = #{employeeId}
     </update>
-    <delete id="deleteByEmployeeId">
-        DELETE FROM agent_config WHERE employee_id = #{employeeId}
-    </delete>
 </mapper>
