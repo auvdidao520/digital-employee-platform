@@ -54,8 +54,10 @@ function renderFeed(tasks) {
   const evs = [];
   tasks.forEach(x => {
     evs.push({ time: x.createTime, tag: "创建", cls: "t-pending", text: "任务创建 · " + x.title });
-    if (x.finishTime) evs.push({ time: x.finishTime, tag: "结算", cls: "t-done",
-      text: "审核通过并结算 · " + x.title + (x.score != null ? " · 综合 " + x.score : "") });
+    if (x.finishTime && x.score != null) evs.push({ time: x.finishTime, tag: "结算", cls: "t-done",
+      text: "审核通过并结算 · " + x.title + " · 综合 " + x.score });
+    else if (x.finishTime) evs.push({ time: x.finishTime, tag: "验收", cls: "t-done",
+      text: "审核通过（绩效待结算）· " + x.title });
     else if (x.status === "待审核") evs.push({ time: x.createTime, tag: "待审核", cls: "t-review", text: "已提交待审核 · " + x.title });
   });
   evs.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
