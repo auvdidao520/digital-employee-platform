@@ -21,6 +21,7 @@ import static org.junit.Assert.fail;
  * 3. create 缺姓名仍被拒（创建口径不变）。
  */
 public class EmployeePartialUpdateSmokeTest {
+    private static final int SEED_SPACE = 1;
 
     @ClassRule
     public static final TemporaryFolder databaseDir = TemporaryFolder.builder().assureDeletion().build();
@@ -45,23 +46,23 @@ public class EmployeePartialUpdateSmokeTest {
 
     @Test
     public void enableDisableWithOnlyIdAndStatusSucceeds() {
-        DigitalEmployee before = employees().get(2);
+        DigitalEmployee before = employees().get(SEED_SPACE, 2);
         assertNotNull(before);
         String originalName = before.getName();
 
         DigitalEmployee disable = new DigitalEmployee();
         disable.setId(2);
         disable.setStatus("停用");
-        assertTrue("只传 id+status 的停用应成功", employees().update(disable));
-        DigitalEmployee disabled = employees().get(2);
+        assertTrue("只传 id+status 的停用应成功", employees().update(SEED_SPACE, disable));
+        DigitalEmployee disabled = employees().get(SEED_SPACE, 2);
         assertEquals("停用", disabled.getStatus());
         assertEquals("部分更新不得改动姓名", originalName, disabled.getName());
 
         DigitalEmployee enable = new DigitalEmployee();
         enable.setId(2);
         enable.setStatus("空闲");
-        assertTrue("只传 id+status 的启用应成功", employees().update(enable));
-        DigitalEmployee enabled = employees().get(2);
+        assertTrue("只传 id+status 的启用应成功", employees().update(SEED_SPACE, enable));
+        DigitalEmployee enabled = employees().get(SEED_SPACE, 2);
         assertTrue(!"停用".equals(enabled.getStatus()));
         assertEquals(originalName, enabled.getName());
     }
@@ -72,7 +73,7 @@ public class EmployeePartialUpdateSmokeTest {
         bad.setId(2);
         bad.setName("<script>alert(1)</script>");
         try {
-            employees().update(bad);
+            employees().update(SEED_SPACE, bad);
             fail("update 携带含尖括号的姓名（非 null）应被拒绝");
         } catch (IllegalArgumentException expected) {
             // 预期：非 null 的非法姓名仍走纵深校验
@@ -84,7 +85,7 @@ public class EmployeePartialUpdateSmokeTest {
         DigitalEmployee noName = new DigitalEmployee();
         noName.setRoleType("编码");
         try {
-            employees().create(noName);
+            employees().create(SEED_SPACE, noName);
             fail("create 缺姓名应被拒绝");
         } catch (IllegalArgumentException expected) {
             // 预期：创建口径不变，姓名必填

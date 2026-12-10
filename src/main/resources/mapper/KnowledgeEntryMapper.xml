@@ -3,30 +3,31 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.KnowledgeEntryMapper">
     <select id="findList" resultType="KnowledgeEntry">
-        SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
-               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+        SELECT k.id, k.space_id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
+               k.create_time, k.update_time, e.name AS source_employee_name, COALESCE(e.archived, 0) AS source_employee_archived, t.title AS source_task_title
         FROM knowledge_entry k
-        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
-        LEFT JOIN task t ON t.id = k.source_task_id
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id AND e.space_id = k.space_id
+        LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
         <where>
+            AND k.space_id = #{spaceId}
             <if test="category != null and category != ''">AND k.category = #{category}</if>
             <if test="keyword != null and keyword != ''">AND (k.title LIKE '%' || #{keyword} || '%' OR k.content LIKE '%' || #{keyword} || '%')</if>
         </where>
         ORDER BY k.update_time DESC, k.id DESC
     </select>
     <select id="findById" resultType="KnowledgeEntry">
-        SELECT k.id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
-               k.create_time, k.update_time, e.name AS source_employee_name, t.title AS source_task_title
+        SELECT k.id, k.space_id, k.title, k.category, k.content, k.source_type, k.source_employee_id, k.source_task_id,
+               k.create_time, k.update_time, e.name AS source_employee_name, COALESCE(e.archived, 0) AS source_employee_archived, t.title AS source_task_title
         FROM knowledge_entry k
-        LEFT JOIN digital_employee e ON e.id = k.source_employee_id
-        LEFT JOIN task t ON t.id = k.source_task_id
+        LEFT JOIN digital_employee e ON e.id = k.source_employee_id AND e.space_id = k.space_id
+        LEFT JOIN task t ON t.id = k.source_task_id AND t.space_id = k.space_id
         WHERE k.id = #{id}
     </select>
     <insert id="insert" parameterType="KnowledgeEntry" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO knowledge_entry (title, category, content, source_type, source_employee_id, source_task_id)
-        VALUES (#{title}, #{category}, #{content}, #{sourceType}, #{sourceEmployeeId}, #{sourceTaskId})
+        INSERT INTO knowledge_entry (space_id, title, category, content, source_type, source_employee_id, source_task_id)
+        VALUES (#{spaceId}, #{title}, #{category}, #{content}, #{sourceType}, #{sourceEmployeeId}, #{sourceTaskId})
     </insert>
     <select id="findCategories" resultType="string">
-        SELECT DISTINCT category FROM knowledge_entry ORDER BY category
+        SELECT DISTINCT category FROM knowledge_entry WHERE space_id = #{spaceId} ORDER BY category
     </select>
 </mapper>

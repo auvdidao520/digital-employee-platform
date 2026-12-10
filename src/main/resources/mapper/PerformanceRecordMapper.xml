@@ -3,33 +3,48 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.PerformanceRecordMapper">
     <insert id="insert" parameterType="PerformanceRecord" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO performance_record (task_id, employee_id, quality_score, efficiency_score,
+        INSERT INTO performance_record (space_id, task_id, employee_id, quality_score, efficiency_score,
                                         business_score, compliance_score, cost_score, total_score)
-        VALUES (#{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
+        VALUES (#{spaceId}, #{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
                 #{businessScore}, #{complianceScore}, #{costScore}, #{totalScore})
     </insert>
     <select id="findByTaskId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE task_id = #{taskId} ORDER BY id DESC LIMIT 1
     </select>
+    <!-- 归档盖戳（Issue #51）：只盖本空间尚未盖戳的行（Issue #64 复核清单 5），
+         重复调用不覆盖首次归档身份 -->
+    <update id="archiveEmployeeIdentity">
+        UPDATE performance_record SET employee_name = #{employeeName}, employee_role = #{employeeRole}
+        WHERE employee_id = #{employeeId} AND space_id = #{spaceId} AND employee_name IS NULL
+    </update>
+    <!-- 排行榜员工驱动（Issue #64 的空间口径）× 归档保留（Issue #51）：以本空间员工行驱动，
+         姓名/岗位只取员工行本身，跨空间关联的记录（如记录随任务归 A 空间、员工归 B 空间）
+         不会把 B 空间员工带进 A 的排行榜；已归档员工不受「停用不入榜」基线影响，
+         以归档身份保留历史并输出 employee_archived 标记。软删除后员工行恒存在，
+         不再需要 #51 初版记录驱动 + 盖戳姓名兜底（该兜底正是跨空间泄漏口） -->
     <select id="findRanking" resultType="com.auv.dep.vo.RankingVO">
-        SELECT e.id AS employee_id, e.name AS employee_name, e.role_type AS employee_role,
+        SELECT e.id AS employee_id,
+               e.name AS employee_name,
+               e.role_type AS employee_role,
+               COALESCE(e.archived, 0) AS employee_archived,
                pr.quality_score, pr.efficiency_score, pr.business_score,
                pr.compliance_score, pr.cost_score, pr.total_score
         FROM digital_employee e
         JOIN performance_record pr ON pr.id = (
-            SELECT id FROM performance_record WHERE employee_id = e.id ORDER BY id DESC LIMIT 1)
-        WHERE e.status != '停用'
+            SELECT id FROM performance_record WHERE employee_id = e.id AND space_id = #{spaceId} ORDER BY id DESC LIMIT 1)
+        WHERE e.space_id = #{spaceId} AND pr.space_id = #{spaceId}
+          AND (e.archived = 1 OR e.status != '停用')
         ORDER BY pr.total_score DESC
     </select>
     <select id="findByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
-               compliance_score, cost_score, total_score, create_time
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
+               compliance_score, cost_score, total_score, employee_name, employee_role, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id
     </select>
     <select id="findLatestByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id DESC LIMIT 1
     </select>

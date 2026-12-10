@@ -80,7 +80,7 @@ function load() {
           <a class="btn" style="padding:6px 16px;font-size:13px" href="${ctx}/agent/console/\${esc(e.id)}"><i data-lucide="settings-2"></i>控制台</a>
           <button class="mini" onclick="editEmp(\${esc(e.id)})"><i data-lucide="pencil"></i>编辑档案</button>
           <button class="mini" onclick="toggleEnabled(\${esc(e.id)}, \${esc(e.agentStatus !== "已停用")})"><i data-lucide="power"></i>\${esc(e.agentStatus === "已停用" ? "启用" : "停用")}</button>
-          <button class="mini danger" onclick="delEmp(\${esc(e.id)})"><i data-lucide="trash-2"></i>删除</button>
+          <button class="mini danger" onclick="delEmp(\${esc(e.id)})"><i data-lucide="archive"></i>归档</button>
         </div></div>`;
     }).join("");
     icons(agentGrid); reveal(document);
@@ -103,8 +103,8 @@ function toggleEnabled(id, currentlyEnabled) {
     });
 }
 function delEmp(id) {
-  if (!confirm("确认删除该智能体档案？其运行配置将一并删除。")) return;
-  fetch(CTX + "/api/employees/" + id, { method: "DELETE" }).then(() => { toast("智能体档案已删除"); load(); });
+  if (!confirm("确认归档该智能体？归档后退出在册与派单，其快照、配置与绩效历史保留备查。")) return;
+  fetch(CTX + "/api/employees/" + id, { method: "DELETE" }).then(() => { toast("智能体已归档"); load(); });
 }
 empForm.onsubmit = ev => {
   ev.preventDefault();

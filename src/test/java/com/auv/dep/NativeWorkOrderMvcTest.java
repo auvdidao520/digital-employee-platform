@@ -175,6 +175,13 @@ public class NativeWorkOrderMvcTest {
         assertEquals("final-key",JSON.readTree(confirmation).path("receiptKeys").get(0).asText());
         assertEquals("待审核",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertEquals("43",db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
+        assertEquals(owner.getId(),db.queryForObject("SELECT space_id FROM task WHERE id=?",Integer.class,id));
+        assertTrue("native observation and owner attestation steps use the task space",
+                db.queryForObject("SELECT COUNT(*) FROM task_step WHERE task_id=? AND space_id=?",
+                        Integer.class,id,owner.getId()) >= 2);
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM task_step"
+                        + " WHERE task_id=? AND (space_id IS NULL OR space_id<>?)",Integer.class,
+                id,owner.getId()).intValue());
         mvc.perform(post("/api/tasks/"+id+"/status").session(session(owner)).contentType("application/json")
             .content("{\"action\":\"审核通过\"}")).andExpect(content().string(org.hamcrest.CoreMatchers.containsString("\"code\":0")));
         assertEquals("已完成",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));

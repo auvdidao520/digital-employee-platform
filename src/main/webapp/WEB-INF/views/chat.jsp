@@ -9,6 +9,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
@@ -41,6 +42,7 @@
   </aside>
   <section class="chat-main">
     <header class="chat-head" id="chatHead">
+      <button id="chatBack" type="button" class="panel-toggle chat-back" aria-label="返回会话" title="返回会话" hidden><i data-lucide="arrow-left" aria-hidden="true"></i></button>
       <h2 id="headTitle" tabindex="-1">会话</h2>
       <span id="headBadge"></span>
       <div class="progress-wrap" id="headProg" style="display:none"><div class="progress-track"><div class="pbar-fill" id="headProgFill"></div></div></div>
@@ -53,7 +55,7 @@
     <div class="composer" id="composer" style="display:none">
       <div class="composer-box">
         <textarea id="composerInput" rows="1" maxlength="4000" placeholder="把任务交给数字领导…" aria-label="给数字领导发消息"></textarea>
-        <button class="send-btn" id="sendBtn" title="发送"><i data-lucide="send"></i></button>
+        <button class="send-btn" id="sendBtn" title="发送" aria-label="发送"><i data-lucide="arrow-up" aria-hidden="true"></i></button>
       </div>
     </div>
   </section>
@@ -90,8 +92,33 @@ const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已�
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
 let pendingLabel = "";
+let dispatchBusy = false;
 let historyRequest = 0;
 let historyTimer;
+let renderedHistory = null;
+const composerInput = document.getElementById("composerInput");
+const composerDrafts = new Map();
+const submittingComments = new Set();
+let composerScope = "home";
+
+function changeComposerScope(scope) {
+  if (scope === composerScope) return;
+  if (composerScope !== null && composerInput.value) {
+    composerDrafts.set(composerScope, composerInput.value);
+  }
+  composerScope = scope;
+  composerInput.value = composerDrafts.get(scope) || "";
+  composerDrafts.delete(scope);
+}
+
+function restoreComposerDraft(scope, text) {
+  if (scope === composerScope) {
+    if (!composerInput.value) composerInput.value = text;
+  } else if (!composerDrafts.has(scope)) {
+    composerDrafts.set(scope, text);
+  }
+}
+
 const leaderPanel = document.getElementById("leaderPanel");
 const leaderToggle = document.getElementById("leaderToggle");
 const leaderClose = document.getElementById("leaderClose");
@@ -117,15 +144,28 @@ leaderPanel.addEventListener("keydown", event => {
   if (event.key === "Escape") closeLeaderPanel();
 });
 
-// 工单继续在中间打开，窄屏选中后收起右栏以腾出阅读空间。
+function selectTask(id) {
+  if (!Number.isSafeInteger(id) || id < 1) return;
+  if (!wideChat.matches) setLeaderPanel(false);
+  openTask(id);
+  document.getElementById("headTitle").focus({preventScroll:true});
+}
 document.getElementById("sessList").addEventListener("click", event => {
   const ticket = event.target.closest(".sess-item");
-  if (!ticket) return;
-  if (!wideChat.matches) {
-    setLeaderPanel(false);
-    document.getElementById("headTitle").focus();
-  }
-  openTask(Number(ticket.dataset.id));
+  if (ticket) selectTask(Number(ticket.dataset.id));
+});
+document.getElementById("chatBack").addEventListener("click", () => {
+  showHome();
+  document.getElementById("headTitle").focus({preventScroll:true});
+});
+document.getElementById("chatFlow").addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button || !homeMode) return;
+  if (button.dataset.chatOrder) return selectTask(Number(button.dataset.chatOrder));
+  const draft = STARTERS.find(starter => starter.id === button.dataset.starter)?.draft;
+  if (!draft) return;
+  if (!composerInput.value.trim()) composerInput.value = draft;
+  composerInput.focus();
 });
 
 // 分隔线沿指针方向移动，宽度上下限为中间会话保留阅读空间。
@@ -240,7 +280,9 @@ async function loadSessions(selectId) {
 }
 
 function showHome() {
+  changeComposerScope("home");
   homeMode = true; currentId = null; currentTask = null;
+  document.getElementById("chatBack").hidden = true;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
   document.getElementById("headTitle").textContent = "数字领导";
   document.getElementById("headBadge").innerHTML = "";
@@ -249,6 +291,7 @@ function showHome() {
   updateLeaderStatus();
   const flow = document.getElementById("chatFlow");
   const composer = document.getElementById("composer");
+  renderedHistory = null;
   flow.innerHTML = '<div class="empty" role="status">正在加载会话…</div>';
   composer.style.display = "none";
   refreshHomeHistory(true);
@@ -263,7 +306,7 @@ async function refreshHomeHistory(followLatest) {
     if (version !== historyRequest || !homeMode) return;
     const scrollTop = flow.scrollTop;
     let waiting = false;
-    flow.innerHTML = turns.map(turn => {
+    const markup = turns.map(turn => {
       const user = textMessage("me", "我", turn.user);
       if (turn.status === "pending") {
         waiting = true;
@@ -271,12 +314,26 @@ async function refreshHomeHistory(followLatest) {
       }
       const response = turn.status === "failed"
         ? textMessage("bot", "回复失败", turn.assistant)
-        : markdownMessage(turn.assistant);
+        : leaderTurn(turn);
       return user + response;
-    }).join("") || '<div class="empty chat-empty">把任务交给数字领导，跟进员工执行</div>';
+    }).join("") || welcomeMessage();
+    if (renderedHistory !== markup) {
+      const focus = document.activeElement;
+      const focusOrder = focus?.closest(".chat-order")?.dataset.orderId;
+      const onAction = focus?.classList.contains("chat-order-action");
+      const opened = new Set(Array.from(flow.querySelectorAll(".chat-order[open]"), card => card.dataset.orderId));
+      flow.innerHTML = markup;
+      flow.querySelectorAll(".chat-order").forEach(card => {
+        card.open = opened.has(card.dataset.orderId);
+        if (card.dataset.orderId === focusOrder) {
+          card.querySelector(onAction && card.open ? ".chat-order-action" : "summary")?.focus({preventScroll:true});
+        }
+      });
+      renderedHistory = markup;
+      icons(flow);
+    }
     document.getElementById("composer").style.display = "block";
     document.getElementById("sendBtn").disabled = waiting || Boolean(pendingLabel);
-    icons(flow);
     if (followLatest) {
       const lastMessage = flow.lastElementChild;
       if (lastMessage && turns.length) flow.scrollTop = lastMessage.offsetTop - 12;
@@ -295,8 +352,43 @@ async function refreshHomeHistory(followLatest) {
   }
 }
 
-function markdownMessage(text, author = "数字领导") {
-  if (!window.marked || !window.DOMPurify) return textMessage("bot", author, text);
+const STARTERS = [
+  {id:"plan",icon:"list-checks",label:"拆解一个任务",draft:"帮我拆解这项任务：\n目标：\n已有材料：\n我希望拿到："},
+  {id:"brief",icon:"file-text",label:"整理一份摘要",draft:"帮我整理下面的内容，给出要点和待办：\n"}
+];
+
+function welcomeMessage() {
+  const name = ME.trim();
+  const starters = STARTERS.map(starter => '<button type="button" data-starter="' + starter.id +
+    '"><i data-lucide="' + starter.icon + '" aria-hidden="true"></i><span>' + starter.label +
+    '</span><i data-lucide="arrow-right" class="starter-arrow" aria-hidden="true"></i></button>').join("");
+  return '<section class="chat-welcome chat-empty" aria-labelledby="chatWelcomeTitle">' +
+    '<span class="chat-welcome-icon" aria-hidden="true"><i data-lucide="bot"></i></span>' +
+    '<h3 id="chatWelcomeTitle">今天想推进什么？</h3>' +
+    '<p>' + (name ? esc(name) + '，你好。' : '你好。') + '直接发给数字领导，或者从一个示例开始。</p>' +
+    '<div class="chat-starters">' + starters + '</div>' +
+    '</section>';
+}
+
+function leaderTurn(turn) {
+  if (!turn.workOrder) return markdownMessage(turn.assistantMarkdown ?? turn.assistant);
+  const order = turn.workOrder;
+  const id = order.id;
+  if (!Number.isSafeInteger(id) || id < 1) return markdownMessage(turn.assistant);
+  const status = order.status ? badge(order.status) : "";
+  const card = '<details class="chat-order" data-order-id="' + id + '">' +
+    '<summary><i data-lucide="clipboard-list" class="order-icon" aria-hidden="true"></i><span>工单 #' + id + '</span>' + status +
+    '<i data-lucide="chevron-down" class="order-chevron" aria-hidden="true"></i></summary>' +
+    '<div class="chat-order-detail"><p>' + esc(order.note || "") + '</p>' +
+    '<button class="chat-order-action" type="button" data-chat-order="' + id + '">查看工单<i data-lucide="arrow-right" aria-hidden="true"></i></button></div></details>';
+  return markdownMessage(turn.assistantMarkdown, "数字领导", card);
+}
+
+function markdownMessage(text, author = "数字领导", after = "") {
+  if (!text && after) return msgHtml("bot", author, after);
+  if (!window.marked || !window.DOMPurify) {
+    return msgHtml("bot", author, '<div class="bubble chat-text">' + esc(text) + '</div>' + after);
+  }
   // 回复由模型生成。渲染后仅允许 Markdown 所需标签，过滤链接协议和事件属性。
   const html = DOMPurify.sanitize(marked.parse(String(text || ""), {gfm: true, async: false}), {
     ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del",
@@ -304,7 +396,7 @@ function markdownMessage(text, author = "数字领导") {
     ALLOWED_ATTR: ["href", "title", "start", "colspan", "rowspan"],
     ALLOW_DATA_ATTR: false
   });
-  return msgHtml("bot", author, '<div class="bubble markdown-reply">' + html + '</div>');
+  return msgHtml("bot", author, '<div class="bubble markdown-reply">' + html + '</div>' + after);
 }
 
 function textMessage(kind, meta, text) {
@@ -318,7 +410,9 @@ function msgHtml(kind, meta, inner) {
 }
 
 async function openTask(id) {
+  changeComposerScope(id);
   homeMode = false;
+  document.getElementById("chatBack").hidden = false;
   clearTimeout(historyTimer);
   historyRequest++;
   currentId = id;
@@ -385,6 +479,10 @@ async function openTask(id) {
       '<div><div class="big">' + p.totalScore + '</div></div>' +
       '<div class="dims">质量 ' + p.qualityScore + ' · 效率 ' + p.efficiencyScore + '<br>业务 ' + p.businessScore + ' · 合规 ' + p.complianceScore + ' · 成本 ' + p.costScore + '</div></div></div>');
   }
+  if (t.status === "待派发") {
+    html += msgHtml("bot", "数字领导",
+      '<div class="bubble">任务尚未派发。 <button class="btn mini" type="button" onclick="retryDispatch(' + t.id + ')">重试派单</button></div>');
+  }
   lastMsgCount = msgs.length;
   flow.innerHTML = html || '<div class="empty">暂无消息</div>';
   icons(flow);
@@ -394,6 +492,7 @@ async function openTask(id) {
 }
 
 function showNew() {
+  changeComposerScope(null);
   homeMode = false;
   clearTimeout(historyTimer);
   historyRequest++;
@@ -435,6 +534,20 @@ async function requestFor(kind,data) {
 function clearRequest(kind) {
   try { sessionStorage.removeItem("dep.request."+requestOwner+"."+kind); } catch(e) { }
 }
+async function retryDispatch(id) {
+  if (dispatchBusy) return;
+  dispatchBusy = true;
+  try {
+    const result = await api("/api/tasks/" + id + "/dispatch", { method: "POST" });
+    toast("数字领导已派单：" + (result.reason || ""));
+    await loadSessions(id);
+  } catch (e) {
+    toast("派单未确认：" + e.message + "。请稍后重试派单。");
+  } finally {
+    dispatchBusy = false;
+  }
+}
+
 async function createTask() {
   if (pendingLabel) return;
   const title = document.getElementById("nTitle").value.trim();
@@ -466,13 +579,14 @@ function appendBubble(html) {
   flow.insertAdjacentHTML("beforeend", html);
   icons(flow);
   flow.scrollTop = flow.scrollHeight;
+  return flow.lastElementChild;
 }
 function waitingMessage() {
   return msgHtml("bot", "数字领导", '<div class="bubble" role="status" aria-label="正在回复"><span class="typing"><i></i><i></i><i></i></span></div>');
 }
 async function sendComment() {
-  const input = document.getElementById("composerInput");
-  const text = input.value.trim();
+  const draft = composerInput.value;
+  const text = draft.trim();
   if (!text) return;
   if (homeMode) {
     const send = document.getElementById("sendBtn");
@@ -480,7 +594,8 @@ async function sendComment() {
     pendingLabel = "正在登记工单";
     updateLeaderStatus();
     send.disabled = true;
-    input.value = "";
+    composerInput.value = "";
+    renderedHistory = null;
     document.querySelector(".chat-empty")?.remove();
     appendBubble(textMessage("me", "我", text) + waitingMessage());
     try {
@@ -492,7 +607,7 @@ async function sendComment() {
       clearRequest("home");
     } catch (error) {
       toast(error.message);
-      if (homeMode && !input.value) input.value = text;
+      restoreComposerDraft("home", draft);
     } finally {
       pendingLabel = "";
       send.disabled = false;
@@ -501,16 +616,25 @@ async function sendComment() {
     }
     return;
   }
-  if (!currentId) return;
+  if (!currentId || submittingComments.has(currentId)) return;
   if (currentTask?.nativeStage && !confirm("这条消息仅保存为平台协作留言，不会发送给 Vika Worker。继续？")) return;
-  input.value = "";
-  appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
+  const taskId = currentId;
+  const slot = "comment." + taskId;
+  submittingComments.add(taskId);
+  composerInput.value = "";
+  const bubble = appendBubble(msgHtml("me", "我 · 刚刚", '<div class="bubble">' + esc(text) + "</div>"));
   try {
-    await api("/api/tasks/" + currentId + "/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }) });
-    openTask(currentId);
+    const requestId = await requestFor(slot, { text });
+    await api("/api/tasks/" + taskId + "/comments", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text, requestId }) });
+    clearRequest(slot);
+    if (currentId === taskId) openTask(taskId);
   } catch (e) {
+    bubble?.remove();
+    restoreComposerDraft(taskId, draft);
     toast(e.message || "发送失败");
-    openTask(currentId);
+  } finally {
+    submittingComments.delete(taskId);
   }
 }
 /* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */
@@ -535,8 +659,11 @@ setInterval(async () => {
   } catch (e) { /* 静默同步失败不打扰用户 */ }
 }, 30000);
 document.getElementById("sendBtn").addEventListener("click", sendComment);
-document.getElementById("composerInput").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(); }
+composerInput.addEventListener("keydown", e => {
+  // Some browsers signal the last IME key with 229 after compositionend.
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  sendComment();
 });
 loadSessions().catch(e => {
   document.getElementById("sessList").innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
