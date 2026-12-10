@@ -84,7 +84,7 @@ function loadDash() {
   fetch(CTX + "/api/dashboard/summary").then(r => r.json()).then(res => {
     const s = res.data;
     countUp(cEmp, s.employeeCount); countUp(cTask, s.taskCount);
-    countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore);
+    countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore ?? "暂无");
     recentBody.innerHTML = s.recentTasks.map(x =>
       `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(x.id)}">\${esc(x.title)}</a></td><td>\${esc(x.employeeName ?? "—")}</td>` +
       `<td><span class="tag \${esc(STATUS_CLASS[x.status])}">\${esc(x.status)}</span></td><td>\${esc(x.score ?? "—")}</td></tr>`).join("");

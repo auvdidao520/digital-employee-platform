@@ -36,7 +36,8 @@ public class DashboardServiceImpl implements DashboardService {
         data.put("employeeCount", employeeCount);
         data.put("taskCount", taskCount);
         data.put("finishRate", finishRate);
-        data.put("avgScore", avgScore == null ? 0 : avgScore);
+        // 无任何已评估员工时保持 null，前端显示「暂无」，不当成全员 0 分（Issue #287）
+        data.put("avgScore", avgScore);
 
         // 状态分布：按固定顺序输出，缺失状态补 0，保证前端饼图稳定
         Map<String, Integer> grouped = new LinkedHashMap<>();
