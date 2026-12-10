@@ -196,7 +196,14 @@ async function loadPerf() {
     pick(selId ?? ranking[0].employeeId, { showLoading: selId === null });
     Promise.allSettled(detailPromises).then(results => {
       if (generation !== refreshGeneration) return; // 旧一轮迟到不得覆盖新一轮
-      computeDeltas(results.filter(x => x.status === "fulfilled" && x.value).map(x => x.value));
+      // 任一详情读取失败时数据不齐：失败者被两期同时排除会改掉他人的相对名次，
+      // 按缺人榜单算出的升降与真实结果相反。本轮全部标记未确认（—），
+      // 不把错误升降当真实结果显示（Issue #392）。
+      if (results.every(x => x.status === "fulfilled" && x.value)) {
+        computeDeltas(results.map(x => x.value));
+      } else {
+        deltas = {};
+      }
       renderRank(); stamp();
     });
     renderRank(); stamp();
