@@ -38,14 +38,20 @@ test('reads only the authenticated turn, preserves native status and excludes le
   add(a,1,'t1','running');
   add(a,1,'t2','done','t1');
   add(a,1,'t3','done',null,b.event.actor.id);
+  add(a,1,'t5','waiting');
+  add(a,1,'t6','blocked');
+  add(a,1,'t7','dropped');
   add(b,2,'t4','done');
   add(a,1,'108','done');
   assert.deepEqual(readNativeWorkOrders(dbPath,[a,b,sibling]),[
-    [{id:'t1',title:'调研',status:'执行中',active:true}],
+    [{id:'t1',title:'调研',status:'执行中',active:true},
+     {id:'t5',title:'调研',status:'待答复',active:true},
+     {id:'t6',title:'调研',status:'执行受阻',active:true},
+     {id:'t7',title:'调研',status:'已关闭',active:false}],
     [{id:'t4',title:'调研',status:'已完成',active:false}],
     [],
   ]);
   db.exec("UPDATE tasks SET status='done' WHERE id='t1'");
-  assert.deepEqual(readNativeWorkOrders(dbPath,[a]),[[{id:'t1',title:'调研',status:'已完成',active:false}]]);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n,5);
+  assert.deepEqual(readNativeWorkOrders(dbPath,[a])[0][0],{id:'t1',title:'调研',status:'已完成',active:false});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n,8);
 });

@@ -230,3 +230,28 @@ test("schedule run history shows the verified terminal observation, not only acc
   assert.match(render("handed-back"),/原实例确认退回任务/);
   assert.match(render("ended-without-result"),/原实例已结束，未给出成功报告/);
 });
+
+test("schedule run history shows a returned owner review, not only reported",t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const {approval,principal}=seed(store,1,31902);
+  assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+  const claim=store.claimDailySchedule(due);
+  assert.ok(claim);
+  const {intent}=store.recordDispatchIntent(1,{memberId:1,title:"Fixture",instruction:claim.instruction,
+    requestId:claim.requestId},approval,{id:claim.id,key:claim.leaseKey,now:due});
+  const proof={intentId:intent.id,bindingGeneration:intent.bindingGeneration,
+    attemptKey:intent.attemptKey,bridgeBinding:approval.expectedBinding};
+  assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
+  assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t1",round:1,reportId:1,
+    summary:"Run proof",draft:"Transient fixture"}),"recorded");
+  const reported=store.dailySchedulesForSpace(1).runs[0];
+  assert.equal(reported.status,"reported","an unreviewed report still reads as recorded");
+  assert.equal(store.reviewTask(principal,reported.anchor,"returned","待补来源",due+1000),"recorded");
+  const run=store.dailySchedulesForSpace(1).runs[0];
+  assert.equal(run.status,"owner-returned");
+  const page=schedulesPage(principal,{employees:[],plans:[],runs:[run]},
+    {edit:null,message:null,schedulesEnabled:true});
+  assert.match(page,/已退回，未重新派工/);
+  assert.match(page,new RegExp("/tasks/detail\\?anchor="+run.anchor));
+});

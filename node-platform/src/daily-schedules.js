@@ -133,6 +133,7 @@ export function dailyScheduleStore(db, transaction) {
   const listRuns = db.prepare(`
     SELECT r.due_at AS due,r.triggered_at AS triggeredAt,
       CASE WHEN v.decision='accepted' THEN 'owner-accepted'
+           WHEN v.decision='returned' THEN 'owner-returned'
            WHEN q.intent_id IS NOT NULL THEN 'reported'
            WHEN o.state IS NOT NULL THEN o.state
            WHEN a.intent_id IS NOT NULL THEN 'accepted'
