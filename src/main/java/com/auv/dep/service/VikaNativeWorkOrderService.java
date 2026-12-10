@@ -4,6 +4,8 @@ import com.auv.dep.common.TaskInputException;
 import com.auv.dep.common.TaskStateException;
 import com.auv.dep.entity.Task;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,6 +26,8 @@ import java.util.Map;
 
 @Service
 public class VikaNativeWorkOrderService {
+    private static final Logger log = LoggerFactory.getLogger(VikaNativeWorkOrderService.class);
+
     private final TaskService tasks;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -269,6 +273,7 @@ public class VikaNativeWorkOrderService {
             response = call(org.springframework.http.HttpMethod.GET, "/work-order-results/" + item.key, null, item.binding);
         } catch (RestClientException unavailable) {
             // Older bridges or transient transport errors must not block manual review.
+            log.warn("原生回报展示跳过：工单 {} 的桥接结果接口不可用：{}", item.key, unavailable.getMessage());
             return;
         }
         if (response == null || !item.key.equals(response.path("key").asText())
