@@ -104,14 +104,10 @@ public class LeaderChatPeer {
                         || !connection.getContentType().startsWith("application/json")) {
                     return error(HttpStatus.SERVICE_UNAVAILABLE, "数字领导暂不可用，请稍后再试。");
                 }
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                for (int n; (n = in.read(buf)) != -1;) {
-                    if (out.size() + n > MAX_REPLY) return error(HttpStatus.SERVICE_UNAVAILABLE, "回复过大，暂无法显示。");
-                    out.write(buf, 0, n);
-                }
+                byte[] bytes = bounded(in, MAX_REPLY);
+                if (bytes == null) return error(HttpStatus.SERVICE_UNAVAILABLE, "回复过大，暂无法显示。");
                 return ResponseEntity.status(status).cacheControl(CacheControl.noStore())
-                        .contentType(MediaType.APPLICATION_JSON).body(mapper.readTree(out.toByteArray()));
+                        .contentType(MediaType.APPLICATION_JSON).body(mapper.readTree(bytes));
             }
         } catch (IOException | RuntimeException ex) {
             // A transport failure is never a retry, a legacy enqueue, or a confirmed reply.
