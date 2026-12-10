@@ -129,13 +129,25 @@ public class ChatHistoryService {
         String content = reply.substring(heading.length());
         if (content.startsWith(NATIVE_REPORT)) {
             return new Turn(user, reply, status, active, content.substring(NATIVE_REPORT.length()),
-                    new WorkOrder(orderId, orderStatus, "已收到 Vika 回报，工单送达仍待核对。"));
+                    new WorkOrder(orderId, orderStatus, currentNote(false, orderStatus)));
         }
         if (content.startsWith(CONFIRMED_REPORT)) {
             return new Turn(user, reply, status, active, content.substring(CONFIRMED_REPORT.length()),
-                    new WorkOrder(orderId, orderStatus, "成果已核对，等待业务审核。"));
+                    new WorkOrder(orderId, orderStatus, currentNote(true, orderStatus)));
         }
         return new Turn(user, reply, status, active, null, new WorkOrder(orderId, orderStatus, content));
+    }
+
+    // The stored wrapper records the stage when the report arrived; the card note
+    // must describe the order's current status (Issue #455), not that past stage.
+    private static String currentNote(boolean confirmed, String orderStatus) {
+        if ("已完成".equals(orderStatus)) return "成果已核对，业务审核已通过。";
+        if ("待审核".equals(orderStatus)) return "成果已核对，等待业务审核。";
+        if (!confirmed && (orderStatus == null || "待核对".equals(orderStatus))) {
+            return "已收到 Vika 回报，工单送达仍待核对。";
+        }
+        if (orderStatus == null) return "成果已核对，等待业务审核。";
+        return (confirmed ? "成果已核对" : "已收到 Vika 回报") + "，工单当前状态：" + orderStatus + "。";
     }
 
     public static final class WorkOrder {
