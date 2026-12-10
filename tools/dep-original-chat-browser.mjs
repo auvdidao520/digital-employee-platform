@@ -261,6 +261,38 @@ export async function verifyOriginalChat(origin, javaDb) {
       assert.equal(await page.locator("#composerInput").isVisible(), true);
       assert.equal(await page.locator("#composerInput").inputValue(), homeDraft);
     }
+    const tasksPage = scenarios[1];
+    const agentsUrl = origin + "/api/agents";
+    const blockAgents = route => route.abort("failed");
+    await tasksPage.route(agentsUrl, blockAgents);
+    try {
+      await tasksPage.goto(origin + "/task/list");
+      await tasksPage.locator("#taskBody").getByRole("link", { name: taskTitle }).waitFor();
+      await tasksPage.locator("#agentsNotice").waitFor({ state: "visible" });
+    } finally {
+      await tasksPage.unroute(agentsUrl, blockAgents);
+    }
+
+    const title = "发布回归 " + randomUUID();
+    await tasksPage.locator("#pTitle").fill(title);
+    const dispatchUrl = url => url.origin === prefix && /\/api\/tasks\/\d+\/dispatch$/.test(url.pathname);
+    const blockDispatch = route => route.abort("failed");
+    await tasksPage.route(dispatchUrl, blockDispatch);
+    try {
+      await tasksPage.locator("#pubForm").evaluate(form => {
+        form.requestSubmit();
+        form.requestSubmit();
+      });
+      await tasksPage.getByText("任务已发布，但自动派单失败", {exact:false}).waitFor();
+      await tasksPage.locator("#taskBody").getByRole("link", {name:title}).waitFor();
+      const list = await (await request.get(origin + "/api/tasks")).json();
+      assert.equal(list.data.filter(item => item.title === title).length, 1);
+      assert.equal(await tasksPage.locator("#pTitle").inputValue(), "");
+      assert.equal(await tasksPage.locator("#pSubmit").isEnabled(), true);
+    } finally {
+      await tasksPage.unroute(dispatchUrl, blockDispatch);
+    }
+    console.log("Original task list: real Java login and SQLite; missing agent list and failed dispatch do not hide or duplicate tasks.");
     console.log("Original chat on 390/1280 px: login, empty starters, Markdown, one-level card, task navigation and return, Escape, scoped drafts, explicit retry, lost acknowledgement and IME Enter passed.");
   } finally {
     await browser.close();

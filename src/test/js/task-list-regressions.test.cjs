@@ -1,0 +1,116 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { resolve } = require("node:path");
+const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
+
+const jsp = readFileSync(resolve(__dirname, "../../main/webapp/WEB-INF/views/tasks.jsp"), "utf8");
+const start = jsp.indexOf("const CTX");
+const script = jsp.slice(start,jsp.indexOf("</script>",start)).replaceAll("${ctx}","/dep").replaceAll("\\${","${");
+const ok = data => ({ok:true,status:200,json:async()=>({code:0,data})});
+const settle = () => new Promise(resolve=>setImmediate(resolve));
+
+function page(overrides) {
+  const messages = [], requests = [], timers = new Map(), entries = new Map();
+  const get = id => {
+    if(!entries.has(id)) entries.set(id, {
+      id, hidden:true, value:"", writes:0, _html:"",
+      set innerHTML(value){ this._html=value; ++this.writes; },
+      get innerHTML(){ return this._html; },
+      insertAdjacentHTML(_where,html){ this.innerHTML+=html; }
+    });
+    return entries.get(id);
+  };
+  const seed={title:"Existing task",id:7,status:"待派发",priority:"中"};
+  let sequence=0, aborts=0;
+  const form=get("pubForm");
+  form.querySelector = ()=>get("pSubmit");
+  form.reset = ()=>{ ++aborts; };
+  const defaults = {
+    "/api/tasks": init=>init.method==="POST" ? ok({id:8}) : ok([seed]),
+    "/api/agents": ()=>ok([{employee:{id:1,name:"A"}},{employee:{id:2,name:"B"}}]),
+    "/api/chat/leader": ()=>ok([]),
+    "/api/tasks/8/dispatch": ()=>ok({reason:"delivered"}),
+    "/api/tasks/7/assign": ()=>ok({assigneeName:"B"})
+  };
+  const routes={...defaults,...overrides};
+  const sandbox={
+    filters:get("filters"), taskBody:get("taskBody"), pubForm:form,
+    pTitle:{value:"A new task"},pContent:{value:"hello"},pPriority:{value:"中"},pSkill:{value:""},pDeadline:{value:""},
+    document:{getElementById:get,activeElement:null,querySelectorAll:()=>[]},
+    esc:x=>String(x??""), location:{hash:""}, icons(){},reveal(){},
+    fetch:async (path,init={})=>{
+      const url=path.replace(/^\/dep/,"");
+      requests.push([url,init.method||"GET"]);
+      assert.ok(routes[url],"unexpected routing "+url);
+      return routes[url](init);
+    },
+    toast:message=>messages.push(message),alert:message=>messages.push(message),
+    setTimeout:(handler,ms)=>{ const timer=++sequence; timers.set(timer,{handler,ms}); return timer; },
+    clearTimeout:timer=>timers.delete(timer)
+  };
+  runInNewContext(script,sandbox);
+  return {messages,requests,timers,get,form,sandbox,resets:()=>aborts};
+}
+
+test("an idle native list keeps checking for work orders created elsewhere",async()=>{
+  let list=[];
+  const p=page({"/api/chat/leader":()=>ok(list)});
+  await settle();
+  assert.equal(p.timers.size,1);
+  const next=p.timers.values().next().value;
+  assert.ok(next.ms>=8000);
+  list=[{nativeWorkOrders:[{id:"t2",title:"New work order",status:"执行中",active:true}]}];
+  await next.handler(); await settle();
+  assert.match(p.get("nativeTaskBody").innerHTML,/New work order/);
+});
+
+test("polling a changed native order does not replace the legacy assignee form",async()=>{
+  let state="执行中";
+  const p=page({"/api/chat/leader":()=>ok([{nativeWorkOrders:[{id:"t2",title:"Native",status:state,active:true}]}])});
+  await settle();
+  const legacy=p.get("taskBody");
+  assert.match(legacy.innerHTML,/assignSel-7/);
+  const count=legacy.writes;
+  state="已完成";
+  await p.timers.values().next().value.handler(); await settle();
+  assert.equal(legacy.writes,count);
+  assert.match(p.get("nativeTaskBody").innerHTML,/已完成/);
+});
+
+test("legacy tasks remain visible when only the agent list is unavailable",async()=>{
+  const p=page({"/api/agents":()=>Promise.reject(Error("offline"))});
+  await settle();
+  assert.match(p.get("taskBody").innerHTML,/Existing task/);
+  assert.equal(p.get("agentsNotice").hidden,false);
+  assert.equal(p.get("legacyWorkNotice").hidden,true);
+});
+
+test("a second submit while publishing does not create a duplicate task",async()=>{
+  let confirm;
+  const p=page({"/api/tasks":init=>init.method==="POST"?new Promise(resolve=>{confirm=resolve;}):ok([])});
+  await settle();
+  p.form.onsubmit({preventDefault(){}});
+  p.form.onsubmit({preventDefault(){}});
+  assert.equal(p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="POST").length,1);
+  assert.equal(p.get("pSubmit").disabled,true);
+  confirm(ok({id:8})); await settle();
+  assert.equal(p.get("pSubmit").disabled,false);
+});
+
+test("a confirmed creation with failed auto dispatch is reported as a partial success",async()=>{
+  const p=page({"/api/tasks/8/dispatch":()=>({ok:false,status:503,json:async()=>({code:503,msg:"Gateway offline"})})});
+  await settle();
+  p.form.onsubmit({preventDefault(){}}); await settle();
+  assert.match(p.messages.join("\n"),/任务已发布.*自动派单失败/);
+  assert.equal(p.resets(),1);
+  assert.equal(p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="GET").length,2);
+});
+
+test("failed manual assignment gives feedback rather than an unhandled rejection",async()=>{
+  const p=page({"/api/tasks/7/assign":()=>Promise.reject(Error("offline"))});
+  await settle();
+  p.get("assignSel-7").value="2";
+  await p.sandbox.assignTask(7);
+  assert.match(p.messages.join("\n"),/指派失败/);
+});
