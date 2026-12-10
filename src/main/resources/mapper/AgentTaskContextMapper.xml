@@ -22,16 +22,36 @@
     <select id="countByEmployeeId" resultType="int">
         SELECT COUNT(*) FROM agent_task_context_history WHERE employee_id = #{employeeId}
     </select>
+    <!-- Issue #368：每日派工上限按北京时间（GMT+8，与展示层 @JsonFormat 一致）分日，
+         不得用 SQLite 的 localtime（宿主时区）。'now' 是 UTC，先 +8 小时取北京日期的
+         零点，再 -8 小时换回 UTC 时刻，即北京时间今日零点的 epoch 秒。
+         被计数列有两种存储形态（见 UtcDateTypeHandler）：UTC 文本与 epoch 毫秒整数；
+         整数与文本直接比较在 SQLite 里恒为整数更小，毫秒行会被漏算，故统一归一化为
+         epoch 秒再比较。边界为整秒，毫秒/小数秒截断不改变归属日。 -->
+    <sql id="beijingDayStartEpochSeconds">
+        CAST(strftime('%s', datetime('now', '+8 hours', 'start of day', '-8 hours')) AS INTEGER)
+    </sql>
+    <sql id="createTimeEpochSeconds">
+        CASE WHEN typeof(${col}) IN ('integer', 'real')
+             THEN CAST(${col} / 1000 AS INTEGER)
+             WHEN ${col} GLOB '[0-9]*' AND ${col} NOT GLOB '*[^0-9]*'
+             THEN CAST(${col} AS INTEGER) / 1000
+             ELSE CAST(strftime('%s', ${col}) AS INTEGER) END
+    </sql>
     <select id="countTodayAssignments" resultType="int">
         SELECT
           (SELECT COUNT(*) FROM agent_task_context_history h
            WHERE h.employee_id = #{employeeId}
-           AND h.create_time &gt;= datetime('now', 'localtime', 'start of day', 'utc')
-           AND h.create_time &lt; datetime('now', 'localtime', 'start of day', '+1 day', 'utc'))
+           AND <include refid="createTimeEpochSeconds"><property name="col" value="h.create_time"/></include>
+               &gt;= <include refid="beijingDayStartEpochSeconds"/>
+           AND <include refid="createTimeEpochSeconds"><property name="col" value="h.create_time"/></include>
+               &lt; <include refid="beijingDayStartEpochSeconds"/> + 86400)
         + (SELECT COUNT(*) FROM task t
            WHERE t.assignee_id = #{employeeId}
            AND NOT EXISTS (SELECT 1 FROM agent_task_context c WHERE c.task_id = t.id)
-           AND t.create_time &gt;= datetime('now', 'localtime', 'start of day', 'utc')
-           AND t.create_time &lt; datetime('now', 'localtime', 'start of day', '+1 day', 'utc'))
+           AND <include refid="createTimeEpochSeconds"><property name="col" value="t.create_time"/></include>
+               &gt;= <include refid="beijingDayStartEpochSeconds"/>
+           AND <include refid="createTimeEpochSeconds"><property name="col" value="t.create_time"/></include>
+               &lt; <include refid="beijingDayStartEpochSeconds"/> + 86400)
     </select>
 </mapper>
