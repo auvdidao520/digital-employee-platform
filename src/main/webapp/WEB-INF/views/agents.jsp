@@ -42,8 +42,10 @@
 const CTX = "${ctx}";
 const STATUS_TAG = { "运行中": "t-doing", "空闲": "t-pending", "已停用": "t-off" };
 let agents = [];
+// 读取失败须与空列表区分：退出加载骨架，显示错误与重试（Issue #435）
 function load() {
   fetch(CTX + "/api/agents").then(r => r.json()).then(res => {
+    if (!Array.isArray(res.data)) throw new Error("bad response");
     agents = res.data;
     agentGrid.innerHTML = agents.map(a => {
       const e = a.employee, c = a.config || {};
@@ -67,8 +69,11 @@ function load() {
           <button class="mini" onclick="toggleEnabled(\${esc(e.id)}, \${esc(e.agentStatus !== "已停用")})"><i data-lucide="power"></i>\${esc(e.agentStatus === "已停用" ? "启用" : "停用")}</button>
           <button class="mini danger" onclick="delEmp(\${esc(e.id)})"><i data-lucide="archive"></i>归档</button>
         </div></div>`;
-    }).join("");
+    }).join("") || '<div class="agent-card">暂无智能体</div>';
     icons(agentGrid); reveal(document);
+  }).catch(() => {
+    agentGrid.innerHTML = '<div class="agent-card">智能体列表暂时不可读 <button class="tbtn" onclick="load()">重试</button></div>';
+    reveal(document);
   });
 }
 function editEmp(id) {
