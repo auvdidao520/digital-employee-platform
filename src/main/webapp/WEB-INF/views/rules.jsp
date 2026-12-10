@@ -94,7 +94,7 @@ function render() {
   const rows = ranking.map(e => ({ ...e, total: totalScore(e, w) })).sort((a, b) => b.total - a.total);
   rankBody.innerHTML = rows.map((e, i) => {
     const d = Math.round((e.total - base[e.employeeId]) * 10) / 10;
-    return `<tr><td>\${esc(i + 1)}</td><td><b>\${esc(e.employeeName)}</b></td><td>\${esc(e.employeeRole)}</td><td><b style="color:var(--accent)">\${esc(e.total)}</b></td>` +
+    return `<tr><td>\${esc(i + 1)}</td><td><b>\${esc(e.employeeName)}</b>\${e.employeeArchived ? "（已归档）" : ""}</td><td>\${esc(e.employeeRole)}</td><td><b style="color:var(--accent)">\${esc(e.total)}</b></td>` +
       `<td style="color:\${esc(d > 0 ? "var(--accent)" : d < 0 ? "var(--red)" : "var(--muted)")}">\${esc(d > 0 ? "+" : "")}\${d}</td></tr>`;
   }).join("");
 }
