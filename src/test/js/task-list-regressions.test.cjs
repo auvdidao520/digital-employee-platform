@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { test } = require("node:test");
-const { runInNewContext } = require("node:vm");
+const { runInContext, runInNewContext } = require("node:vm");
 
 const jsp = readFileSync(resolve(__dirname, "../../main/webapp/WEB-INF/views/tasks.jsp"), "utf8");
 const start = jsp.indexOf("const CTX");
@@ -113,4 +113,31 @@ test("failed manual assignment gives feedback rather than an unhandled rejection
   p.get("assignSel-7").value="2";
   await p.sandbox.assignTask(7);
   assert.match(p.messages.join("\n"),/指派失败/);
+});
+
+test("status filters cover native 待答复 and legacy 待核对 rows (Issue #300)",async()=>{
+  const p=page({
+    "/api/chat/leader":()=>ok([{nativeWorkOrders:[{id:"t2",title:"Native awaiting reply",status:"待答复",active:true}]}]),
+    "/api/tasks":()=>ok([{id:9,title:"Java pending check",status:"待核对",priority:"中"}])
+  });
+  await settle();
+  const click=label=>{
+    const match=p.get("filters").innerHTML.match(new RegExp(`onclick="([^"]*)">${label}</button>`));
+    assert.ok(match,`missing status filter ${label}`);
+    runInContext(match[1],p.sandbox);
+  };
+  for (const label of ["全部","待派发","待接单","执行中","待审核","已完成","待答复","待核对"]) click(label);
+  click("全部");
+  assert.match(p.get("nativeTaskBody").innerHTML,/Native awaiting reply/);
+  assert.match(p.get("taskBody").innerHTML,/Java pending check/);
+  click("待答复");
+  assert.match(p.get("nativeTaskBody").innerHTML,/Native awaiting reply/);
+  assert.doesNotMatch(p.get("taskBody").innerHTML,/Java pending check/);
+  click("待核对");
+  assert.doesNotMatch(p.get("nativeTaskBody").innerHTML,/Native awaiting reply/);
+  assert.match(p.get("taskBody").innerHTML,/Java pending check/);
+  assert.match(p.get("taskBody").innerHTML,/tag t-review">待核对</);
+  click("待审核");
+  assert.doesNotMatch(p.get("nativeTaskBody").innerHTML,/Native awaiting reply/);
+  assert.doesNotMatch(p.get("taskBody").innerHTML,/Java pending check/);
 });

@@ -46,8 +46,8 @@
 const CTX = "${ctx}";
 const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done",
   "已派单": "t-wait", "待答复": "t-wait", "执行受阻": "t-pending", "执行失败": "t-pending",
-  "已停止": "t-pending", "已关闭": "t-pending", "状态待核对": "t-review" };
-const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
+  "已停止": "t-pending", "已关闭": "t-pending", "状态待核对": "t-review", "待核对": "t-review" };
+const STATUSES = ["全部", "待派发", "待接单", "执行中", "待答复", "待核对", "待审核", "已完成"];
 let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0, scrolledToOrder = false;
 let legacyLoad = 0, legacyReady = false, publishing = false, nativeMarkup = "", legacyMarkup = null;
 const nativeWorkNotice = document.getElementById("nativeWorkNotice");
