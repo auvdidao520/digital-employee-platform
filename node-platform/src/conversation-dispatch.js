@@ -178,6 +178,10 @@ export function conversationDispatch(store, approvals) {
       const item=store.workFollowupForSpace(spaceId,source.intent.id,seq);
       if (!item) return "missing";
       if (item.state!=="rejected") return enqueueFollowup(spaceId,source,item);
+      // Only the latest rejected round may reopen; an older one is history
+      // once a newer round exists, whatever that round's outcome was.
+      const [latest]=store.workFollowupsForSpace(spaceId,source.intent.id) ?? [];
+      if (latest?.seq!==seq) return "superseded";
       const reopened=store.reopenWorkFollowup(spaceId,source.intent.id,seq);
       return reopened ? enqueueFollowup(spaceId,source,reopened) : "blocked";
     },
