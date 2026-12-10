@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 
@@ -66,6 +67,21 @@ public class LeaderChatController {
         message.text = required(message.text, "消息");
         if (peer.enabled()) return peer.relay(request, message);
         return ResponseEntity.ok(ApiResult.ok(conversations.chat(user.getId(), message.text, message.requestId)));
+    }
+
+    @PostMapping(value = "/api/chat/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseBody
+    public ResponseEntity<?> upload(HttpServletRequest request, HttpSession session) {
+        work.requireAccess(user(session).getUsername());
+        return peer.relayAttachment(request, null);
+    }
+
+    @GetMapping({"/api/chat/attachments", "/api/chat/attachments/{id}"})
+    @ResponseBody
+    public ResponseEntity<?> attachments(HttpServletRequest request, HttpSession session,
+                                         @PathVariable(name = "id", required = false) String id) {
+        work.requireAccess(user(session).getUsername());
+        return peer.relayAttachment(request, id);
     }
 
     @PostMapping(value = "/api/chat/leader/work-orders", consumes = MediaType.APPLICATION_JSON_VALUE)

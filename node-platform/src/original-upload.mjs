@@ -55,6 +55,7 @@ export function originalUploadStore(db, limits = {}) {
   const perOwner = db.prepare("SELECT count(*) AS files,coalesce(sum(length(content)),0) AS bytes FROM original_uploads WHERE account_id=? AND space_id=?");
   const put = db.prepare("INSERT INTO original_uploads VALUES (?,?,?,?,?)");
   const get = db.prepare("SELECT filename,content FROM original_uploads WHERE id=? AND account_id=? AND space_id=?");
+  const list = db.prepare("SELECT id,filename AS name,length(content) AS size FROM original_uploads WHERE account_id=? AND space_id=? ORDER BY rowid DESC LIMIT ?");
   return {
     save(owner, name, bytes) {
       if (!validOwner(owner) || !safeName(name) || !Buffer.isBuffer(bytes) ||
@@ -69,6 +70,9 @@ export function originalUploadStore(db, limits = {}) {
         put.run(key, owner.accountId, owner.spaceId, name, bytes);
       });
       return { id: key, name, size: bytes.length };
+    },
+    list(owner) {
+      return validOwner(owner) ? list.all(owner.accountId, owner.spaceId, caps.ownerFiles) : [];
     },
     read(owner, key) {
       if (!validOwner(owner) || !fileId.test(key)) return null;
@@ -98,10 +102,10 @@ async function readFile(request, type) {
 
 // Dedicated backend, no login page, no user identity taken from request payload.
 // Caller supplies original Java's real session verifier, and an exact allowed Origin.
-export function createOriginalUploadServer({ store, verifySession, uploadOrigin }) {
+export function createOriginalUploadHandler({ store, verifySession, uploadOrigin }) {
   if (!URL.canParse(uploadOrigin) || new URL(uploadOrigin).origin !== uploadOrigin ||
       !/^https?:/.test(uploadOrigin) || typeof verifySession !== "function") throw new TypeError("Invalid upload settings");
-  return createServer({ headersTimeout: 5000, requestTimeout: 15000 }, async (req, res) => {
+  return async (req, res) => {
     const reply = (status, data) => res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
       ...(status === 413 ? { Connection: "close" } : {})
@@ -111,11 +115,13 @@ export function createOriginalUploadServer({ store, verifySession, uploadOrigin 
     res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
     try {
       const upload = req.method === "POST" && req.url === "/api/attachments";
+      const list = req.method === "GET" && req.url === "/api/attachments";
       const download = req.method === "GET" && /^\/api\/attachments\/([\da-f-]+)$/.exec(req.url);
-      if (!upload && !download) return reply(404, { error: "not-found" });
+      if (!upload && !download && !list) return reply(404, { error: "not-found" });
       if (upload && req.headers.origin !== uploadOrigin) return reply(403, { error: "origin-rejected" });
       const owner = await verifySession(req.headers.cookie);
       if (!validOwner(owner)) return reply(401, { error: "sign-in-required" });
+      if (list) return reply(200, { files: store.list(owner) });
       if (download) {
         const row = store.read(owner, download[1]);
         if (!row) return reply(404, { error: "not-found" });
@@ -144,5 +150,9 @@ export function createOriginalUploadServer({ store, verifySession, uploadOrigin 
         else reply(503, { error: "attachment-service-unavailable" });
       }
     }
-  });
+  };
+}
+
+export function createOriginalUploadServer(options) {
+  return createServer({ headersTimeout: 5000, requestTimeout: 15000 }, createOriginalUploadHandler(options));
 }

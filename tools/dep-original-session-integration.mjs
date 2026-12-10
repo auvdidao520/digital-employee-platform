@@ -6,6 +6,10 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { createOriginalSessionChatHandler } from "../node-platform/src/leader-chat/original-session-chat.mjs";
+import { chatTurnStore } from "../node-platform/src/leader-chat/original-chat-api.mjs";
+import { originalUploadStore } from "../node-platform/src/original-upload.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +20,9 @@ import { passwordRecord } from "../node-platform/src/auth.js";
 import { openStore } from "../node-platform/src/store.js";
 
 const chatBrowserMode = process.argv.length === 5 && process.argv[4] === "--chat-browser";
-if (process.argv.length !== 4 && !chatBrowserMode) {
-  throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR [--chat-browser]");
+const chatAttachmentMode = process.argv.length === 5 && process.argv[4] === "--chat-attachments";
+if (process.argv.length !== 4 && !chatBrowserMode && !chatAttachmentMode) {
+  throw new Error("Usage: node tools/dep-original-session-integration.mjs TOMCAT_HOME WAR [--chat-browser|--chat-attachments]");
 }
 const [tomcat, war] = process.argv.slice(2, 4).map(path => resolve(path));
 const contextPath = "/dep-ident-" + randomBytes(6).toString("hex");
@@ -31,6 +36,10 @@ async function reservePort() {
 }
 
 const port = await reservePort();
+let attachmentPeerPort = 0;
+if (chatAttachmentMode) {
+  do { attachmentPeerPort = await reservePort(); } while (attachmentPeerPort === port);
+}
 const base = await mkdtemp(join(await realpath(tmpdir()), "dep-original-session-real-"));
 const origin = "http://127.0.0.1:" + port + contextPath;
 const endpoint = "/api/internal/original-app/session";
@@ -94,7 +103,8 @@ try {
 vika.enabled=false
 dep.vika.bridge-url=
 dep.vika.bridge-token=
-dep.vika.username=${chatBrowserMode ? "admin" : ""}
+dep.vika.username=${chatBrowserMode || chatAttachmentMode ? "admin" : ""}
+dep.leader.peer-port=${attachmentPeerPort}
 `);
   await cp(war, join(base, "webapps", contextPath.slice(1) + ".war"));
   java = launch(join(tomcat, "bin", "catalina.sh"), ["run"], {
@@ -180,6 +190,11 @@ async function verifyOriginalUpload(javaDb) {
   };
   const verify = createOriginalAppSessionVerifier(config);
   assert.deepEqual(await verify(ownerA + "; unrelated=ignored"), internalA);
+  if (chatAttachmentMode) {
+    assert.equal(await verify(ownerB), null, "The deployed one-leader scope denies the other Java account");
+    await verifyChatAttachmentEntry(config, ownerA, ownerB, join(base,"uploads.sqlite"), new URL(origin).origin);
+    return;
+  }
   assert.deepEqual(await verify(ownerB), internalB);
   assert.equal(await verify(ops), null);
   assert.equal(await verify("dep_node_session_1=" + randomBytes(32).toString("base64url")), null);
@@ -296,4 +311,87 @@ async function verifyOriginalUpload(javaDb) {
   assert.equal(numberOfUploads(), 2);
   console.log("Real Java login → standalone Node entrypoint (isolated): A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
   console.log("Real Java→Node identity: two Java owners, separate private Node ownership, peer secret, no secondary login, ops/unpaired/duplicate rejected, logout and live revocation verified.");
+}
+
+async function verifyChatAttachmentEntry(session, ownerA, ownerB, uploadDb, uploadOrigin) {
+  const chat = new DatabaseSync(":memory:");
+  const route = origin + "/api/chat/attachments";
+  const maximum = 5 * 1024 * 1024;
+  let listener, files, saved;
+  const store = chatTurnStore(chat);
+  const split = cookie => cookie ? { Cookie:cookie } : {};
+  const auth = cookie => ({ ...options, headers:split(cookie), signal:AbortSignal.timeout(10000) });
+  const post = (name, bytes, cookie=ownerA, source=uploadOrigin) => {
+    const form = new FormData();
+    form.append("file", new File([bytes],name));
+    return fetch(route, { ...options, method:"POST", headers:{ ...split(cookie), Origin:source },
+      signal:AbortSignal.timeout(10000), body:form });
+  };
+  async function start() {
+    files = new DatabaseSync(uploadDb);
+    listener = createHttpServer(createOriginalSessionChatHandler({
+      session, tomcatRelay:true, instance:"dep", routePath:"/api/chat/leader",
+      expectedOrigin:uploadOrigin, stateDir:base, nativeDb:join(base,"unused-native.sqlite"),
+      store, uploadStore:originalUploadStore(files),
+    }));
+    await once(listener.listen(attachmentPeerPort,"127.0.0.1"),"listening");
+  }
+  async function stop() {
+    if (listener?.listening) {
+      listener.closeAllConnections();
+      await new Promise(resolve=>listener.close(resolve));
+    }
+    files?.close();
+    files = null;
+  }
+  try {
+    await start();
+    const page = await fetch(origin + "/chat",auth(ownerA));
+    assert.equal(page.status,200);
+    const html = await page.text();
+    assert.match(html,/id="chatAttachmentPick"/);
+    assert.match(html,/id="chatAttachmentInput" type="file" aria-label="上传附件"/);
+    assert.doesNotMatch(html,/attachmentInput\.click\(\)/);
+    const js = html.match(/<script>(?=[^]*const attachmentPath)([^]*?)<\/script>/g)?.at(-1) ?? "";
+    assert.ok(html.includes('"/api/chat/attachments"')&&js.includes("FormData"));
+    assert.equal((await post("bad-origin.bin",Buffer.from([10]),ownerA,"http://127.0.0.1:1")).status,403);
+    assert.equal((await post("oversize.bin",Buffer.alloc(maximum+1))).status,413);
+    assert.notEqual((await post("anonymous.bin",Buffer.from([10]),null)).status,201);
+    const bytes = randomBytes(maximum);
+    const upload = await post("验收附件.bin",bytes);
+    assert.equal(upload.status,201,await upload.clone().text());
+    saved = await upload.json();
+    assert.equal(saved.size,maximum);
+    const listed = await fetch(route,auth(ownerA));
+    assert.equal(listed.status,200);
+    assert.deepEqual((await listed.json()).files,[saved]);
+    const download = async cookie => fetch(route+"/"+saved.id,auth(cookie));
+    async function verifyDownload(){
+      const response = await download(ownerA);
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get("Content-Type").split(";", 1)[0],"application/octet-stream");
+      assert.equal(response.headers.get("X-Content-Type-Options"),"nosniff");
+      assert.match(response.headers.get("Content-Disposition"),/^attachment; filename\*=UTF-8''/);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+    }
+    await verifyDownload();
+    assert.notEqual((await download(ownerB)).status,200);
+    const direct = "http://127.0.0.1:"+attachmentPeerPort+"/api/attachments";
+    assert.equal((await fetch(direct,auth(ownerA))).status,404,"Node requires the private relay");
+    const testOwnerB = { Authorization:"Bearer "+session.token, Cookie:ownerB };
+    assert.equal((await fetch(direct+"/"+saved.id,{headers:testOwnerB})).status,401,"a different original Java account is not enrolled in this leader");
+    const privateList = await fetch(direct,{headers:testOwnerB});
+    assert.equal(privateList.status,401);
+    assert.ok(!Object.hasOwn(await privateList.json(),"files"));
+    const chatResponse = await fetch(origin+"/api/chat/leader",auth(ownerA));
+    assert.equal(chatResponse.status,200);
+    assert.equal(chat.prepare("select count(*) as n from original_chat_turns").get().n,0,"upload must not dispatch or send anything");
+    await stop(); await start(); await verifyDownload();
+    assert.equal((await fetch(origin+"/logout",auth(ownerA))).status,302);
+    assert.notEqual((await download(ownerA)).status,200);
+    console.log("Real Java sign-in and original JSP → same-origin multipart relay: 5 MiB, private listing, byte-exact download, restart persistence, missing private relay, cross-account, logout and no task/message passed.");
+  } finally {
+    await stop();
+    chat.close();
+  }
 }
