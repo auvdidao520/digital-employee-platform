@@ -11,6 +11,7 @@ const MAX_BYTES = 24 * 1024;
 const DEFAULT_REPLY_WAIT_MS = 2 * 60_000;
 const DEFAULT_LATE_POLL_MS = 5 * 60_000;
 const WAIT_NOTICE = '系统提示：暂未收到数字领导的回复，可以继续发送。也可以稍后刷新查看回复。';
+const UNDELIVERED_NOTICE = '系统提示：这条消息尚未送达执行队列，未在等待数字领导回复。可用原请求编号重新发送，正文已保留。';
 const OFFLINE_NOTICE = '系统提示：暂时无法查询数字领导的回复。消息已保留，可继续发送，稍后刷新查看。';
 const ownerOk = o => Number.isSafeInteger(o?.accountId) && o.accountId>0 &&
   Number.isSafeInteger(o?.spaceId) && o.spaceId>0;
@@ -23,6 +24,13 @@ export function chatTurnStore(db) {
     'seq INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER NOT NULL, account_id INTEGER NOT NULL, '+
     'turn_id TEXT NOT NULL, text TEXT NOT NULL, received_at INTEGER NOT NULL, '+
     'UNIQUE (space_id,account_id,turn_id))');
+  // Persist whether the body actually reached the execution queue. Rows from
+  // before this column existed are presumed delivered; new turns start
+  // 'undelivered' and only flip once queueChatTurn confirms.
+  if(!db.prepare("SELECT 1 FROM pragma_table_info('original_chat_turns') WHERE name='delivery'").get()){
+    db.exec("ALTER TABLE original_chat_turns ADD COLUMN delivery TEXT NOT NULL DEFAULT 'queued' "+
+      "CHECK(delivery IN ('undelivered','queued'))");
+  }
   db.exec('CREATE TABLE IF NOT EXISTS original_chat_verified_replies ('+
     'space_id INTEGER NOT NULL, account_id INTEGER NOT NULL, turn_id TEXT NOT NULL, '+
     'event_id TEXT NOT NULL, reply_id TEXT NOT NULL, markdown TEXT NOT NULL, '+
@@ -41,8 +49,9 @@ export function chatTurnStore(db) {
     'WHERE reply_id<>excluded.reply_id OR markdown<>excluded.markdown');
   const forget=db.prepare('DELETE FROM original_chat_verified_replies WHERE space_id=? AND account_id=? AND turn_id=? AND event_id=?');
   const receiptKey=(owner,turn,scope)=>[owner.spaceId,owner.accountId,turn.turnId,scope.eventId];
-  const insert=db.prepare('INSERT OR IGNORE INTO original_chat_turns (space_id,account_id,turn_id,text,received_at) VALUES (?,?,?,?,?)');
-  const select='SELECT t.turn_id AS turnId,t.text,t.received_at AS receivedAt, '+
+  const insert=db.prepare('INSERT OR IGNORE INTO original_chat_turns (space_id,account_id,turn_id,text,received_at,delivery) VALUES (?,?,?,?,?,\'undelivered\')');
+  const markQueued=db.prepare('UPDATE original_chat_turns SET delivery=\'queued\' WHERE space_id=? AND account_id=? AND turn_id=?');
+  const select='SELECT t.turn_id AS turnId,t.text,t.received_at AS receivedAt,t.delivery, '+
     'a.attachment_id AS attachmentId,a.attachment_name AS attachmentName,a.capability FROM original_chat_turns t '+
     'LEFT JOIN original_chat_attachments a USING(space_id,account_id,turn_id) WHERE t.space_id=? AND t.account_id=?';
   const one=db.prepare(select+' AND t.turn_id=?');
@@ -68,6 +77,7 @@ export function chatTurnStore(db) {
       }
     },
     list(owner){return list.all(owner.spaceId,owner.accountId).map(withoutNullAttachment);},
+    markQueued(owner,turn){markQueued.run(owner.spaceId,owner.accountId,turn.turnId);},
     savedReply(owner,turn,scope){return cached.get(...receiptKey(owner,turn,scope))??null;},
     syncVerifiedReplies(owner,turns,scopes,replies){
       for(const [index,turn] of turns.entries()){
@@ -144,7 +154,15 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         const request={...input,receivedAt:now(),...(attachment?{attachmentName:attachment.name}:{})};
         buildChatTurn(binding,request);
         const turn=store.remember(owner,request);
-        await queueChatTurn(stateDir,binding,turn,attachment);
+        try {
+          await queueChatTurn(stateDir,binding,turn,attachment);
+        } catch(error) {
+          // Body stays persisted as undelivered; retrying the same requestId
+          // re-queues the identical turn without duplicating it.
+          console.error('聊天消息未能写入执行队列',error);
+          throw new ClientError(503,'消息已保留但尚未送达执行队列，可用原请求编号重新发送。');
+        }
+        store.markQueued(owner,turn);
         return ok('消息已登记，等待回复。');
       }
       const history=await legacyHistory(owner,req.headers.cookie);
@@ -185,11 +203,16 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         const nativeWorkOrders=orders?.[index]??[];
         const workActive=nativeWorkOrders.some(order=>order.active);
         const timedOut=!reply&&age>=replyWaitMs;
+        // A turn that never reached the queue is not awaiting a reply and
+        // must never age into timed_out. A genuine reply or tracked work
+        // order still wins: it proves delivery happened despite local state.
+        const undelivered=turn.delivery==='undelivered';
         // After dispatch, the tracked work order explains the wait until a genuine reply arrives.
-        const status=reply?'complete':nativeWorkOrders.length?'dispatched':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
-        const notice=status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
+        const status=reply?'complete':nativeWorkOrders.length?'dispatched':undelivered?'undelivered':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
+        const notice=status==='undelivered'?UNDELIVERED_NOTICE:status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
         return {user:turn.text,...(turn.attachmentName?{attachmentName:turn.attachmentName}:{}),assistant:reply?.markdown??notice,status,
-          active:workActive||(!reply&&age<replyWaitMs+latePollMs),
+          ...(status==='undelivered'?{requestId:turn.turnId}:{}),
+          active:workActive||(status!=='undelivered'&&!reply&&age<replyWaitMs+latePollMs),
           assistantMarkdown:reply?.markdown??null,workOrder:null,
           ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{}),
           ...(receiptCacheUnavailable?{receiptCacheUnavailable:true}:{})};
@@ -198,7 +221,7 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
     }catch(e){
       if(!res.headersSent&&!res.destroyed){
         const status=e instanceof ClientError?e.status:503;
-        json(status,{code:status,data:null,msg:status===503?'普通聊天服务暂未就绪':e.message});
+        json(status,{code:status,data:null,msg:e instanceof ClientError?e.message:'普通聊天服务暂未就绪'});
       }
     }
   };
