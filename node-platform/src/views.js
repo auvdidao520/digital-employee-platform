@@ -1,4 +1,4 @@
-import { workFollowupHref } from "./work-followups.js";
+import { workFollowupHref, workFollowupLimit } from "./work-followups.js";
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
 import { terminalObservationLabels, triageFilters, triageHref } from "./task-triage.js";
@@ -475,7 +475,7 @@ export function tasksTriagePage(principal, data, filter) {
 const scheduleRunLabels = {
   triggered:"已触发，等待提交",accepted:"实例已接收",unconfirmed:"接收未确认",
   "target-unavailable":"原实例不可用",rejected:"派工已被拒绝",conflict:"原派工冲突",
-  reported:"已记录结果","owner-accepted":"已人工验收",
+  reported:"已记录结果","owner-accepted":"已人工验收","owner-returned":"已退回，未重新派工",
   "handed-back":"原实例确认退回任务",stopped:"原实例已确认停止",
   "ended-without-result":"原实例已结束，未给出成功报告"
 };
@@ -558,10 +558,12 @@ function followupFields(anchor,back,operation) {
 }
 
 export function workFollowupsPage(principal,data,{anchor,back,detailHref,requestId,instruction="",message}) {
+  const atLimit=Boolean(data?.rows?.[0] && data.rows[0].seq>=workFollowupLimit);
   const parts=!data ? `<p class="${data===null?"error":"empty-state"}">${data===null?"暂时无法加载追问。":"当前工单没有可信的原实例报告，不能续接。"}</p>`
     : `${data.available ? "" : '<p class="list-note">原实例当前不可用，不会改投。</p>'}
       ${data.newWorkBlocked==="paused" ? '<p class="list-note">已暂停向该员工发送新追问，可核对已有追问。</p>' :
         data.newWorkBlocked==="runtime-conflict" ? '<p class="list-note">实例标记与其他绑定冲突，不能发送新追问；已有记录仍可核对。</p>' : ""}
+      ${atLimit ? `<p class="list-note">原工单追问已达 ${workFollowupLimit} 轮上限，不能再发送新追问；已有记录仍可查看。</p>` : ""}
       ${data.rows.length ? `<ol class="conversation-entries">${data.rows.map(item=>`<li><div class="expansion-record">
         <strong>追问 ${item.seq}</strong><p>${followupLabels[item.state]}</p>
         <details class="dispatch-original"><summary>查看本次追问</summary><pre>
@@ -577,7 +579,7 @@ ${escape(item.draft)}</pre></details>` : ""}
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
+      ${data.available && !data.newWorkBlocked && !atLimit && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
@@ -602,6 +604,7 @@ const stopStateText={
   idle:"已核对原实例、原工单和当前轮次。确认后才请求撤回。",
   requested:"已提交请求，原实例尚未确认停止。",
   stopped:"原实例已确认：撤回请求已停止原工单。",
+  "stopped-not-saved":"原实例已确认停止，但平台尚未保存回执。请刷新核对，不必再次发起撤回。",
   "observed-stopped":"原实例已停止；无法归因于此次网页请求。",
   "already-ended":"原工单已结束，没有执行停止；已记录报告保留。",
   "wrong-round":"原工单已进入其他轮次，未执行停止。",
@@ -619,7 +622,7 @@ export function taskStopPage(principal,{anchor,back,state,detailHref}) {
     ${state==="idle" ? `<form method="post" action="/tasks/stop/request" class="dispatch-compose">
       <input type="hidden" name="anchor" value="${escape(anchor)}">${taskBackField(back)}
       <button class="btn" type="submit">确认撤回原工单</button></form>` : ""}
-    ${["requested","unavailable","not-observed"].includes(state) ?
+    ${["requested","unavailable","not-observed","stopped-not-saved"].includes(state) ?
       `<p><a class="conversation-link" href="${escape(stopHref(anchor,back))}">核对撤回状态</a></p>` : ""}
     <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
   </section>`);
