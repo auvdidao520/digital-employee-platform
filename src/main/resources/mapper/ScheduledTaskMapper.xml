@@ -22,13 +22,30 @@
         SELECT COUNT(*) FROM scheduled_task
         WHERE assignee_id = #{employeeId} AND space_id = #{spaceId} AND enabled = 1
     </select>
+    <!-- Issue #371：next_run_at 有两种存储形态——epoch 毫秒整数（新写入）与 UTC
+         日期文本（旧库/种子，口径同 UtcDateTypeHandler）。整数参数与文本列直接比较时
+         SQLite 中整数恒小于文本，文本形态的到期计划永不返回。比较前统一归一化为
+         epoch 毫秒：integer/real 与纯数字文本（可带负号）直接取整数值，UTC 日期文本
+         用 strftime 换算并保留小数秒毫秒，无效文本得 NULL 因而不触发。 -->
+    <sql id="nextRunAtEpochMillis">
+        CASE WHEN typeof(${col}) IN ('integer', 'real')
+             THEN CAST(${col} AS INTEGER)
+             WHEN ${col} GLOB '[0-9]*' AND ${col} NOT GLOB '*[^0-9]*'
+             THEN CAST(${col} AS INTEGER)
+             WHEN ${col} GLOB '-[0-9]*' AND substr(${col}, 2) NOT GLOB '*[^0-9]*'
+             THEN CAST(${col} AS INTEGER)
+             ELSE CAST(strftime('%s', ${col}) AS INTEGER) * 1000
+                  + CAST(substr(strftime('%f', ${col}), 4) AS INTEGER) END
+    </sql>
     <select id="findDue" resultType="ScheduledTask">
         SELECT id, space_id, name, cron_expr, preset, task_title, task_content, required_skill,
                assignee_id, enabled, last_run_at, next_run_at, create_time
         FROM scheduled_task
         <!-- Space 0 and NULL have no confirmed owner; wait for manual attribution. -->
-        WHERE space_id &gt; 0 AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at &lt;= #{now}
-        ORDER BY next_run_at
+        WHERE space_id &gt; 0 AND enabled = 1
+          AND <include refid="nextRunAtEpochMillis"><property name="col" value="next_run_at"/></include>
+              &lt;= CAST(#{now} AS INTEGER)
+        ORDER BY <include refid="nextRunAtEpochMillis"><property name="col" value="next_run_at"/></include>
     </select>
     <insert id="insert" parameterType="ScheduledTask" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO scheduled_task (space_id, name, cron_expr, preset, task_title, task_content, required_skill, assignee_id, enabled, next_run_at)
@@ -49,7 +66,9 @@
     </update>
     <update id="claimDueRun">
         UPDATE scheduled_task SET last_run_at = #{firedAt}, next_run_at = #{nextRunAt}
-        WHERE id = #{id} AND space_id = #{spaceId} AND enabled = 1 AND next_run_at = #{dueAt}
+        WHERE id = #{id} AND space_id = #{spaceId} AND enabled = 1
+          AND <include refid="nextRunAtEpochMillis"><property name="col" value="next_run_at"/></include>
+              = CAST(#{dueAt} AS INTEGER)
     </update>
     <update id="updateRunResult" parameterType="ScheduledTaskRun">
         UPDATE scheduled_task_run SET result = #{result}
