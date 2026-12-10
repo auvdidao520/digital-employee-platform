@@ -9,7 +9,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <link rel="stylesheet" href="${ctx}/assets/style.css">
-<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-dark1">
 <script src="${ctx}/assets/vendor/lucide.min.js"></script>
 <script src="${ctx}/assets/ui.js"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
