@@ -41,6 +41,9 @@
           <summary id="chatAttachmentSummary">已上传附件</summary>
           <ul id="chatAttachmentFiles"></ul>
         </details>
+        <p id="chatAttachmentSelection" hidden><span id="chatAttachmentSelectionName"></span>
+          <button type="button" class="tbtn" id="chatAttachmentRemove">移除</button>
+        </p>
         <p id="chatAttachmentStatus" role="status" aria-live="polite"></p>
       </div>
       <div class="composer-box">
@@ -101,6 +104,16 @@ const attachmentPick = document.getElementById("chatAttachmentPick");
 const attachmentInput = document.getElementById("chatAttachmentInput");
 const attachmentArea = document.getElementById("chatAttachmentArea");
 const attachmentList = document.getElementById("chatAttachmentList");
+const attachmentSelection = document.getElementById("chatAttachmentSelection");
+const attachmentSelectionName = document.getElementById("chatAttachmentSelectionName");
+const attachmentRemove = document.getElementById("chatAttachmentRemove");
+let selectedAttachment = null;
+function selectChatAttachment(file) {
+  selectedAttachment = file;
+  attachmentSelection.hidden = !file;
+  attachmentSelectionName.textContent = file ? "待随消息发送：" + file.name : "";
+}
+attachmentRemove.addEventListener("click", () => selectChatAttachment(null));
 const attachmentStatus = document.getElementById("chatAttachmentStatus");
 const attachmentPath = CTX + "/api/chat/attachments";
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -120,6 +133,20 @@ async function updateAttachmentList() {
     link.href = attachmentPath + "/" + f.id;
     link.textContent = f.name;
     li.append(link);
+    if (/\.txt$/i.test(f.name) && f.name.length <= 120 && f.size > 0 && f.size <= 4096) {
+      const attach = document.createElement("button");
+      attach.type = "button";
+      attach.className = "tbtn";
+      attach.textContent = "附到消息";
+      attach.setAttribute("aria-label", "随消息发送：" + f.name);
+      attach.addEventListener("click", () => {
+        if (!homeMode || pendingLabel) return;
+        selectChatAttachment(f);
+        attachmentList.open = false;
+        composerInput.focus();
+      });
+      li.append(" ", attach);
+    }
     return li;
   });
   document.getElementById("chatAttachmentFiles").replaceChildren(...links);
@@ -388,7 +415,7 @@ async function refreshHomeHistory(followLatest) {
     if (!nativeOrdersUnavailable) visibleNativeOrders = turns.flatMap(turn => turn.nativeWorkOrders || []).reverse();
     let waiting = false;
     const markup = turns.map(turn => {
-      const user = textMessage("me", "我", turn.user);
+      const user = textMessage("me", "我", leaderMessageText(turn.user, turn.attachmentName));
       if (turn.status === "pending") {
         waiting = true;
         return user + waitingMessage();
@@ -649,6 +676,9 @@ function appendBubble(html) {
 function waitingMessage() {
   return msgHtml("bot", "数字领导", '<div class="bubble" role="status" aria-label="正在回复"><span class="typing"><i></i><i></i><i></i></span></div>');
 }
+function leaderMessageText(text, name) {
+  return name ? text + "\n附件：" + name : text;
+}
 async function sendComment() {
   const draft = composerInput.value;
   const text = draft.trim();
@@ -656,26 +686,31 @@ async function sendComment() {
   if (homeMode) {
     const send = document.getElementById("sendBtn");
     if (pendingLabel || send.disabled) return;
-    pendingLabel = "正在登记工单";
+    const attachment = selectedAttachment;
+    const payload = {text, ...(attachment ? {attachmentId:attachment.id} : {})};
+    pendingLabel = "正在发送消息";
     updateLeaderStatus();
     send.disabled = true;
+    attachmentRemove.disabled = true;
     composerInput.value = "";
     renderedHistory = null;
     document.querySelector(".chat-empty")?.remove();
-    appendBubble(textMessage("me", "我", text) + waitingMessage());
+    appendBubble(textMessage("me", "我", leaderMessageText(text, attachment?.name)) + waitingMessage());
     try {
-      const requestId = await requestFor("home",{text});
+      const requestId = await requestFor("home",payload);
       await api("/api/chat/leader", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, requestId })
+        body: JSON.stringify({...payload,requestId})
       });
       clearRequest("home");
+      selectChatAttachment(null);
     } catch (error) {
       toast(error.message);
       restoreComposerDraft("home", draft);
     } finally {
       pendingLabel = "";
       send.disabled = false;
+      attachmentRemove.disabled = false;
       updateLeaderStatus();
       if (homeMode) refreshHomeHistory(true);
     }

@@ -29,7 +29,7 @@ export function createOriginalSessionChatHandler({ session, tomcatRelay = false,
     }
     return response.value.data;
   }
-  const handler = createOriginalChatHandler({ ...chat, verifySession, legacyHistory });
+  const handler = createOriginalChatHandler({ ...chat, verifySession, legacyHistory, attachments:tomcatRelay?uploadStore:undefined });
   const attachments = tomcatRelay && uploadStore && createOriginalUploadHandler({
     store:uploadStore, verifySession, uploadOrigin:chat.expectedOrigin,
   });

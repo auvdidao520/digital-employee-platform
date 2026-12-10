@@ -17,7 +17,7 @@ function immediate(db, operation) {
     throw e;
   }
 }
-const fileId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+export const originalUploadId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const mediaType = /^multipart\/form-data;/i;
 const safeName = name => typeof name === "string" && name.length <= 180 && name.trim() &&
   name.isWellFormed() && !/[\\/\p{Cc}]/u.test(name) && name !== "." && name !== "..";
@@ -75,7 +75,7 @@ export function originalUploadStore(db, limits = {}) {
       return validOwner(owner) ? list.all(owner.accountId, owner.spaceId, caps.ownerFiles) : [];
     },
     read(owner, key) {
-      if (!validOwner(owner) || !fileId.test(key)) return null;
+      if (!validOwner(owner) || !originalUploadId.test(key)) return null;
       return get.get(key, owner.accountId, owner.spaceId) ?? null;
     }
   };

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { buildChatTurn } from './chat-turn.mjs';
+import { attachmentReference, chatAttachmentCapability, ensureTextAttachment } from '../../../tools/dep-connector-poc/text-attachment.mjs';
 
 async function readJson(file) {
   try { return JSON.parse(await fs.readFile(file,'utf8')); }
@@ -25,9 +26,19 @@ async function persisted(root, event) {
 
 // Accept only a canonical turn read by the authenticated platform, and a
 // configured connector data directory. A successful receipt is not a reply.
-export async function queueChatTurn(stateDirectory, binding, turn) {
+export async function queueChatTurn(stateDirectory, binding, turn, attachment) {
   const {scope,event}=buildChatTurn(binding,turn);
   const root=await fs.realpath(stateDirectory);
+  if(Boolean(attachment)!==Boolean(turn.attachmentId))throw new Error('Attachment does not match the saved turn');
+  if(attachment){
+    if(!chatAttachmentCapability.test(turn.capability??'')||turn.attachmentName!==attachment.name){
+      throw new Error('Attachment capability does not match the saved turn');
+    }
+    const {id:sha256,...ref}=attachmentReference(attachment);
+    event.content.attachments=[{...ref,id:turn.capability,sha256}];
+    // Do not expose user bytes in the queue. Publish the verified private file before its event.
+    ensureTextAttachment(root,scope.messageId,attachment);
+  }
   const d=path.join(root,'queue');
   await fs.mkdir(d,{recursive:true,mode:0o700});
   if(await fs.realpath(d)!==d) throw new Error('Connector queue must be a directory inside its state');

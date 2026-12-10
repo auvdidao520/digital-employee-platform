@@ -95,8 +95,8 @@ public class LeaderChatPeer {
                 try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
             }
             int status = connection.getResponseCode();
-            if (status != 200 && status != 400 && status != 401 && status != 403 && status != 409
-                    && status != 413 && status != 415 && status != 503) {
+            if (status != 200 && status != 400 && status != 401 && status != 403 && status != 404 && status != 409
+                    && status != 413 && status != 415 && status != 422 && status != 503) {
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "数字领导暂不可用，请稍后再试。");
             }
             try (InputStream in = status == 200 ? connection.getInputStream() : connection.getErrorStream()) {
