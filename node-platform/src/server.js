@@ -593,7 +593,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       try{state=await dispatch.nativeStop(principal.spaceId,anchor,submit);}
       catch(error){ console.error("核对原工单撤回失败",error);state="unavailable"; }
     }
-    const code=state==="missing"?404:state==="unavailable"?503:submit && state==="requested"?202:200;
+    const code=state==="missing"?404:["unavailable","stopped-not-saved"].includes(state)?503:submit && state==="requested"?202:200;
     return html(response,code,taskStopPage(principal,{anchor,back,state,detailHref:taskDetailHref(anchor,back)}));
   }
 
@@ -642,6 +642,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (["queued","running","result","ended","mismatch"].includes(outcome)) return redirect(response,workFollowupHref(anchor,back));
     const messages={
       missing:[404,"追问不存在或不可访问。"], blocked:[409,"上一条追问尚未确认结果，不能并发再开一轮。"],
+      limit:[409,"原工单追问已达 50 轮上限，不能再发送新追问；已有记录仍可查看。"],
       conflict:[409,"原工单已变更或收到不同的同编号内容，未改投。"],
       "target-unavailable":[409,"原员工实例不可用，未改投其他实例。"],
       "capability-unavailable":[409,"原实例没有启用受约束的续接能力，追问未入队。"],
