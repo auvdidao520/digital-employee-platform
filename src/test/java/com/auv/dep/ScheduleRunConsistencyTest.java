@@ -308,6 +308,78 @@ public class ScheduleRunConsistencyTest {
         assertRejectedRun(plan);
     }
 
+    // Issue #430：指派已成功持久化，只是最终回执 UPDATE 短暂失败时，初始回执
+    // 一直停在「派单结果待核对」。数据库恢复后须能凭原工单的负责人/状态对账
+    // 补写回执，且不重建工单、不再次派单。
+    @Test public void lateReceiptWriteFailureIsReconciledFromPersistedAssignment() {
+        ScheduledTask plan = due("回执写入故障计划", 2, 60_000);
+        db.execute("CREATE TRIGGER refuse_test_receipt BEFORE UPDATE ON scheduled_task_run " +
+                "WHEN NEW.result LIKE '%已指派给员工 #2%' " +
+                "BEGIN SELECT RAISE(ABORT, 'fixture forced receipt failure'); END");
+        try {
+            schedules.runDue();
+        } finally {
+            db.execute("DROP TRIGGER refuse_test_receipt");
+        }
+        assertEquals(1, copies(plan));
+        String stuck = db.queryForObject(
+                "SELECT result FROM scheduled_task_run WHERE schedule_id=?", String.class, plan.getId());
+        assertTrue(stuck, stuck.contains("派单结果待核对"));
+        Integer taskId = db.queryForObject(
+                "SELECT task_id FROM scheduled_task_run WHERE schedule_id=?", Integer.class, plan.getId());
+        Task task = tasks.detail(1, taskId).getTask();
+        assertEquals(Integer.valueOf(2), task.getAssigneeId());
+        assertEquals("待接单", task.getStatus());
+
+        // 刷新历史即按原工单对账补写；再跑调度也不重建、不重派
+        List<ScheduledTaskRun> runs = schedules.runs(1, plan.getId());
+        assertEquals(1, runs.size());
+        assertTrue(runs.get(0).getResult(), runs.get(0).getResult().contains("已指派给员工 #2"));
+        assertFalse(runs.get(0).getResult(), runs.get(0).getResult().contains("待核对"));
+        schedules.runDue();
+        schedules.runDue();
+        assertEquals(1, copies(plan));
+        assertEquals(1, schedules.runs(1, plan.getId()).size());
+        assertEquals(taskId, schedules.runs(1, plan.getId()).get(0).getTaskId());
+    }
+
+    // Issue #430 守卫：工单仍待派发且无负责人时没有「指派已持久化」的证据，
+    // 待核对回执不得被补写成已指派；而已补记的回执若工单后来被明确拒绝
+    // 退回待派发（#395），须纠正为被拒绝，不能长期误报已指派。
+    @Test public void pendingReceiptWithoutPersistedAssignmentIsNotReconciledAsAssigned() {
+        ScheduledTask plan = new ScheduledTask();
+        plan.setName("对账守卫计划");
+        plan.setPreset("HOURLY");
+        plan.setTaskTitle("对账守卫计划：任务");
+        plan.setTaskContent("真实临时库测试");
+        plan = schedules.create(1, plan);
+        Task task = new Task();
+        task.setTitle("对账守卫工单");
+        task.setContent("尚未派单");
+        task.setPriority("中");
+        Task created = tasks.create(task, 1);
+        assertEquals("待派发", created.getStatus());
+        assertNull(created.getAssigneeId());
+
+        ScheduledTaskRun pending = new ScheduledTaskRun();
+        pending.setSpaceId(1);
+        pending.setScheduleId(plan.getId());
+        pending.setTaskId(created.getId());
+        pending.setResult("已生成任务 #" + created.getId() + "，派单结果待核对");
+        mapper.insertRun(pending);
+        List<ScheduledTaskRun> runs = schedules.runs(1, plan.getId());
+        assertEquals(1, runs.size());
+        assertTrue(runs.get(0).getResult(), runs.get(0).getResult().contains("派单结果待核对"));
+        assertFalse(runs.get(0).getResult(), runs.get(0).getResult().contains("已指派"));
+
+        db.update("UPDATE scheduled_task_run SET result=? WHERE id=?",
+                "已生成任务 #" + created.getId() + "，已指派给员工 #2（回执补记）", pending.getId());
+        runs = schedules.runs(1, plan.getId());
+        assertTrue(runs.get(0).getResult(), runs.get(0).getResult().contains("派单被拒绝"));
+        assertTrue(runs.get(0).getResult(), runs.get(0).getResult().contains("已退回待派发"));
+        assertFalse(runs.get(0).getResult(), runs.get(0).getResult().contains("已指派给员工"));
+    }
+
     @Test public void unknownVikaOutcomeIsNotReportedAsRejected() throws Exception {
         installGateway(new VikaClient() {
             @Override public boolean health() { return true; }

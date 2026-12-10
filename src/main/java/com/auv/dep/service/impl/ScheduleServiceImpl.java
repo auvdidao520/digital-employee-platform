@@ -221,11 +221,31 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (requireInSpace(spaceId, scheduleId) == null) {
             return java.util.Collections.emptyList();
         }
+        reconcileRunReceipts();
         return scheduleMapper.findRuns(scheduleId);
+    }
+
+    /**
+     * 迟到回执对账（Issue #430）：指派已持久化而最终回执写入短暂失败时，
+     * 初始回执会一直停在「派单结果待核对」。刷新历史与每轮调度前凭原工单
+     * 的负责人/状态补写（证据口径见 ScheduledTaskMapper.xml），不重建工单、
+     * 不再次派单。对账本身失败只留日志，下一轮调度或刷新历史时重试，
+     * 不得拖垮历史查询与到期调度。
+     */
+    private void reconcileRunReceipts() {
+        try {
+            int reconciled = scheduleMapper.reconcileRunReceipts();
+            if (reconciled > 0) {
+                log.info("定时任务迟到回执对账补写 {} 条", reconciled);
+            }
+        } catch (RuntimeException e) {
+            log.warn("定时任务迟到回执对账失败，将在下轮调度或刷新历史时重试", e);
+        }
     }
 
     @Override
     public int runDue() {
+        reconcileRunReceipts();
         Date now = new Date();
         int fired = 0;
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
