@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,41 +9,25 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>规则配置 · 数字员工平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<dep:workspaceAssets contextPath="${ctx}" />
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
 <aside class="sidebar">
   <div class="logo"><h1>数字员工平台</h1></div>
-  <nav class="nav">
-    <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
-    <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="${ctx}/rules" class="active"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-  </nav>
+  <dep:workspaceNav contextPath="${ctx}" activePath="/rules" variant="workspace" />
   
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>规则配置</h2></div>
-  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
+</div>
   <div class="grid2">
     <div class="panel rv"><h3>五维权重</h3><div id="sliders"></div>
       
       <button class="btn" id="saveBtn" type="button"><i data-lucide="save"></i>保存规则</button>
       <p id="saveTip" style="font-size:12.5px;color:var(--accent);margin-top:10px"></p></div>
-    <div class="panel rv"><h3>评分公式（QLExpress 表达式）</h3>
-      <textarea class="formula" id="inFormula" spellcheck="false"></textarea>
-      </div>
   </div>
-  <div class="panel rv"><h3>按当前权重重算的排行榜（预览）</h3>
+  <div class="panel rv"><h3>排行榜</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>综合分</th><th>较已保存规则变化</th></tr></thead>
     <tbody id="rankBody"></tbody></table></div>
 </main>
@@ -74,12 +59,11 @@ Promise.all([
 ]).then(([ruleRes, rankRes]) => {
   rule = ruleRes.data; ranking = rankRes.data;
   Object.keys(FIELDS).forEach(k => w[k] = rule[FIELDS[k]]);
-  inFormula.value = rule.formula;
   ranking.forEach(e => base[e.employeeId] = totalScore(e, w));
   renderSliders(); render(); reveal(document);
 });
 saveBtn.onclick = () => {
-  const body = { formula: inFormula.value };
+  const body = {};
   Object.keys(FIELDS).forEach(k => body[FIELDS[k]] = w[k]);
   fetch(CTX + "/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body) }).then(r => r.json()).then(res => {
