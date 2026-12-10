@@ -38,14 +38,23 @@
 </main>
 <script>
 const CTX = "${ctx}";
-fetch(CTX + "/api/ops/spaces").then(r => r.json()).then(res => {
-  spaceBody.innerHTML = res.data.map(s =>
-    `<tr><td>\${esc(s.ownerName ?? "—")}</td><td>\${esc(s.ownerUsername)}</td><td>\${esc(s.employeeCount)}</td>` +
-    `<td>\${esc(s.taskCount)}</td><td>\${esc(s.lastActiveTime ?? "—")}</td>` +
-    `<td><span class="tag \${esc(s.accountStatus === "启用" ? "t-done" : "t-pending")}">\${esc(s.accountStatus)}</span></td></tr>`).join("")
-    || '<tr><td colspan="6">暂无空间</td></tr>';
-  reveal(document);
-});
+// 读取失败须与空列表区分：显示错误与重试，不得停留在加载骨架（Issue #294）
+function load() {
+  spaceBody.innerHTML = '<tr><td colspan="6"><div class="skel skel-line"></div><div class="skel skel-line w80"></div></td></tr>';
+  fetch(CTX + "/api/ops/spaces").then(r => r.json()).then(res => {
+    if (!Array.isArray(res.data)) throw new Error("bad response");
+    spaceBody.innerHTML = res.data.map(s =>
+      `<tr><td>\${esc(s.ownerName ?? "—")}</td><td>\${esc(s.ownerUsername)}</td><td>\${esc(s.employeeCount)}</td>` +
+      `<td>\${esc(s.taskCount)}</td><td>\${esc(s.lastActiveTime ?? "—")}</td>` +
+      `<td><span class="tag \${esc(s.accountStatus === "启用" ? "t-done" : "t-pending")}">\${esc(s.accountStatus)}</span></td></tr>`).join("")
+      || '<tr><td colspan="6">暂无空间</td></tr>';
+    reveal(document);
+  }).catch(() => {
+    spaceBody.innerHTML = '<tr><td colspan="6">空间列表读取失败 <button class="tbtn" onclick="load()">重试</button></td></tr>';
+    reveal(document);
+  });
+}
+load();
 </script>
 </body>
 </html>
