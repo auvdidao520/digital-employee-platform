@@ -186,3 +186,39 @@ test("publish with empty deadline still sends null (Issue #419)",async()=>{
   const post=p.requests.find(([url,method])=>url==="/api/tasks"&&method==="POST");
   assert.equal(JSON.parse(post[2]).deadline,null);
 });
+
+test("retry after a lost publish receipt reuses the submission id (Issue #429)",async()=>{
+  let attempts=0;
+  const p=page({"/api/tasks":init=>{
+    if(init.method!=="POST") return ok([]);
+    return ++attempts===1 ? Promise.reject(Error("offline")) : ok({id:8});
+  }});
+  await settle();
+  await p.form.onsubmit({preventDefault(){}}); await settle();
+  assert.match(p.messages.join("\n"),/发布未确认/);
+  // 表单原样保留：直接重试必须带同一提交编号，服务端据此取回已创建工单
+  await p.form.onsubmit({preventDefault(){}}); await settle();
+  const posts=p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="POST")
+    .map(([, ,body])=>JSON.parse(body));
+  assert.equal(posts.length,2);
+  assert.match(posts[0].requestId,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(posts[1].requestId,posts[0].requestId);
+  // 已确认后同内容再发布是新建另一张，必须换新编号
+  p.sandbox.pTitle.value="A new task"; p.sandbox.pContent.value="hello";
+  await p.form.onsubmit({preventDefault(){}}); await settle();
+  const third=JSON.parse(p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="POST")[2][2]);
+  assert.notEqual(third.requestId,posts[0].requestId);
+});
+
+test("editing the form after an unconfirmed publish starts a new submission id (Issue #429)",async()=>{
+  const p=page({"/api/tasks":init=>init.method==="POST"
+    ? Promise.reject(Error("offline")) : ok([])});
+  await settle();
+  await p.form.onsubmit({preventDefault(){}}); await settle();
+  p.sandbox.pTitle.value="A changed task";
+  await p.form.onsubmit({preventDefault(){}}); await settle();
+  const posts=p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="POST")
+    .map(([, ,body])=>JSON.parse(body));
+  assert.equal(posts.length,2);
+  assert.notEqual(posts[1].requestId,posts[0].requestId);
+});
