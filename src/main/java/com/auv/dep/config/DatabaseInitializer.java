@@ -80,6 +80,9 @@ public class DatabaseInitializer implements InitializingBean {
                     + " AND platform_task_id IN (SELECT id FROM task WHERE status<>'已完成')");
         }
         ensureSpaceIsolation(freshDatabase);
+        // 回填按 task_step.space_id = task.space_id 对齐，须等空间隔离迁移补列并归属后再跑，
+        // 否则无 space_id 的旧库在此直接报 no such column（SpaceMigrationTest 形态）。
+        ensureSubmitTimeColumn();
         ensureAssignmentHistory();
         ensurePasswordHashes();
     }
@@ -566,7 +569,6 @@ public class DatabaseInitializer implements InitializingBean {
     private void ensureColumns() throws Exception {
         ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
         ensureColumn("task", "vika_session_id", "VARCHAR(100)");
-        ensureSubmitTimeColumn();
         ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
         // 绩效归档身份盖戳列（Issue #51）：员工归档时把姓名/岗位盖进绩效记录，历史不随员工行消失
         ensureColumn("performance_record", "employee_name", "VARCHAR(50)");
