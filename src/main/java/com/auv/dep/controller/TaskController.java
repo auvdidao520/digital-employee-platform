@@ -114,7 +114,13 @@ public class TaskController {
         }
         try {
             if (detail.getTask().getNativeStage() != null) return ApiResult.fail("原生工单不使用旧网关同步");
-            return ApiResult.ok(vikaSyncService.syncTask(id));
+            // Issue #282：同步实际失败必须返回业务失败，不能只在 data 文字里说明；
+            // 已回收/仍在等待返回结构化结果（data.state + data.message），调用方不靠解析字符串区分三态
+            VikaSyncService.SyncResult result = vikaSyncService.syncTask(id);
+            if (result.getState() == VikaSyncService.SyncState.FAILED) {
+                return ApiResult.fail(result.getMessage());
+            }
+            return ApiResult.ok(result);
         } catch (com.auv.dep.common.TaskInputException | com.auv.dep.common.TaskStateException e) {
             return ApiResult.fail(e.getMessage());
         }

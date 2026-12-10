@@ -125,8 +125,11 @@ public class OpsServiceImpl implements OpsService {
 
     @Override
     public List<Map<String, Object>> accounts(String keyword, String status) {
+        // 关键词按字面匹配：转义 LIKE 通配符，与知识库查询同一口径（Issue #292）
+        String literalKeyword = keyword == null ? null : keyword
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_");
         List<Map<String, Object>> accounts = new ArrayList<>();
-        for (SysUser u : sysUserMapper.searchAccounts(keyword, status)) {
+        for (SysUser u : sysUserMapper.searchAccounts(literalKeyword, status)) {
             accounts.add(accountView(u));
         }
         return accounts;
@@ -161,6 +164,12 @@ public class OpsServiceImpl implements OpsService {
             return false;
         }
         String status = enabled ? SysUser.STATUS_ENABLED : SysUser.STATUS_DISABLED;
+        if (status.equals(target.getStatus())) {
+            // 已是目标状态（重试）：保留请求审计但标明未变更，也不重复递增 pwd_version（Issue #293）
+            audit(operator, enabled ? "启用账号" : "停用账号",
+                    target.getUsername(), "已是「" + status + "」状态，未变更");
+            return true;
+        }
         boolean ok = sysUserMapper.updateStatus(accountId, status) > 0;
         if (ok) {
             audit(operator, enabled ? "启用账号" : "停用账号",

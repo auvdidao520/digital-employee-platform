@@ -157,18 +157,28 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
       let orders, workOrdersUnavailable=false;
       try { orders=readNativeWorkOrders(nativeDb,built); }
       catch { workOrdersUnavailable=true; }
-      let replies, unavailable=false;
+      let replies, unavailable=false, receiptCacheUnavailable=false;
+      // The cache is only a copy for later outages. Its write failure must not
+      // hide replies verified from the native store in this very read, but it
+      // stays diagnosable via the log and a per-turn flag.
+      const syncCache=(verified)=>{
+        try { store.syncVerifiedReplies(owner,turns,scopes,verified); }
+        catch(error) {
+          receiptCacheUnavailable=true;
+          console.error('聊天回执缓存写入失败，本次已核验回复仍按原端结果返回',error);
+        }
+      };
       try {
         replies=readVikaChatReplies(nativeDb,scopes);
       } catch(error) {
         if(!(error instanceof NativeReplyUnavailable)){
           // A later outage must not restore an answer from an invalid source.
-          store.syncVerifiedReplies(owner,turns,scopes,null);
+          syncCache(null);
           throw error;
         }
         unavailable=true;
       }
-      if(!unavailable)store.syncVerifiedReplies(owner,turns,scopes,replies);
+      if(!unavailable)syncCache(replies);
       const ordinary=turns.map((turn,index)=>{
         const reply=unavailable?store.savedReply(owner,turn,scopes[index]):replies[index];
         const age=readAt-turn.receivedAt;
@@ -181,7 +191,8 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         return {user:turn.text,...(turn.attachmentName?{attachmentName:turn.attachmentName}:{}),assistant:reply?.markdown??notice,status,
           active:workActive||(!reply&&age<replyWaitMs+latePollMs),
           assistantMarkdown:reply?.markdown??null,workOrder:null,
-          ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{})};
+          ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{}),
+          ...(receiptCacheUnavailable?{receiptCacheUnavailable:true}:{})};
       });
       return ok([...history,...ordinary]);
     }catch(e){

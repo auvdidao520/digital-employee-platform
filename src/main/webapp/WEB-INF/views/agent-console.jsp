@@ -133,7 +133,7 @@ function testRun() {
       const d = res.data;
       box.innerHTML = `<div class="test-out"><b>平台内模拟执行</b>（未调用真实模型、未下发 Vika、未产生任务）\n\n\${esc(d.output)}\n\n—— 本次实际引用 ——\n工具：\${esc((d.tools || []).join("、") || "无")}\n记忆上下文：\${esc(d.historyContext)}</div>`;
       icons(box);
-    });
+    }).catch(() => { box.innerHTML = ""; alert("测试运行请求失败，请检查网络后重试"); });
 }
 load();
 </script>

@@ -51,7 +51,7 @@ export function conversationHistoryStore(db, transaction) {
   const selector = db.prepare(`
     SELECT k.anchor,i.title,i.created_at AS createdAt,m.name AS employee,
       a.intent_id IS NOT NULL AS accepted, r.intent_id IS NOT NULL AS hasReport,
-      c.archived_at AS archivedAt,v.decision
+      c.archived_at AS archivedAt,v.decision,o.state AS terminalState
     FROM dispatch_intents i
     JOIN dispatch_public_anchors k ON k.intent_id=i.id
     JOIN team_members m ON m.id=i.member_id AND m.space_id=i.space_id
@@ -60,6 +60,7 @@ export function conversationHistoryStore(db, transaction) {
     LEFT JOIN dispatch_results r ON r.intent_id=i.id
     LEFT JOIN task_owner_reviews v ON v.intent_id=r.intent_id
     LEFT JOIN conversation_archives c ON c.intent_id=i.id
+    LEFT JOIN dispatch_terminal_observations o ON o.intent_id=a.intent_id
     WHERE i.space_id=? AND (a.intent_id IS NOT NULL OR d.intent_id IS NOT NULL)
       AND (c.intent_id IS NOT NULL)=?
       AND (? IS NULL OR i.member_id=?)
