@@ -9,6 +9,7 @@ import { ownerPrincipalReader } from './owner-principal.js';
 import { chatTurnStore, LEADER_CHAT_PATH } from './leader-chat/original-chat-api.mjs';
 import { createOriginalChatEntry } from './leader-chat/original-chat-entry.mjs';
 import { createOriginalSessionChatHandler } from './leader-chat/original-session-chat.mjs';
+import { originalUploadStore } from './original-upload.mjs';
 
 const ports = values => values.every(x => Number.isInteger(x) && x >= 1024 && x <= 65535) &&
   new Set(values).size === values.length;
@@ -44,7 +45,7 @@ function close(server) {
 
 export async function startOriginalLeaderChat(config) {
   const { entryPort, javaPort, enginePort, publicOrigin, contextPath,
-    ownerDb, chatDb, runtimeData, pairs, token, tomcatRelay=false }=config??{};
+    ownerDb, chatDb, uploadDb, runtimeData, pairs, token, tomcatRelay=false }=config??{};
   if (!ports([entryPort,javaPort,enginePort]) ||
       typeof tomcatRelay!=='boolean' ||
       (tomcatRelay ? !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(publicOrigin) : publicOrigin !== 'http://127.0.0.1:'+entryPort) ||
@@ -60,10 +61,14 @@ export async function startOriginalLeaderChat(config) {
   if (sameFile(ownerFile,chatFile)||sameFile(ownerFile,nativeFile)||sameFile(chatFile,nativeFile))
     throw new Error('Owner, chat and native Vika storage must be separate');
 
-  let owner, chat, entry;
+  const uploadFile=uploadDb===undefined ? null : checked(uploadDb,'private-file',true);
+  if (uploadDb!==undefined && (!tomcatRelay || [ownerDb,chatDb,nativeDb].includes(uploadDb) ||
+      [ownerFile,chatFile,nativeFile].some(f=>sameFile(f,uploadFile)))) throw new Error('Invalid attachment store');
+
+  let owner, chat, files, entry;
   async function teardown() {
     await close(entry);
-    chat?.close(); owner?.close();
+    files?.close(); chat?.close(); owner?.close();
   }
 
   try {
@@ -80,7 +85,9 @@ export async function startOriginalLeaderChat(config) {
     };
     if (!await health()) throw new Error('The dedicated Vika dep connector is not ready');
     chat=new DatabaseSync(chatDb);
+    if (uploadDb!==undefined) files=new DatabaseSync(uploadDb);
     const handler=createOriginalSessionChatHandler({
+      uploadStore:files ? originalUploadStore(files) : undefined,
       tomcatRelay,
       session:{javaPort,contextPath,token,pairs,readCurrentOwner},
       routePath:tomcatRelay?LEADER_CHAT_PATH:contextPath+LEADER_CHAT_PATH,expectedOrigin:publicOrigin,instance:'dep',stateDir,nativeDb,store:chatTurnStore(chat),ready:health,

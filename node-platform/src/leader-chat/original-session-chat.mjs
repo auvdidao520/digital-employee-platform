@@ -2,11 +2,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { requestLoopbackJson } from '../loopback-json.js';
 import { createOriginalAppSessionVerifier, legacyCookie } from '../original-app-session.mjs';
 import { createOriginalChatHandler, ClientError, LEADER_CHAT_PATH } from './original-chat-api.mjs';
+import { createOriginalUploadHandler } from '../original-upload.mjs';
 
 const JAVA_HISTORY = LEADER_CHAT_PATH;
 const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
 
-export function createOriginalSessionChatHandler({ session, tomcatRelay = false, ...chat }) {
+export function createOriginalSessionChatHandler({ session, tomcatRelay = false, uploadStore, ...chat }) {
   const verifySession = createOriginalAppSessionVerifier(session);
   const { javaPort, contextPath = '', token } = session;
   const target = tomcatRelay ? '/api/internal/original-app/leader-history' : JAVA_HISTORY;
@@ -29,6 +30,9 @@ export function createOriginalSessionChatHandler({ session, tomcatRelay = false,
     return response.value.data;
   }
   const handler = createOriginalChatHandler({ ...chat, verifySession, legacyHistory });
+  const attachments = tomcatRelay && uploadStore && createOriginalUploadHandler({
+    store:uploadStore, verifySession, uploadOrigin:chat.expectedOrigin,
+  });
   if (!tomcatRelay) return handler;
   return (req, res) => {
     const headers = req.headersDistinct?.authorization ?? [];
@@ -42,6 +46,9 @@ export function createOriginalSessionChatHandler({ session, tomcatRelay = false,
     }
     const origin = req.headersDistinct?.['x-dep-original-origin'] ?? [];
     req.headers.origin = origin.length === 1 ? origin[0] : undefined;
+    if (attachments && (req.url === '/api/attachments' || /^\/api\/attachments\/[\da-f-]+$/.test(req.url))) {
+      return attachments(req,res);
+    }
     return handler(req, res);
   };
 }

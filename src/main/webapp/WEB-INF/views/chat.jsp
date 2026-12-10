@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <dep:workspaceAssets contextPath="${ctx}" />
-<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-dark1">
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-dark-attachments">
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
@@ -36,7 +36,18 @@
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">
+      <div id="chatAttachmentArea" class="chat-attachments" hidden>
+        <details id="chatAttachmentList" hidden>
+          <summary id="chatAttachmentSummary">已上传附件</summary>
+          <ul id="chatAttachmentFiles"></ul>
+        </details>
+        <p id="chatAttachmentStatus" role="status" aria-live="polite"></p>
+      </div>
       <div class="composer-box">
+        <label id="chatAttachmentPick" class="panel-toggle chat-attachment-pick" title="上传附件" hidden>
+          <i data-lucide="plus" aria-hidden="true"></i>
+          <input id="chatAttachmentInput" type="file" aria-label="上传附件">
+        </label>
         <textarea id="composerInput" rows="1" maxlength="4000" placeholder="把任务交给数字领导…" aria-label="给数字领导发消息"></textarea>
         <button class="send-btn" id="sendBtn" title="发送" aria-label="发送"><i data-lucide="arrow-up" aria-hidden="true"></i></button>
       </div>
@@ -84,6 +95,74 @@ const composerInput = document.getElementById("composerInput");
 const composerDrafts = new Map();
 const submittingComments = new Set();
 let composerScope = "home";
+
+
+const attachmentPick = document.getElementById("chatAttachmentPick");
+const attachmentInput = document.getElementById("chatAttachmentInput");
+const attachmentArea = document.getElementById("chatAttachmentArea");
+const attachmentList = document.getElementById("chatAttachmentList");
+const attachmentStatus = document.getElementById("chatAttachmentStatus");
+const attachmentPath = CTX + "/api/chat/attachments";
+const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+let attachmentAvailable = false, attachmentUploading = false;
+function syncAttachmentControls() {
+  attachmentArea.hidden = attachmentPick.hidden = !homeMode || !attachmentAvailable;
+  attachmentInput.disabled = attachmentUploading || !homeMode || !attachmentAvailable;
+}
+async function updateAttachmentList() {
+  const r = await fetch(attachmentPath, {cache:"no-store"});
+  if (!r.ok) return;
+  const data = await r.json();
+  if (!Array.isArray(data.files)) return;
+  const files = data.files.filter(f => attachmentId.test(f.id) && typeof f.name === "string");
+  const links = files.map(f => {
+    const li = document.createElement("li"), link = document.createElement("a");
+    link.href = attachmentPath + "/" + f.id;
+    link.textContent = f.name;
+    li.append(link);
+    return li;
+  });
+  document.getElementById("chatAttachmentFiles").replaceChildren(...links);
+  document.getElementById("chatAttachmentSummary").textContent = "已上传附件（" + files.length + "）";
+  attachmentList.hidden = files.length === 0;
+  attachmentAvailable = true;
+  syncAttachmentControls();
+}
+attachmentInput.addEventListener("change", async () => {
+  const file = attachmentInput.files[0];
+  attachmentInput.value = "";
+  if (!file || attachmentUploading || !homeMode) return;
+  if (!file.size || file.size > 5 * 1024 * 1024) {
+    attachmentStatus.textContent = "请选择非空文件，每个最多 5 MiB。";
+    return;
+  }
+  attachmentUploading = true;
+  syncAttachmentControls();
+  attachmentStatus.textContent = "正在上传…";
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const r = await fetch(attachmentPath, {method:"POST",body:form,cache:"no-store"});
+    const saved = await r.json();
+    if (!r.ok || !attachmentId.test(saved.id)) {
+      const errors = {
+        401:"登录已过期，请刷新后重新登录。", 403:"当前账号或来源无权上传。",
+        413:"文件超过 5 MiB。", 507:"附件存储已满。", 400:"无法上传此文件，请检查文件名。",
+      };
+      attachmentStatus.textContent = errors[r.status] || saved.msg || "上传未确认，请先检查已上传的附件再重试。";
+      return;
+    }
+    attachmentStatus.textContent = "已保存，未发送给数字领导。";
+    await updateAttachmentList();
+    attachmentList.open = true;
+  } catch {
+    attachmentStatus.textContent = "上传状态未确认，请先检查已上传的附件再重试。";
+    updateAttachmentList().catch(() => {});
+  } finally {
+    attachmentUploading = false;
+    syncAttachmentControls();
+  }
+});
 
 function changeComposerScope(scope) {
   if (scope === composerScope) return;
@@ -280,6 +359,8 @@ async function loadSessions(selectId) {
 function showHome() {
   changeComposerScope("home");
   homeMode = true; currentId = null; currentTask = null;
+  syncAttachmentControls();
+  updateAttachmentList().catch(() => {});
   document.getElementById("chatBack").hidden = true;
   document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
   document.getElementById("headTitle").textContent = "数字领导";
@@ -446,6 +527,7 @@ function msgHtml(kind, meta, inner) {
 async function openTask(id) {
   changeComposerScope(id);
   homeMode = false;
+  syncAttachmentControls();
   document.getElementById("chatBack").hidden = false;
   clearTimeout(historyTimer);
   historyRequest++;

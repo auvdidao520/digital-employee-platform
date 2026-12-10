@@ -52,6 +52,7 @@ jobs:
           mkdir "$tmp/test-state"
           ln -s "$tmp/test-state" "$tmp/test-state-link"
           TMPDIR="$tmp/test-state-link" node tools/dep-original-session-integration.mjs "$tmp/apache-tomcat-9.0.111" target/digital-employee-platform.war
+          TMPDIR="$tmp/test-state-link" node tools/dep-original-session-integration.mjs "$tmp/apache-tomcat-9.0.111" target/digital-employee-platform.war --chat-attachments
           test -z "$(find "$tmp/test-state" -mindepth 1 -maxdepth 1 -print -quit)"
           NODE_PATH="$RUNNER_TEMP/dep-chat-browser/node_modules" TMPDIR="$tmp/test-state-link" node tools/dep-original-session-integration.mjs "$tmp/apache-tomcat-9.0.111" target/digital-employee-platform.war --chat-browser
           test -z "$(find "$tmp/test-state" -mindepth 1 -maxdepth 1 -print -quit)"

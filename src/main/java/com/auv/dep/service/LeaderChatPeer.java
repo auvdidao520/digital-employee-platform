@@ -27,12 +27,15 @@ import java.util.Enumeration;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Co-located, opt-in relay for ordinary leader chat only. Not a general proxy. */
+/** Co-located, opt-in relay for fixed leader chat and attachment paths. */
 @Service
 public class LeaderChatPeer {
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final Pattern SESSION = Pattern.compile("[A-Za-z0-9_.-]{16,128}");
     private static final int MAX_REPLY = 8 * 1024 * 1024;
+    private static final int MAX_FILE = 5 * 1024 * 1024;
+    private static final int MAX_UPLOAD = MAX_FILE + 4096;
+    private static final Pattern FILE_ID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final int port;
     private final String token;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -75,26 +78,15 @@ public class LeaderChatPeer {
     }
 
     public ResponseEntity<?> relay(HttpServletRequest request, Object payload) {
-        String session = request.getRequestedSessionId();
-        if (!request.isRequestedSessionIdFromCookie() || !request.isRequestedSessionIdValid()
-                || session == null || !SESSION.matcher(session).matches()) {
-            return error(HttpStatus.UNAUTHORIZED, "请重新登录。");
-        }
+        String session = checkedSession(request);
+        if (session == null) return error(HttpStatus.UNAUTHORIZED, "请重新登录。");
         if (!enabled() || token == null || !TOKEN.matcher(token).matches()) {
             return error(HttpStatus.SERVICE_UNAVAILABLE, "数字领导暂不可用，请稍后再试。");
         }
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/api/chat/leader").openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(1500);
-            connection.setReadTimeout(8500);
-            connection.setRequestMethod(payload == null ? "GET" : "POST");
-            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection = openPeer(session, request, "/api/chat/leader", payload == null ? "GET" : "POST");
             connection.setRequestProperty("Accept", MediaType.APPLICATION_JSON_VALUE);
-            connection.setRequestProperty("Cookie", "JSESSIONID=" + session);
-            String origin = request.getHeader("Origin");
-            if (origin != null) connection.setRequestProperty("X-Dep-Original-Origin", origin);
             if (payload != null) {
                 byte[] bytes = mapper.writeValueAsBytes(payload);
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -112,14 +104,10 @@ public class LeaderChatPeer {
                         || !connection.getContentType().startsWith("application/json")) {
                     return error(HttpStatus.SERVICE_UNAVAILABLE, "数字领导暂不可用，请稍后再试。");
                 }
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                for (int n; (n = in.read(buf)) != -1;) {
-                    if (out.size() + n > MAX_REPLY) return error(HttpStatus.SERVICE_UNAVAILABLE, "回复过大，暂无法显示。");
-                    out.write(buf, 0, n);
-                }
+                byte[] bytes = bounded(in, MAX_REPLY);
+                if (bytes == null) return error(HttpStatus.SERVICE_UNAVAILABLE, "回复过大，暂无法显示。");
                 return ResponseEntity.status(status).cacheControl(CacheControl.noStore())
-                        .contentType(MediaType.APPLICATION_JSON).body(mapper.readTree(out.toByteArray()));
+                        .contentType(MediaType.APPLICATION_JSON).body(mapper.readTree(bytes));
             }
         } catch (IOException | RuntimeException ex) {
             // A transport failure is never a retry, a legacy enqueue, or a confirmed reply.
@@ -127,6 +115,102 @@ public class LeaderChatPeer {
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    public ResponseEntity<?> relayAttachment(HttpServletRequest request, String id) {
+        String session = checkedSession(request);
+        if (session == null) return error(HttpStatus.UNAUTHORIZED, "请重新登录。");
+        if (!enabled() || token == null || !TOKEN.matcher(token).matches()) {
+            return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+        }
+        if (id != null && !FILE_ID.matcher(id).matches()) return error(HttpStatus.NOT_FOUND, "附件不存在。");
+        boolean upload = "POST".equals(request.getMethod());
+        if (upload && request.getContentLengthLong() > MAX_UPLOAD) {
+            return error(HttpStatus.PAYLOAD_TOO_LARGE, "每个附件最多 5 MiB。");
+        }
+        HttpURLConnection connection = null;
+        try {
+            byte[] body = null;
+            String type = request.getContentType();
+            if (upload) {
+                if (type == null || type.length() > 256 || !type.regionMatches(true, 0, "multipart/form-data;", 0, 20)) {
+                    return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请选择文件上传。");
+                }
+                try (InputStream input = request.getInputStream()) { body = bounded(input, MAX_UPLOAD); }
+                if (body == null) return error(HttpStatus.PAYLOAD_TOO_LARGE, "每个附件最多 5 MiB。");
+            }
+            connection = openPeer(session, request, "/api/attachments" + (id == null ? "" : "/" + id), upload ? "POST" : "GET");
+            if (upload) {
+                connection.setRequestProperty("Content-Type", type);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(body.length);
+                try (OutputStream output = connection.getOutputStream()) { output.write(body); }
+            }
+            int status = connection.getResponseCode();
+            boolean file = !upload && id != null && status == 200;
+            String responseType = connection.getContentType();
+            if (responseType == null || (file ? !MediaType.APPLICATION_OCTET_STREAM_VALUE.equals(responseType)
+                    : !responseType.startsWith(MediaType.APPLICATION_JSON_VALUE))) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+            }
+            if (status != 200 && status != 201 && status != 400 && status != 401 && status != 403
+                    && status != 404 && status != 413 && status != 415 && status != 503 && status != 507) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+            }
+            try (InputStream input = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
+                byte[] bytes = input == null ? null : bounded(input, file ? MAX_FILE : 256 * 1024);
+                if (bytes == null) return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+                ResponseEntity.BodyBuilder response = ResponseEntity.status(status)
+                        .cacheControl(CacheControl.noStore())
+                        .header("X-Content-Type-Options", "nosniff")
+                        .header("Content-Security-Policy", "default-src 'none'; sandbox");
+                if (file) {
+                    String disposition = connection.getHeaderField("Content-Disposition");
+                    if (disposition == null || !disposition.startsWith("attachment; filename*=UTF-8''")) {
+                        return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+                    }
+                    return response.contentType(MediaType.APPLICATION_OCTET_STREAM)
+                            .header("Content-Disposition", disposition).body(bytes);
+                }
+                return response.contentType(MediaType.APPLICATION_JSON).body(bytes);
+            }
+        } catch (IOException | RuntimeException ex) {
+            return error(HttpStatus.SERVICE_UNAVAILABLE, "附件服务暂不可用。");
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static byte[] bounded(InputStream in, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        for (int n; (n = in.read(buffer)) != -1;) {
+            if (out.size() + n > limit) return null;
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static String checkedSession(HttpServletRequest request) {
+        String session = request.getRequestedSessionId();
+        return session != null && request.isRequestedSessionIdFromCookie() && request.isRequestedSessionIdValid()
+                && SESSION.matcher(session).matches() ? session : null;
+    }
+
+    private HttpURLConnection openPeer(String session, HttpServletRequest request, String path, String method) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(1500);
+        connection.setReadTimeout(8500);
+        connection.setRequestMethod(method);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Cookie", "JSESSIONID=" + session);
+        Enumeration<String> origins = request.getHeaders("Origin");
+        if (origins != null && origins.hasMoreElements()) {
+            String origin = origins.nextElement();
+            if (!origins.hasMoreElements()) connection.setRequestProperty("X-Dep-Original-Origin", origin);
+        }
+        return connection;
     }
 
     private static ResponseEntity<ApiResult> error(HttpStatus status, String message) {
