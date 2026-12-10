@@ -98,17 +98,28 @@ function load() {
     icons(app); animateBars(app); reveal(document);
   });
 }
+// 整数配置须整串解析：parseInt 只取前缀，会把 1e2 截成 1、2.9 截成 2 并保存成功（#431）。
+// 合法数字（含科学计数法）完整求值；空值、非整数、带尾巴的字符串一律 NaN，保存前拦截。
+function parseIntField(id) {
+  const raw = document.getElementById(id).value.trim();
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(raw)) return NaN;
+  const n = Number(raw);
+  return Number.isInteger(n) ? n : NaN;
+}
 function readConfig() {
   const tools = [...document.querySelectorAll(".tool-check:checked")].map(x => x.value).join(",");
   return { systemPrompt: document.getElementById("cPrompt").value,
     tools: tools, memoryEnabled: document.getElementById("cMemory").checked,
     temperature: parseFloat(document.getElementById("cTemp").value),
-    maxTokens: parseInt(document.getElementById("cTokens").value, 10),
-    concurrencyLimit: parseInt(document.getElementById("cConc").value, 10),
-    dailyTaskLimit: parseInt(document.getElementById("cDaily").value, 10) };
+    maxTokens: parseIntField("cTokens"),
+    concurrencyLimit: parseIntField("cConc"),
+    dailyTaskLimit: parseIntField("cDaily") };
 }
 function saveConfig() {
   const body = readConfig();
+  const invalid = [["maxTokens", "max tokens"], ["concurrencyLimit", "并发上限"],
+    ["dailyTaskLimit", "每日任务上限"]].find(([k]) => !Number.isInteger(body[k]));
+  if (invalid) { alert(invalid[1] + "须填写整数，请检查后重新保存"); return; }
   const submitted = JSON.stringify(body);
   fetch(CTX + "/api/agents/" + EMP_ID + "/config", { method: "PUT",
     headers: { "Content-Type": "application/json" }, body: submitted })
