@@ -51,7 +51,10 @@ function load() {
     if (!m || !Array.isArray(m.jobRuns)) throw new Error("bad response");
     mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
     mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
-    runBody.innerHTML = m.jobRuns.map(j =>
+    // 执行记录不可用与「暂无记录」是两回事，指标照常展示（Issue #345）
+    runBody.innerHTML = m.jobRunsAvailable === false
+      ? '<tr><td colspan="4">执行记录不可用（数据库异常）</td></tr>'
+      : m.jobRuns.map(j =>
       `<tr><td>\${esc(j.jobName)}</td><td><span class="tag \${esc(j.result === "成功" ? "t-done" : "t-wait")}">\${esc(j.result)}</span></td>` +
       `<td>\${esc(j.summary ?? "—")}</td><td>\${esc(j.runTime ?? "—")}</td></tr>`).join("")
       || '<tr><td colspan="4">暂无执行记录</td></tr>';
