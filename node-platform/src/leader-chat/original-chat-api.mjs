@@ -8,6 +8,8 @@ import { NativeReplyUnavailable, readVikaChatReplies } from './chat-reply-native
 
 export const LEADER_CHAT_PATH = '/api/chat/leader';
 const MAX_BYTES = 24 * 1024;
+const LEGACY_WINDOW_BYTES = 2 * 1024 * 1024;
+const LEGACY_HISTORY_NOTICE = '旧工单记录较多或暂时无法加载，聊天中仅显示最近一部分；更早记录仍保留，可在工单列表查看。';
 const DEFAULT_REPLY_WAIT_MS = 2 * 60_000;
 const DEFAULT_LATE_POLL_MS = 5 * 60_000;
 const WAIT_NOTICE = '系统提示：暂未收到数字领导的回复，可以继续发送。也可以稍后刷新查看回复。';
@@ -116,9 +118,37 @@ async function parseTurn(req) {
 // Work orders are kept on the existing Java routes and are never queued here.
 // verifySession is the existing original Java / Node account pairing verifier.
 // legacyHistory remains on the Java server and uses the same Java session.
-export function createOriginalChatHandler({verifySession,legacyHistory,expectedOrigin,instance,stateDir,nativeDb,store,attachments,
+function legacyWindow(history) {
+  const selected=[];
+  let bytes=0, omitted=false;
+  for(let index=history.length-1;index>=0;index--){
+    let turn=history[index];
+    let size=Buffer.byteLength(JSON.stringify(turn)??'');
+    if(size>LEGACY_WINDOW_BYTES && turn && typeof turn==='object'){
+      turn={...turn};
+      for(const field of ['user','assistant','assistantMarkdown']){
+        if(typeof turn[field]==='string'&&turn[field].length>32768){
+          turn[field]=turn[field].slice(0,32768)+'\n\n（内容过长，聊天中仅显示开头；原记录未删除。）';
+          omitted=true;
+        }
+      }
+      size=Buffer.byteLength(JSON.stringify(turn));
+    }
+    if(selected.length&&bytes+size>LEGACY_WINDOW_BYTES){omitted=true;break;}
+    if(size>LEGACY_WINDOW_BYTES){omitted=true;continue;}
+    selected.push(turn);bytes+=size;
+  }
+  selected.reverse();
+  if(omitted||selected.length<history.length){
+    selected.unshift({user:'系统提示',assistant:LEGACY_HISTORY_NOTICE,status:'complete',active:false,
+      assistantMarkdown:LEGACY_HISTORY_NOTICE,workOrder:null});
+  }
+  return selected;
+}
+export function createOriginalChatHandler({verifySession,legacyHistory,verifyLegacyAccess,expectedOrigin,instance,stateDir,nativeDb,store,attachments,
   routePath=LEADER_CHAT_PATH,ready=async()=>true,now=Date.now,replyWaitMs=DEFAULT_REPLY_WAIT_MS,latePollMs=DEFAULT_LATE_POLL_MS}) {
   if(typeof verifySession!=='function'||typeof legacyHistory!=='function'||
+     (verifyLegacyAccess!==undefined&&typeof verifyLegacyAccess!=='function')||
      !URL.canParse(expectedOrigin)||new URL(expectedOrigin).origin!==expectedOrigin||
      !/^https?:/.test(expectedOrigin)||!store||typeof now!=='function'||typeof ready!=='function'||
      !Number.isSafeInteger(replyWaitMs)||replyWaitMs<=0||!Number.isSafeInteger(latePollMs)||latePollMs<0||
@@ -137,7 +167,8 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
       const binding=bind(instance,owner);
       if(req.method==='POST'){
         const input=await parseTurn(req);
-        if(!Array.isArray(await legacyHistory(owner,req.headers.cookie)))throw new Error("Legacy leader access unavailable");
+        const access=await (verifyLegacyAccess??legacyHistory)(owner,req.headers.cookie);
+        if(access!==true&&!Array.isArray(access))throw new Error("Legacy leader access unavailable");
         if(!await ready())throw new ClientError(503,'Vika is offline; no message was accepted.');
         if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
         let attachment;
@@ -165,8 +196,23 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         store.markQueued(owner,turn);
         return ok('消息已登记，等待回复。');
       }
-      const history=await legacyHistory(owner,req.headers.cookie);
-      if(!Array.isArray(history))throw new Error('Legacy history unavailable');
+      let history, legacyUnavailable=false;
+      try {
+        history=await legacyHistory(owner,req.headers.cookie);
+        if(!Array.isArray(history))throw new Error('Legacy history unavailable');
+      } catch(error) {
+        if(error instanceof ClientError&&[401,403].includes(error.status))throw error;
+        if(!verifyLegacyAccess)throw error;
+        // Entitlement is checked separately from the potentially large
+        // history body, so an oversized/failed legacy read can degrade
+        // without hiding ordinary turns or their verified replies.
+        const access=await verifyLegacyAccess(owner,req.headers.cookie);
+        if(access!==true&&!Array.isArray(access))throw error;
+        history=[];legacyUnavailable=true;
+      }
+      history=legacyWindow(history);
+      if(legacyUnavailable)history.unshift({user:'系统提示',assistant:LEGACY_HISTORY_NOTICE,
+        status:'complete',active:false,assistantMarkdown:LEGACY_HISTORY_NOTICE,workOrder:null});
       if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
       const readAt=now();
       const turns=store.list(owner);
