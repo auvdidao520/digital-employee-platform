@@ -74,6 +74,40 @@
         UPDATE scheduled_task_run SET result = #{result}
         WHERE id = #{id} AND space_id = #{spaceId} AND schedule_id = #{scheduleId}
     </update>
+    <!-- Issue #430：最终回执写入短暂失败时初始回执停在「派单结果待核对」。
+         只凭原工单已持久化的证据对账：同空间工单已有负责人且已离开待派发，
+         才补写已指派；无此证据不动。补记过的回执若工单后来被明确拒绝退回
+         待派发且负责人为空（#395），纠正为被拒绝，避免对账抢在派单完成前
+         补写后长期误报。只改回执文本，不重建工单、不再次派单。 -->
+    <sql id="runTaskAssigned">
+        EXISTS (SELECT 1 FROM task t
+                WHERE t.id = scheduled_task_run.task_id
+                  AND t.space_id = scheduled_task_run.space_id
+                  AND t.assignee_id IS NOT NULL AND t.status &lt;&gt; '待派发')
+    </sql>
+    <sql id="runTaskReturned">
+        EXISTS (SELECT 1 FROM task t
+                WHERE t.id = scheduled_task_run.task_id
+                  AND t.space_id = scheduled_task_run.space_id
+                  AND t.assignee_id IS NULL AND t.status = '待派发')
+    </sql>
+    <update id="reconcileRunReceipts">
+        UPDATE scheduled_task_run
+        SET result = CASE WHEN <include refid="runTaskAssigned"/>
+            THEN '已生成任务 #' || task_id || '，已指派给员工 #'
+                 || (SELECT t.assignee_id FROM task t
+                     WHERE t.id = scheduled_task_run.task_id
+                       AND t.space_id = scheduled_task_run.space_id)
+                 || '（回执补记）'
+            ELSE '已生成任务 #' || task_id || '，派单被拒绝，工单已退回待派发（回执补记）'
+            END
+        WHERE task_id IS NOT NULL AND (
+            (result = '已生成任务 #' || task_id || '，派单结果待核对'
+             AND <include refid="runTaskAssigned"/>)
+            OR (result LIKE '已生成任务 #' || task_id || '，已指派给员工 #%（回执补记）'
+             AND <include refid="runTaskReturned"/>)
+        )
+    </update>
     <insert id="insertRun" parameterType="ScheduledTaskRun" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO scheduled_task_run (space_id, schedule_id, task_id, result)
         VALUES (#{spaceId}, #{scheduleId}, #{taskId}, #{result})

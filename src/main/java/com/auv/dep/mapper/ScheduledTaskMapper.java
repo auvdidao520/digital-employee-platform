@@ -24,5 +24,7 @@ public interface ScheduledTaskMapper {
                     @Param("firedAt") Date firedAt, @Param("nextRunAt") Date nextRunAt);
     int insertRun(ScheduledTaskRun run);
     int updateRunResult(ScheduledTaskRun run);
+    /** Issue #430：凭原工单已持久化的负责人/状态对账补写迟到回执，返回补写行数 */
+    int reconcileRunReceipts();
     List<ScheduledTaskRun> findRuns(Integer scheduleId);
 }

@@ -29,7 +29,26 @@ public class ChatHistoryPresentationTest {
                 false, 42, "待审核", HEADING);
         assertEquals("**结果**", turn.assistantMarkdown);
         assertEquals("待审核", turn.workOrder.status);
+        assertEquals("成果已核对，等待业务审核。", turn.workOrder.note);
         assertFalse(turn.active);
+    }
+
+    /** Issue #455：审核通过后卡片说明须与当前状态一致，不得仍提示等待审核；原报告不变。 */
+    @Test public void approvedOrderNoteNoLongerSaysWaitingForReview() {
+        String saved = HEADING + CONFIRMED + "**结果**";
+        ChatHistoryService.Turn turn = ChatHistoryService.present("提问", saved, "complete",
+                false, 42, "已完成", HEADING);
+        assertEquals("已完成", turn.workOrder.status);
+        assertEquals("成果已核对，业务审核已通过。", turn.workOrder.note);
+        assertEquals("**结果**", turn.assistantMarkdown);
+        assertEquals(saved, turn.assistant);
+
+        ChatHistoryService.Turn nativeDone = ChatHistoryService.present("提问",
+                HEADING + NATIVE + "**结果**", "complete", false, 42, "已完成", HEADING);
+        assertEquals("成果已核对，业务审核已通过。", nativeDone.workOrder.note);
+        ChatHistoryService.Turn nativePending = ChatHistoryService.present("提问",
+                HEADING + NATIVE + "**结果**", "complete", true, 42, "待核对", HEADING);
+        assertEquals("已收到 Vika 回报，工单送达仍待核对。", nativePending.workOrder.note);
     }
 
     @Test public void statusOnlyDoesNotInventAReply() {

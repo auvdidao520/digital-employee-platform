@@ -131,7 +131,9 @@ export function dailyScheduleStore(db, transaction) {
     "bridge_port AS port,bridge_binding AS expectedBinding,minute_of_day AS minuteOfDay,zone,instruction,next_due AS nextDue,paused";
   const ownPlan = db.prepare("SELECT "+planRow+" FROM daily_schedules WHERE space_id=? AND id=?");
   const plans = db.prepare(`
-    SELECT s.id,s.member_id AS memberId,s.minute_of_day AS minuteOfDay,s.zone,s.instruction,
+    SELECT s.id,s.member_id AS memberId,s.generation,s.binding_key AS bindingKey,
+      s.bridge_port AS port,s.bridge_binding AS expectedBinding,
+      s.minute_of_day AS minuteOfDay,s.zone,s.instruction,
       s.next_due AS nextDue,s.paused,m.name AS employee
     FROM daily_schedules s JOIN team_members m ON m.id=s.member_id AND m.space_id=s.space_id
     WHERE s.space_id=? ORDER BY s.id DESC
@@ -194,8 +196,10 @@ export function dailyScheduleStore(db, transaction) {
     dailyScheduleForSpace: (spaceId,id) => {
       const plan=ownPlan.get(spaceId,id);
       if (!plan) return null;
-      const { memberId,minuteOfDay,zone,instruction,paused,nextDue }=plan;
-      return { id,memberId,minuteOfDay,zone,instruction,paused,nextDue };
+      const { memberId,generation,bindingKey,port,expectedBinding,
+        minuteOfDay,zone,instruction,paused,nextDue }=plan;
+      return { id,memberId,generation,bindingKey,port,expectedBinding,
+        minuteOfDay,zone,instruction,paused,nextDue };
     },
     saveDailySchedule(spaceId, id, input, approval, now) {
       const fields = scheduleFields(input);

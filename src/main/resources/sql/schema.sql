@@ -90,8 +90,12 @@ CREATE TABLE IF NOT EXISTS task (
     score          DECIMAL(5,1),
     reject_count   INT DEFAULT 0,
     transfer_count INT DEFAULT 0,
-    vika_session_id VARCHAR(100)
+    vika_session_id VARCHAR(100),
+    request_key TEXT
 );
+-- 发布幂等（Issue #429）：request_key = 创建人:提交编号，同一次发布回执丢失后
+-- 重试命中唯一索引取回原工单；不带编号的建单（定时/内部）为 NULL，互不冲突。
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_request ON task(request_key);
 
 -- 子任务
 CREATE TABLE IF NOT EXISTS sub_task (

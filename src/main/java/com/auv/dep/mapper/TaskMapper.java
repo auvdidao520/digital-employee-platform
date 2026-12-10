@@ -13,6 +13,8 @@ public interface TaskMapper {
                         @Param("status") String status,
                         @Param("employeeId") Integer employeeId);
     Task findById(Integer id);
+    /** 按发布提交编号键取回已创建工单（Issue #429 回执丢失重试重放），限本空间 */
+    Task findByRequest(@Param("spaceId") Integer spaceId, @Param("requestKey") String requestKey);
     int insert(Task task);
     int update(Task task);
     int startNextAttempt(@Param("expected") Task expected, @Param("newAssigneeId") Integer newAssigneeId);
