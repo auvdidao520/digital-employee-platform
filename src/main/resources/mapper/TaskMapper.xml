@@ -57,16 +57,40 @@
         WHERE id = #{taskId} AND space_id = #{spaceId} AND status = '待派发'
           AND NOT EXISTS (SELECT 1 FROM native_vika_order WHERE platform_task_id = #{taskId})
     </update>
+    <sql id="sameVikaAttempt">
+        id = #{expected.id} AND space_id = #{expected.spaceId}
+        AND assignee_id IS #{expected.assigneeId}
+        AND COALESCE(reject_count, 0) = COALESCE(#{expected.rejectCount}, 0)
+        AND COALESCE(transfer_count, 0) = COALESCE(#{expected.transferCount}, 0)
+        AND NOT EXISTS (SELECT 1 FROM native_vika_order WHERE platform_task_id = #{expected.id})
+    </sql>
+    <update id="startNextAttempt">
+        UPDATE task SET vika_session_id = NULL, deliverable = NULL,
+        <choose>
+            <when test="newAssigneeId != null">
+                status = '待接单', assignee_id = #{newAssigneeId},
+                transfer_count = COALESCE(transfer_count, 0) + 1
+            </when>
+            <otherwise>
+                status = '执行中', reject_count = COALESCE(reject_count, 0) + 1
+            </otherwise>
+        </choose>
+        WHERE <include refid="sameVikaAttempt"/>
+          AND status = #{expected.status} AND vika_session_id IS #{expected.vikaSessionId}
+    </update>
+    <update id="bindVikaAttempt">
+        UPDATE task SET vika_session_id = #{sessionId}, status = '执行中'
+        WHERE <include refid="sameVikaAttempt"/>
+          AND status IN ('待接单', '执行中')
+          AND (vika_session_id IS NULL OR vika_session_id = '')
+    </update>
     <update id="finishVikaResult">
         UPDATE task
         SET status = '待审核',
             deliverable = CASE WHEN deliverable IS NULL OR deliverable = '' THEN #{deliverable} ELSE deliverable END
-        WHERE id = #{expected.id} AND space_id = #{expected.spaceId}
-          AND vika_session_id = #{expected.vikaSessionId} AND assignee_id IS #{expected.assigneeId}
-          AND COALESCE(reject_count, 0) = COALESCE(#{expected.rejectCount}, 0)
-          AND COALESCE(transfer_count, 0) = COALESCE(#{expected.transferCount}, 0)
+        WHERE <include refid="sameVikaAttempt"/>
+          AND vika_session_id = #{expected.vikaSessionId}
           AND status IN ('待接单', '执行中')
-          AND NOT EXISTS (SELECT 1 FROM native_vika_order WHERE platform_task_id = #{expected.id})
     </update>
     <select id="countAll" resultType="int">SELECT COUNT(*) FROM task</select>
     <select id="countInSpace" resultType="int">

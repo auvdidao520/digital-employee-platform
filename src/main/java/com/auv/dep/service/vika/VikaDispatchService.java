@@ -1,5 +1,7 @@
 package com.auv.dep.service.vika;
 
+import com.auv.dep.entity.Task;
+
 /**
  * Vika 下发服务（Issue #14）：Router 派单完成后，若得单员工绑定了 Vika 实例，
  * 把任务经 VikingBot Gateway 的 Chat API 真实下发执行，并回收结果。
@@ -14,4 +16,7 @@ public interface VikaDispatchService {
      * 未回收的回合由 VikaSyncService 定时/手动同步对账。
      */
     void tryDispatch(Integer taskId);
+
+    /** 下发指定的已提交执行轮次，不能替换更新一轮。 */
+    void tryDispatchAttempt(Task expected);
 }
