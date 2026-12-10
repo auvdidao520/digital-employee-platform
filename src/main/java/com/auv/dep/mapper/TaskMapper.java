@@ -34,7 +34,7 @@ public interface TaskMapper {
                                                @Param("limit") int limit);
     /** 已下发 Vika 但未回收完成的任务（Issue #14 定时同步用） */
     List<Task> findVikaPending();
-    /** 近 N 天按日任务量（运营总览趋势用，Issue #30；行含 day、cnt） */
+    /** 近 N 天按日任务量（运营总览趋势用，Issue #30；行含 day、cnt；分桶与窗口统一北京时间，Issue #342） */
     List<Map<String, Object>> countGroupByDay(@Param("days") int days);
     /** 某空间任务最晚创建时间（运营空间「最近活跃」用，Issue #64 按真实归属计算） */
     String maxCreateTimeInSpace(@Param("spaceId") Integer spaceId);

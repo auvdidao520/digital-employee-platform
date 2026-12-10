@@ -19,8 +19,9 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,22 +78,22 @@ public class OpsServiceImpl implements OpsService {
         return data;
     }
 
+    /** 趋势日期轴与 TaskMapper.countGroupByDay 的分桶/窗口同一口径：北京时间（Issue #342），不随 JVM 默认时区漂移。 */
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+
     private List<Map<String, Object>> last7DaysTrend() {
         Map<String, Integer> grouped = new LinkedHashMap<>();
         for (Map<String, Object> row : taskMapper.countGroupByDay(7)) {
             grouped.put(String.valueOf(row.get("day")), Integer.valueOf(String.valueOf(row.get("cnt"))));
         }
         List<Map<String, Object>> trend = new ArrayList<>();
-        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd");
-        Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.DAY_OF_MONTH, -6);
+        LocalDate start = LocalDate.now(BEIJING).minusDays(6);
         for (int i = 0; i < 7; i++) {
-            String day = fmt.format(cal.getTime());
+            String day = start.plusDays(i).toString();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("date", day);
             item.put("count", grouped.getOrDefault(day, 0));
             trend.add(item);
-            cal.add(Calendar.DAY_OF_MONTH, 1);
         }
         return trend;
     }

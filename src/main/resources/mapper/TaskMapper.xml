@@ -126,11 +126,24 @@
         WHERE t.assignee_id = #{employeeId} AND e.id IS NOT NULL AND t.status = '已完成'
         ORDER BY t.finish_time DESC, t.id DESC LIMIT #{limit}
     </select>
-    <!-- 运营聚合（Issue #30）：只出数量与时间，不出任务内容 -->
+    <!-- create_time 的 UTC 时刻文本（Issue #342）：存储有 UTC 文本与 epoch 毫秒整数
+         两种形态（见 UtcDateTypeHandler），先统一还原为 UTC datetime 再分桶；
+         数字文本（无日期分隔符）按毫秒处理。 -->
+    <sql id="createTimeUtc">
+        CASE WHEN CAST(create_time AS TEXT) NOT LIKE '%-%'
+             THEN datetime(CAST(create_time AS INTEGER) / 1000.0, 'unixepoch')
+             ELSE datetime(create_time) END
+    </sql>
+    <!-- 运营聚合（Issue #30/#342）：只出数量与时间，不出任务内容。
+         分桶与起止窗口统一北京时间（UTC+8），不用 localtime/JVM 时区：
+         北京时间 00:30 的工单（UTC 前一日 16:30）必须进当天柱。 -->
     <select id="countGroupByDay" resultType="map">
-        SELECT date(create_time) AS day, COUNT(*) AS cnt FROM task
-        WHERE create_time &gt;= date('now', 'localtime', '-' || (#{days} - 1) || ' days')
-        GROUP BY date(create_time) ORDER BY day
+        SELECT date(<include refid="createTimeUtc"/>, '+8 hours') AS day, COUNT(*) AS cnt FROM task
+        WHERE <include refid="createTimeUtc"/> &gt;=
+              datetime('now', '+8 hours', 'start of day', '-' || (#{days} - 1) || ' days', '-8 hours')
+          AND <include refid="createTimeUtc"/> &lt;
+              datetime('now', '+8 hours', 'start of day', '+1 day', '-8 hours')
+        GROUP BY day ORDER BY day
     </select>
     <select id="maxCreateTimeInSpace" resultType="string">
         SELECT MAX(create_time) FROM task WHERE space_id = #{spaceId}
