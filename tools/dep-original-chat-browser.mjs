@@ -297,7 +297,7 @@ export async function verifyOriginalChat(origin, javaDb) {
     await tasksPage.route(tasksUrl, blockTasks);
     try {
       await tasksPage.goto(origin + "/chat");
-      await tasksPage.locator(".chat-welcome").waitFor({state:"visible"});
+      await tasksPage.locator(".markdown-reply").filter({hasText:"已收到测试回复"}).waitFor({state:"visible"});
       await tasksPage.getByText("原有工单暂不可读取", {exact:true}).waitFor({state:"visible"});
       assert.equal(await tasksPage.locator("#composerInput").isEnabled(), true);
     } finally {
