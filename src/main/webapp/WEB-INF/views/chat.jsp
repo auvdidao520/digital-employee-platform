@@ -93,6 +93,7 @@ let historyRequest = 0;
 let historyTimer;
 let renderedHistory = null;
 let visibleNativeOrders = [], nativeOrdersUnavailable = false, legacyOrders = [];
+let legacyOrdersUnavailable = false, ticketRequest = 0;
 const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
 const composerInput = document.getElementById("composerInput");
 const composerDrafts = new Map();
@@ -117,16 +118,28 @@ attachmentRemove.addEventListener("click", () => selectChatAttachment(null));
 const attachmentStatus = document.getElementById("chatAttachmentStatus");
 const attachmentPath = CTX + "/api/chat/attachments";
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-let attachmentAvailable = false, attachmentUploading = false;
+let attachmentAvailable = false, attachmentUploading = false, attachmentListRequest = 0;
 function syncAttachmentControls() {
   attachmentArea.hidden = attachmentPick.hidden = !homeMode || !attachmentAvailable;
   attachmentInput.disabled = attachmentUploading || !homeMode || !attachmentAvailable;
 }
 async function updateAttachmentList() {
+  const request = ++attachmentListRequest;
   const r = await fetch(attachmentPath, {cache:"no-store"});
-  if (!r.ok) return;
+  if (request !== attachmentListRequest) return false;
+  if (r.status === 401 || r.status === 403 ||
+      (r.redirected && new URL(r.url).pathname.endsWith("/login"))) {
+    attachmentAvailable = false;
+    attachmentList.hidden = true;
+    document.getElementById("chatAttachmentFiles").replaceChildren();
+    document.getElementById("chatAttachmentSummary").textContent = "已上传附件";
+    selectChatAttachment(null);
+    syncAttachmentControls();
+    return false;
+  }
+  if (!r.ok) return false;
   const data = await r.json();
-  if (!Array.isArray(data.files)) return;
+  if (request !== attachmentListRequest || !Array.isArray(data.files)) return false;
   const files = data.files.filter(f => attachmentId.test(f.id) && typeof f.name === "string");
   const links = files.map(f => {
     const li = document.createElement("li"), link = document.createElement("a");
@@ -154,6 +167,7 @@ async function updateAttachmentList() {
   attachmentList.hidden = files.length === 0;
   attachmentAvailable = true;
   syncAttachmentControls();
+  return true;
 }
 attachmentInput.addEventListener("change", async () => {
   const file = attachmentInput.files[0];
@@ -180,8 +194,11 @@ attachmentInput.addEventListener("change", async () => {
       return;
     }
     attachmentStatus.textContent = "已保存，未发送给数字领导。";
-    await updateAttachmentList();
-    attachmentList.open = true;
+    if (await updateAttachmentList().catch(() => false)) {
+      attachmentList.open = true;
+    } else {
+      attachmentStatus.textContent = "已保存，未发送给数字领导。附件列表暂未更新，请勿重复上传。";
+    }
   } catch {
     attachmentStatus.textContent = "上传状态未确认，请先检查已上传的附件再重试。";
     updateAttachmentList().catch(() => {});
@@ -349,7 +366,17 @@ async function api(path, opts) {
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
 async function refreshTickets() {
-  legacyOrders = await api("/api/tasks");
+  const request = ++ticketRequest;
+  try {
+    const rows = await api("/api/tasks");
+    if (!Array.isArray(rows)) throw Error("原有工单数据格式无效");
+    if (request !== ticketRequest) return;
+    legacyOrders = rows;
+    legacyOrdersUnavailable = false;
+  } catch {
+    if (request !== ticketRequest) return;
+    legacyOrdersUnavailable = true;
+  }
   renderTickets();
 }
 function renderTickets() {
@@ -361,7 +388,8 @@ function renderTickets() {
     return key ? '<a class="sess-item" data-native-order="' + key + '" href="' + CTX + '/chat#' + key + '">' +
       '<span class="t">' + esc(t.title) + '</span><span class="m">' + badge(t.status) + '</span></a>' : '';
   }).join("");
-  const notice = nativeOrdersUnavailable ? '<div class="empty">数字领导工单暂不可读取</div>' : "";
+  const notice = (nativeOrdersUnavailable ? '<div class="empty" role="status">数字领导工单暂不可读取</div>' : "") +
+    (legacyOrdersUnavailable ? '<div class="empty" role="status">原有工单暂不可读取</div>' : "");
   const legacy = list.map(t =>
     '<button type="button" class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '">' +
     '<span class="t">' + esc(t.title) + '</span>' +
@@ -376,7 +404,7 @@ function renderTickets() {
 }
 
 async function loadSessions(selectId) {
-  await refreshTickets();
+  refreshTickets().catch(() => {});
   if (selectId) return openTask(selectId);
   const q = new URLSearchParams(location.search).get("task");
   if (q) return openTask(Number(q));
@@ -695,7 +723,8 @@ async function sendComment() {
     composerInput.value = "";
     renderedHistory = null;
     document.querySelector(".chat-empty")?.remove();
-    appendBubble(textMessage("me", "我", leaderMessageText(text, attachment?.name)) + waitingMessage());
+    const optimistic = [appendBubble(textMessage("me", "我", leaderMessageText(text, attachment?.name))),
+      appendBubble(waitingMessage())];
     try {
       const requestId = await requestFor("home",payload);
       await api("/api/chat/leader", {
@@ -705,6 +734,7 @@ async function sendComment() {
       clearRequest("home");
       selectChatAttachment(null);
     } catch (error) {
+      optimistic.forEach(bubble => bubble?.remove());
       toast(error.message);
       restoreComposerDraft("home", draft);
     } finally {

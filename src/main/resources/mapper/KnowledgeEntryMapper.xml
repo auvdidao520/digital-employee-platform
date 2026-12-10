@@ -11,7 +11,7 @@
         <where>
             AND k.space_id = #{spaceId}
             <if test="category != null and category != ''">AND k.category = #{category}</if>
-            <if test="keyword != null and keyword != ''">AND (k.title LIKE '%' || #{keyword} || '%' OR k.content LIKE '%' || #{keyword} || '%')</if>
+            <if test="keyword != null and keyword != ''">AND (k.title LIKE '%' || #{keyword} || '%' ESCAPE '!' OR k.content LIKE '%' || #{keyword} || '%' ESCAPE '!')</if>
         </where>
         ORDER BY k.update_time DESC, k.id DESC
     </select>
