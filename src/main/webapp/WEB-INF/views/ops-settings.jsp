@@ -35,28 +35,54 @@
     <table><tbody>
       <tr><td style="width:220px">开放注册</td>
         <td><span class="tag t-doing" id="regState">—</span></td>
-        <td style="text-align:right"><button class="btn secondary" id="btnReg">切换</button></td></tr>
+        <td style="text-align:right"><button class="btn secondary" id="btnReg" disabled>切换</button></td></tr>
     </tbody></table>
   </div>
 </main>
 <script>
 const CTX = "${ctx}";
-let regOpen = false;
+// regOpen 为 null 表示当前状态尚未核实，此时禁止切换，避免按默认值盲切（Issue #290）
+let regOpen = null;
+let seq = 0;
 function render() {
   regState.textContent = regOpen ? "开启" : "关闭";
   regState.className = "tag " + (regOpen ? "t-done" : "t-pending");
   btnReg.textContent = regOpen ? "关闭注册" : "开启注册";
+  btnReg.disabled = false;
 }
-fetch(CTX + "/api/ops/settings").then(r => r.json()).then(res => {
-  regOpen = res.data.registrationOpen; render(); reveal(document);
-});
+function load() {
+  const mySeq = ++seq;
+  btnReg.disabled = true;
+  fetch(CTX + "/api/ops/settings").then(r => r.json()).then(res => {
+    if (mySeq !== seq) return; // 晚到的旧读取不得覆盖已确认的操作结果
+    if (!res.data || typeof res.data.registrationOpen !== "boolean") throw new Error("bad response");
+    regOpen = res.data.registrationOpen; render(); reveal(document);
+  }).catch(() => {
+    if (mySeq !== seq) return;
+    regState.textContent = "读取失败";
+    regState.className = "tag t-wait";
+    btnReg.textContent = "重试";
+    btnReg.disabled = false;
+    reveal(document);
+  });
+}
 btnReg.onclick = () => {
+  if (regOpen === null) { load(); return; }
+  const mySeq = ++seq;
+  btnReg.disabled = true;
   fetch(CTX + "/api/ops/settings/registration", { method: "POST",
     body: new URLSearchParams({ open: !regOpen }) }).then(r => r.json()).then(res => {
+    if (mySeq !== seq) return;
+    if (!res.data || typeof res.data.registrationOpen !== "boolean") throw new Error("bad response");
     regOpen = res.data.registrationOpen; render();
     toast(regOpen ? "开放注册已开启" : "开放注册已关闭");
+  }).catch(() => {
+    if (mySeq !== seq) return;
+    render();
+    toast("保存失败，注册状态未改变");
   });
 };
+load();
 </script>
 </body>
 </html>
