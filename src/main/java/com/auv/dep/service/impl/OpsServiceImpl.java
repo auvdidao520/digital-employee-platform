@@ -161,6 +161,12 @@ public class OpsServiceImpl implements OpsService {
             return false;
         }
         String status = enabled ? SysUser.STATUS_ENABLED : SysUser.STATUS_DISABLED;
+        if (status.equals(target.getStatus())) {
+            // 已是目标状态（重试）：保留请求审计但标明未变更，也不重复递增 pwd_version（Issue #293）
+            audit(operator, enabled ? "启用账号" : "停用账号",
+                    target.getUsername(), "已是「" + status + "」状态，未变更");
+            return true;
+        }
         boolean ok = sysUserMapper.updateStatus(accountId, status) > 0;
         if (ok) {
             audit(operator, enabled ? "启用账号" : "停用账号",
