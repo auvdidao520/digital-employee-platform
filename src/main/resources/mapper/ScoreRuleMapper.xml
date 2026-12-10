@@ -20,7 +20,7 @@
             weight_business = #{weightBusiness},
             weight_compliance = #{weightCompliance},
             weight_cost = #{weightCost},
-            formula = #{formula},
+            <if test="formula != null">formula = #{formula},</if>
             update_time = CURRENT_TIMESTAMP
         WHERE id = #{id}
     </update>

@@ -20,6 +20,11 @@
   }
 
   function placeThemeToggle() {
+    var mount = document.querySelector("[data-theme-mount]");
+    if (mount) {
+      if (themeToggle.parentNode !== mount) mount.append(themeToggle);
+      return;
+    }
     // 任务详情与智能体控制台会在请求完成后替换顶栏。
     var bar = document.querySelector(".chat-head, .topbar");
     var target = bar || document.querySelector(".login-wrap, .main");
@@ -116,11 +121,6 @@
         toggle.focus();
       }
     });
-    if (chat) {
-      sidebar.addEventListener("click", function (event) {
-        if (!desktop.matches && event.target.closest(".sess-new")) setCollapsed(true);
-      });
-    }
   }
 
   document.addEventListener("DOMContentLoaded", function () {

@@ -7,6 +7,24 @@
   --chat-blue: #235bc4;
   --chat-tint: #edf3ff;
   --chat-measure: 760px;
+  --chat-code: #eff3fa;
+  --chat-rail: #f5f8fd;
+  --chat-action: var(--chat-blue);
+  --chat-action-hover: #194ea9;
+  --chat-on-action: #fff;
+}
+:root[data-theme="dark"] .chat-shell {
+  --chat-canvas: var(--bg);
+  --chat-rule: var(--line);
+  --chat-ink: var(--ink);
+  --chat-secondary: var(--muted);
+  --chat-blue: var(--link);
+  --chat-tint: var(--accent-soft);
+  --chat-code: var(--code-bg);
+  --chat-rail: var(--surface);
+  --chat-action: var(--action);
+  --chat-action-hover: var(--action-hover);
+  --chat-on-action: var(--on-action);
 }
 .chat-shell .chat-main { background: var(--chat-canvas); color: var(--chat-ink); }
 .chat-shell .chat-head {
@@ -21,7 +39,7 @@
 .chat-shell .msg.bot .body { flex: 1; }
 .chat-shell .msg.bot .avatar { background: var(--chat-tint); color: var(--chat-blue); border-radius: 9px; }
 .chat-shell .msg .meta { color: var(--chat-secondary); font-size: 12px; }
-.chat-shell .msg.me .bubble { background: var(--chat-blue); }
+.chat-shell .msg.me .bubble { background: var(--chat-action); color: var(--chat-on-action); }
 .chat-shell .markdown-reply {
   padding: 4px 0 6px;
   border: 0;
@@ -34,7 +52,7 @@
 }
 .chat-shell .markdown-reply a { color: var(--chat-blue); }
 .chat-shell .markdown-reply pre,
-.chat-shell .markdown-reply th { background: #eff3fa; }
+.chat-shell .markdown-reply th { background: var(--chat-code); }
 
 /* The work order is a single disclosure beside the reply, not a surrounding card. */
 .chat-order {
@@ -168,9 +186,9 @@
 .chat-shell .composer textarea#composerInput:focus-visible {
   min-width: 0; border: 0; box-shadow: none; outline: none; background: transparent;
 }
-.chat-shell .send-btn { border: 0; border-radius: 9px; background: var(--chat-blue); }
-.chat-shell .send-btn:hover { background: #194ea9; }
-.chat-shell .leader-panel { background: #f5f8fd; border-color: var(--chat-rule); padding-block-start: 19px; }
+.chat-shell .send-btn { border: 0; border-radius: 9px; background: var(--chat-action); color: var(--chat-on-action); }
+.chat-shell .send-btn:hover { background: var(--chat-action-hover); }
+.chat-shell .leader-panel { background: var(--chat-rail); border-color: var(--chat-rule); padding-block-start: 19px; }
 .chat-shell .leader-character { width: 116px; height: 116px; margin: 1px auto 12px; }
 .chat-shell .leader-robot { scale: .78; }
 .chat-shell .leader-work { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 15px; gap: 0; }

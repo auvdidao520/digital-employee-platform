@@ -48,11 +48,16 @@ function boot(storage) {
 }
 
 test("all JSP views load the shared theme styles and script", () => {
+  const assets = readFileSync(resolve(webapp, "WEB-INF/tags/workspaceAssets.tag"), "utf8");
+  assert.equal((assets.match(/assets\/style\.css/g) || []).length, 1);
+  assert.equal((assets.match(/assets\/ui\.js/g) || []).length, 1);
   const folder = resolve(webapp, "WEB-INF/views");
   for (const name of readdirSync(folder).filter(name => name.endsWith(".jsp"))) {
     const view = readFileSync(resolve(folder, name), "utf8");
-    assert.match(view, /assets\/style\.css/, name);
-    assert.match(view, /assets\/ui\.js/, name);
+    const usesTag = (view.match(/<dep:workspaceAssets\b/g) || []).length;
+    const directStyles = (view.match(/assets\/style\.css/g) || []).length;
+    const directScript = (view.match(/assets\/ui\.js/g) || []).length;
+    assert.deepEqual([usesTag + directStyles, usesTag + directScript], [1, 1], name);
   }
 });
 

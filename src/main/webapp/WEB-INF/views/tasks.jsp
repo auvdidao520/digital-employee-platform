@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,31 +9,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>任务协作 · 数字员工平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<dep:workspaceAssets contextPath="${ctx}" />
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
 <aside class="sidebar">
   <div class="logo"><h1>数字员工平台</h1></div>
-  <nav class="nav">
-    <a href="${ctx}/chat"><i data-lucide="message-square"></i>会话</a>
-    <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    <a href="${ctx}/task/list" class="active"><i data-lucide="list-checks"></i>任务协作</a>
-    <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-    <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a><a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-  </nav>
+  <dep:workspaceNav contextPath="${ctx}" activePath="/task/list" variant="workspace" />
   
 </aside>
 <main class="main">
   <div class="topbar"><div><h2>任务协作</h2></div>
-  <div class="userchip">${fn:escapeXml(sessionScope.loginUser.role)} · ${fn:escapeXml(sessionScope.loginUser.realName)}</div></div>
+</div>
   <div class="panel rv"><h3>发布任务</h3>
     <form class="pub" id="pubForm">
       <div class="field"><label>标题</label><input id="pTitle" required></div>
@@ -51,9 +39,11 @@
 </main>
 <script>
 const CTX = "${ctx}";
-const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
+const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done",
+  "已派单": "t-wait", "待答复": "t-wait", "执行受阻": "t-pending", "执行失败": "t-pending",
+  "已停止": "t-pending", "已关闭": "t-pending", "状态待核对": "t-review" };
 const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
-let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0;
+let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0, scrolledToOrder = false;
 const nativeWorkNotice = document.getElementById("nativeWorkNotice");
 const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
 function renderFilters() {
@@ -81,8 +71,17 @@ function render() {
 async function loadNative() {
   const seq = ++nativeLoad;
   clearTimeout(nativeTimer);
+  let retry = false;
   try {
     const r = await fetch(CTX + "/api/chat/leader", {cache:"no-store"});
+    if (seq !== nativeLoad) return;
+    if ([401, 403, 404].includes(r.status)) {
+      nativeOrders = [];
+      nativeWorkNotice.hidden = false;
+      render();
+      return;
+    }
+    if (!r.ok) throw Error("无法读取工单");
     const j = await r.json();
     if (seq !== nativeLoad) return;
     if (j.code !== 0 || !Array.isArray(j.data)) throw Error("无法读取工单");
@@ -90,11 +89,18 @@ async function loadNative() {
     if (nativeWorkNotice.hidden) nativeOrders = j.data.flatMap(turn => turn.nativeWorkOrders || []).reverse();
     render();
     const key = location.hash.slice(1);
-    if (seq === 1 && /^native-order-t[1-9][0-9]{0,15}$/.test(key)) document.getElementById(key)?.scrollIntoView({block:"nearest"});
-    if (nativeOrders.some(order => order.active) || !nativeWorkNotice.hidden)
-      nativeTimer = setTimeout(loadNative, 8000);
+    const target = !scrolledToOrder && /^native-order-t[1-9][0-9]{0,15}$/.test(key) && document.getElementById(key);
+    if (target) {
+      target.scrollIntoView({block:"nearest"});
+      scrolledToOrder = true;
+    }
+    retry = nativeOrders.some(order => order.active) || !nativeWorkNotice.hidden;
   } catch {
-    if (seq === nativeLoad) nativeWorkNotice.hidden = false;
+    if (seq !== nativeLoad) return;
+    nativeWorkNotice.hidden = false;
+    retry = true;
+  } finally {
+    if (retry && seq === nativeLoad) nativeTimer = setTimeout(loadNative, 8000);
   }
 }
 function load() {

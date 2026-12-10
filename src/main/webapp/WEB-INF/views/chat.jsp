@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,10 +9,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
-<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-c">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
+<dep:workspaceAssets contextPath="${ctx}" />
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-dark-attachments">
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
@@ -21,23 +20,8 @@
   <aside class="sess-col">
     <div class="sess-brand">
       <h1>数字员工平台</h1>
-      <button class="btn sess-new" type="button" onclick="showNew()" aria-label="新建工单" title="新建工单"><i data-lucide="plus"></i><span>新建工单</span></button>
     </div>
-    <nav class="sess-nav">
-      <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
-      <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    
-      <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
-      <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-      
-      <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
-      <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-    </nav>
+    <dep:workspaceNav contextPath="${ctx}" activePath="/chat" variant="chat" />
     <div class="chat-resize" id="leftResize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" aria-controls="workspaceSidebar" tabindex="0"></div>
   </aside>
   <section class="chat-main">
@@ -49,7 +33,6 @@
       <span style="flex:1"></span>
       <a class="btn secondary mini" id="headDetail" href="#" style="display:none"><i data-lucide="list-checks"></i>协作记录</a>
       <button type="button" class="panel-toggle leader-toggle" id="leaderToggle" aria-controls="leaderPanel" aria-label="展开右侧栏" title="展开右侧栏"><i data-lucide="panel-right"></i></button>
-      <span class="userchip">${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}</span>
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">
@@ -97,7 +80,7 @@
 <script>
 const CTX = document.getElementById("bootCtx").textContent;
 const ME = document.getElementById("bootMe").textContent;
-const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
+const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","状态待核对":"t-review","已派单":"t-wait","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100,"待核对":70,"待答复":60,"执行受阻":60,"执行失败":0,"已停止":0,"已关闭":0};
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
@@ -417,16 +400,20 @@ async function refreshHomeHistory(followLatest) {
     }).join("") || welcomeMessage();
     if (renderedHistory !== markup) {
       const focus = document.activeElement;
-      const focusOrder = focus?.closest(".chat-order")?.dataset.orderId;
+      const focusOrder = focus?.closest("details.chat-order")?.dataset.orderId;
+      const nativeFocus = focus?.matches(".chat-order a.link") &&
+        focus.closest(".chat-order[id]")?.id;
+      const nativeKey = nativeFocus && /^native-order-t[1-9][0-9]{0,15}$/.test(nativeFocus) ? nativeFocus : null;
       const onAction = focus?.classList.contains("chat-order-action");
       const opened = new Set(Array.from(flow.querySelectorAll(".chat-order[open]"), card => card.dataset.orderId));
       flow.innerHTML = markup;
-      flow.querySelectorAll(".chat-order").forEach(card => {
+      flow.querySelectorAll("details.chat-order").forEach(card => {
         card.open = opened.has(card.dataset.orderId);
         if (card.dataset.orderId === focusOrder) {
           card.querySelector(onAction && card.open ? ".chat-order-action" : "summary")?.focus({preventScroll:true});
         }
       });
+      if (nativeKey) document.getElementById(nativeKey)?.querySelector("a.link")?.focus({preventScroll:true});
       renderedHistory = markup;
       icons(flow);
     }
@@ -620,32 +607,6 @@ async function openTask(id) {
   flow.scrollTop = flow.scrollHeight;
 }
 
-function showNew() {
-  changeComposerScope(null);
-  homeMode = false;
-  syncAttachmentControls();
-  clearTimeout(historyTimer);
-  historyRequest++;
-  currentId = null; currentTask = null;
-  updateLeaderStatus();
-  document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
-  document.getElementById("headTitle").textContent = "新建工单";
-  document.getElementById("headBadge").innerHTML = "";
-  document.getElementById("headProg").style.display = "none";
-  document.getElementById("headDetail").style.display = "none";
-  document.getElementById("composer").style.display = "none";
-  document.getElementById("chatFlow").innerHTML =
-    '<div class="new-sess rv"><h3>新建工单</h3>' +
-    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" maxlength="200" placeholder="如：订单服务代码审查"></div>' +
-    '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" maxlength="4000" placeholder="描述任务和期望结果，数字领导会安排数字员工执行"></textarea></div>' +
-    '<div class="form-grid">' +
-    '<div class="field"><label>所需技能</label><input id="nSkill" maxlength="100" placeholder="如：数据汇总"></div>' +
-    '<div class="field"><label>优先级</label><select id="nPriority"><option>高</option><option selected>中</option><option>低</option></select></div></div>' +
-    '<button class="btn" style="margin-top:16px" onclick="createTask()"><i data-lucide="send"></i>创建并派工</button></div>';
-  icons(document.getElementById("chatFlow"));
-  document.getElementById("nTitle").focus();
-}
-
 // Keep one stable key per unchanged submission across transport failures.
 const requestOwner=document.getElementById("bootMe").dataset.owner;
 async function requestFor(kind,data) {
@@ -675,32 +636,6 @@ async function retryDispatch(id) {
     toast("派单未确认：" + e.message + "。请稍后重试派单。");
   } finally {
     dispatchBusy = false;
-  }
-}
-
-async function createTask() {
-  if (pendingLabel) return;
-  const title = document.getElementById("nTitle").value.trim();
-  const content = document.getElementById("nContent").value.trim();
-  if (!title || !content) { toast("请填写任务标题与需求说明"); return; }
-  pendingLabel = "正在登记工单";
-  updateLeaderStatus();
-  try {
-    const payload = { title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
-      priority: document.getElementById("nPriority").value };
-    const requestId = await requestFor("form",payload);
-    const task = await api("/api/chat/leader/work-orders", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({...payload, requestId})
-    });
-    clearRequest("form");
-    toast("工单已登记，等待数字领导派工");
-    await loadSessions(task.id);
-  } catch (error) {
-    toast(error.message || "工单创建失败");
-  } finally {
-    pendingLabel = "";
-    updateLeaderStatus();
   }
 }
 
