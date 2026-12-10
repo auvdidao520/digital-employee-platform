@@ -1,5 +1,6 @@
 package com.auv.dep.service.impl;
 
+import com.auv.dep.common.TaskStateException;
 import com.auv.dep.entity.AgentConfig;
 import com.auv.dep.entity.AgentTaskContext;
 import com.auv.dep.entity.DigitalEmployee;
@@ -210,11 +211,9 @@ return contextMapper.findByTaskId(context.getTaskId());
 @Transactional
 public AgentTaskContext assignAtomically(Task task, DigitalEmployee employee) {
 AgentTaskContext ctx = prepareContext(task, employee, "手动指派");
-Task update = new Task();
-update.setId(task.getId());
-update.setAssigneeId(employee.getId());
-update.setStatus("待接单");
-taskMapper.update(update);
+if (taskMapper.claimPendingAssignment(task.getSpaceId(), task.getId(), employee.getId()) != 1) {
+throw new TaskStateException("该工单不再处于「待派发」状态，未重复指派");
+}
 return saveContext(ctx);
 }
 
