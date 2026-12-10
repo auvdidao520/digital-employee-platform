@@ -31,6 +31,12 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     private static final Logger log = LoggerFactory.getLogger(ScheduleServiceImpl.class);
 
+    /**
+     * cron 的墙钟时间固定按北京时间解释（Issue #378）：存储的 next_run_at 是时刻，
+     * 计划与展示（ScheduledTask JSON 的 GMT+8）均为北京时间，不得随部署 JVM 时区漂移。
+     */
+    private static final ZoneId SCHEDULE_ZONE = ZoneId.of("Asia/Shanghai");
+
     /** 预设频率 → cron（Spring 6 字段：秒 分 时 日 月 周） */
     public static final Map<String, String> PRESETS = new LinkedHashMap<>();
     static {
@@ -129,7 +135,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     private void setNextRun(ScheduledTask schedule, boolean mustRun) {
-        Date next = nextFrom(schedule.getCronExpr(), LocalDateTime.now());
+        Date next = nextFrom(schedule.getCronExpr(), LocalDateTime.now(SCHEDULE_ZONE));
         if (mustRun && next == null) {
             throw new IllegalArgumentException("此规则没有下次执行时间，请检查日期后再启用");
         }
@@ -146,7 +152,7 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     private Date nextFrom(String cron, LocalDateTime base) {
         LocalDateTime next = parseCron(cron).next(base);
-        return next == null ? null : Date.from(next.atZone(ZoneId.systemDefault()).toInstant());
+        return next == null ? null : Date.from(next.atZone(SCHEDULE_ZONE).toInstant());
     }
 
     @Override
@@ -243,7 +249,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         ScheduledTask plan = requireInSpace(snapshot.getSpaceId(), snapshot.getId());
         if (plan == null || !Integer.valueOf(1).equals(plan.getEnabled())
                 || plan.getNextRunAt() == null || plan.getNextRunAt().after(firedAt)) return null;
-        Date next = nextFrom(plan.getCronExpr(), LocalDateTime.ofInstant(firedAt.toInstant(), ZoneId.systemDefault()));
+        Date next = nextFrom(plan.getCronExpr(), firedAt.toInstant().atZone(SCHEDULE_ZONE).toLocalDateTime());
         if (scheduleMapper.claimDueRun(plan.getSpaceId(), plan.getId(), plan.getNextRunAt(), firedAt, next) != 1) {
             return null;
         }

@@ -12,7 +12,6 @@ import org.springframework.context.support.ClassPathXmlApplicationContext;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.LocalDate;
 import java.time.Month;
 import java.time.ZoneId;
 import java.util.Collections;
@@ -58,9 +57,14 @@ public class ScheduleCalendarSmokeTest {
             plan.setCronExpr("0 0 9 29 2 *");
             assertEquals(Integer.valueOf(0), schedules.update(1, plan).getEnabled());
             ScheduledTask leap = schedules.toggle(1, plan.getId(), true);
-            LocalDate occurrence = leap.getNextRunAt().toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+            // cron 墙钟时间固定按北京时间解释（Issue #378）：occurrence 须按
+            // Asia/Shanghai 解读，不得按 JVM 默认时区（UTC 部署下旧实现会偏 8 小时）。
+            java.time.ZonedDateTime occurrence = leap.getNextRunAt().toInstant()
+                    .atZone(ZoneId.of("Asia/Shanghai"));
             assertEquals(Month.FEBRUARY, occurrence.getMonth());
             assertEquals(29, occurrence.getDayOfMonth());
+            assertEquals(9, occurrence.getHour());
+            assertEquals(0, occurrence.getMinute());
             assertNotNull(schedules.create(1, draft("每日计划", "0 0 9 * * *", 1)).getNextRunAt());
         }
     }

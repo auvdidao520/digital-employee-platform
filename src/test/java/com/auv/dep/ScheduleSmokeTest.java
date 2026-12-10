@@ -15,6 +15,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
 
+import java.time.DayOfWeek;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
@@ -73,6 +77,51 @@ public class ScheduleSmokeTest {
         assertNotNull(saved.getNextRunAt());
         assertTrue(saved.getNextRunAt().after(new Date()));
         scheduleService.delete(1, saved.getId());
+    }
+
+    /**
+     * Issue #378：cron 的 9:00 固定是北京时间 09:00，与部署 JVM 时区无关。
+     * 本测试须在 TZ=UTC 与 TZ=Asia/Shanghai 下都通过；UTC 下旧实现会算出北京时间 17:00。
+     */
+    @Test
+    public void nineOClockSchedulesAreBeijingTimeRegardlessOfJvmZone() {
+        List<ScheduledTask> created = new ArrayList<>();
+        try {
+            ScheduledTask daily = scheduleService.create(1, base("北京时间每日-测试"));
+            created.add(daily);
+            assertBeijingNine(daily);
+
+            ScheduledTask weeklyDraft = base("北京时间每周-测试");
+            weeklyDraft.setPreset("WEEKLY");
+            ScheduledTask weekly = scheduleService.create(1, weeklyDraft);
+            created.add(weekly);
+            assertBeijingNine(weekly);
+            assertEquals(DayOfWeek.MONDAY, beijing(weekly).getDayOfWeek());
+
+            ScheduledTask customDraft = base("北京时间自定义-测试");
+            customDraft.setPreset("CUSTOM");
+            customDraft.setCronExpr("0 0 9 * * *");
+            ScheduledTask custom = scheduleService.create(1, customDraft);
+            created.add(custom);
+            assertBeijingNine(custom);
+        } finally {
+            for (ScheduledTask s : created) {
+                scheduleService.delete(1, s.getId());
+            }
+        }
+    }
+
+    private ZonedDateTime beijing(ScheduledTask s) {
+        assertNotNull(s.getNextRunAt());
+        return s.getNextRunAt().toInstant().atZone(ZoneId.of("Asia/Shanghai"));
+    }
+
+    private void assertBeijingNine(ScheduledTask s) {
+        assertTrue("nextRunAt must be in the future", s.getNextRunAt().after(new Date()));
+        ZonedDateTime next = beijing(s);
+        assertEquals(9, next.getHour());
+        assertEquals(0, next.getMinute());
+        assertEquals(0, next.getSecond());
     }
 
     @Test
