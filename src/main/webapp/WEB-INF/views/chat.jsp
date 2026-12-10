@@ -798,7 +798,15 @@ function leaderMessageText(text, name) {
 async function sendComment() {
   const draft = composerInput.value;
   const text = draft.trim();
-  if (!text) return;
+  if (!text) {
+    // A selected attachment alone is not sendable; say so instead of
+    // silently ignoring the click, and keep the attachment selected.
+    if (homeMode && selectedAttachment && !pendingLabel) {
+      toast("已选附件，还需输入一句文字再发送，附件会保留。");
+      composerInput.focus();
+    }
+    return;
+  }
   if (homeMode) {
     const send = document.getElementById("sendBtn");
     if (pendingLabel || send.disabled) return;
