@@ -20,6 +20,12 @@ export function scheduleFields({ member, time, zone, instruction }) {
   return { memberId, minuteOfDay:Number(toMinute[1])*60+Number(toMinute[2]), zone, instruction };
 }
 
+// Equivalent representations of the same daily trigger (e.g. 09:00
+// Asia/Shanghai and 01:00 UTC) share one UTC minute of day.
+function utcMinuteOfDay(minuteOfDay, zone) {
+  return (minuteOfDay-scheduleZones.get(zone)+1440)%1440;
+}
+
 export function nextDaily(minuteOfDay, zone, now) {
   const offset = scheduleZones.get(zone)*minute;
   const start = Math.floor((now+offset)/day)*day-offset;
@@ -195,10 +201,20 @@ export function dailyScheduleStore(db, transaction) {
       const fields = scheduleFields(input);
       if (!fields) return "invalid";
       return transaction(()=>{
-        if (id!==null && !ownPlan.get(spaceId,id)) return "missing";
+        const current=id!==null ? ownPlan.get(spaceId,id) : null;
+        if (id!==null && !current) return "missing";
         if (!sameTarget(spaceId,fields,approval)) return "target-unavailable";
+        // Re-saving an enabled plan without changing its employee, content
+        // or daily trigger must not skip a slot that is already due but not
+        // yet claimed: keep the original next_due so it stays claimable.
+        // Any real change (or a paused plan) recomputes from now as before;
+        // resuming a paused plan also recomputes in setDailySchedulePaused.
+        const unchanged=current && !current.paused && current.memberId===fields.memberId &&
+          current.instruction===fields.instruction &&
+          utcMinuteOfDay(current.minuteOfDay,current.zone)===utcMinuteOfDay(fields.minuteOfDay,fields.zone);
+        const nextDue=unchanged ? current.nextDue : nextDaily(fields.minuteOfDay,fields.zone,now);
         const values=[fields.memberId,approval.generation,approval.bindingKey,approval.port,approval.expectedBinding,
-          fields.minuteOfDay,fields.zone,fields.instruction,nextDaily(fields.minuteOfDay,fields.zone,now)];
+          fields.minuteOfDay,fields.zone,fields.instruction,nextDue];
         if (id!==null) {
           try { update.run(...values,spaceId,id); }
           catch(error) {

@@ -69,6 +69,32 @@ test("daily slot snapshots the original target and a stable claim through restar
   assert.equal(store.claimDailySchedule(restart+86_400_000*3),null);
 });
 
+test("editing an unchanged enabled schedule at its due time keeps the slot claimable",t=>{
+  const scenario=(edit,expectedNextDue,claimable)=>{
+    const store=openStore(dirFixture(t));
+    try {
+      const {approval}=seed(store,1,31001);
+      assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+      assert.equal(store.dailySchedulesForSpace(1).plans[0].nextDue,due);
+      // The slot is due but not yet claimed when the edit is saved.
+      assert.equal(store.saveDailySchedule(1,1,edit,approval,due),"saved");
+      assert.equal(store.dailySchedulesForSpace(1).plans[0].nextDue,expectedNextDue);
+      const claim=store.claimDailySchedule(due);
+      assert.equal(Boolean(claim),claimable);
+      if (claim) {
+        assert.equal(claim.instruction,input.instruction);
+        assert.equal(store.claimDailySchedule(due),null,"the kept slot is claimed exactly once");
+      }
+    } finally { store.close(); }
+  };
+  scenario(input,due,true);
+  // 01:00 UTC is the same daily trigger as 09:00 Asia/Shanghai.
+  scenario({...input,time:"01:00",zone:"UTC"},due,true);
+  // A real change still recomputes from now instead of keeping the due slot.
+  scenario({...input,instruction:"Changed daily check"},due+86_400_000,false);
+  scenario({...input,time:"08:59"},due+86_400_000-60_000,false);
+});
+
 test("scheduled UI isolates accounts and recorded execution uses the authorized original only", async t=>{
   const store=openStore(dirFixture(t));
   t.after(()=>store.close());
