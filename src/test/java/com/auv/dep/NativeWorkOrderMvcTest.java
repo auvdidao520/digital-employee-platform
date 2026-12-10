@@ -32,6 +32,8 @@ public class NativeWorkOrderMvcTest {
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final AtomicInteger submissions=new AtomicInteger();
     private static volatile boolean delivered;
+    private static volatile String nativeReportTaskId;
+    private static volatile String nativeDraft="native-result: forty-three";
     private static volatile String currentBinding=BINDING;
     private static HttpServer server;
     private static ClassPathXmlApplicationContext root;
@@ -56,6 +58,21 @@ public class NativeWorkOrderMvcTest {
                     else {
                         submissions.incrementAndGet();
                         data.put("key",body.path("key").asText());data.put("binding",currentBinding);data.put("queued",true);
+                    }
+                } else if (path.startsWith("/work-order-results/")) {
+                    String taskId=nativeReportTaskId;
+                    if (taskId==null) code=404;
+                    else {
+                        data.put("binding",currentBinding);
+                        data.put("key",path.substring(path.lastIndexOf('/')+1));
+                        Map<String,Object> report=new LinkedHashMap<>();
+                        report.put("state","result");
+                        report.put("taskId",taskId);
+                        report.put("round",1);
+                        report.put("reportId",1);
+                        report.put("draft",nativeDraft);
+                        report.put("summary","native-summary: forty-three");
+                        data.put("result",report);
                     }
                 } else {
                     String key=path.substring(path.lastIndexOf('/')+1);
@@ -96,6 +113,10 @@ public class NativeWorkOrderMvcTest {
         s.setAttribute(com.auv.dep.interceptor.LoginInterceptor.PWD_VERSION_ATTR,
             user.getPwdVersion()==null?0:user.getPwdVersion());return s;
     }
+    @After public void resetReportFixture() {
+        nativeReportTaskId=null;
+        nativeDraft="native-result: forty-three";
+    }
     @Test public void controlledDemoAuthorizationAndEvidenceGates() throws Exception {
         delivered=false;
         int before=submissions.get();
@@ -121,6 +142,23 @@ public class NativeWorkOrderMvcTest {
         assertEquals("待核对",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertNull(db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
         String snapshot=(String)work.evidence(id,owner.getId()).get("snapshot");
+        assertFalse(chatReply(request).contains("native-result"));
+        nativeReportTaskId="t2";
+        db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
+        work.synchronize();
+        assertFalse(chatReply(request).contains("native-result"));
+        nativeReportTaskId="t1";
+        db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
+        work.synchronize();
+        assertTrue(chatReply(request).contains("native-result: forty-three"));
+        nativeDraft="\u3000 ";
+        db.update("UPDATE native_vika_order SET next_poll_at=0 WHERE platform_task_id=?",id);
+        work.synchronize();
+        assertTrue(chatReply(request).contains("native-summary: forty-three"));
+        assertEquals("delivery-unconfirmed",db.queryForObject(
+            "SELECT stage FROM native_vika_order WHERE platform_task_id=?",String.class,id));
+        assertNull(db.queryForObject("SELECT deliverable FROM task WHERE id=?",String.class,id));
+        assertEquals(snapshot,work.evidence(id,owner.getId()).get("snapshot"));
         try { work.confirmDelivery(id,owner.getId(),snapshot,Collections.singletonList("final-key"),true);fail("missing receipt accepted"); }
         catch(com.auv.dep.common.TaskStateException | com.auv.dep.common.TaskInputException expected) { }
         delivered=true;
@@ -148,6 +186,9 @@ public class NativeWorkOrderMvcTest {
             .content("{\"action\":\"审核通过\"}")).andExpect(content().string(org.hamcrest.CoreMatchers.containsString("\"code\":0")));
         assertEquals("已完成",db.queryForObject("SELECT status FROM task WHERE id=?",String.class,id));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM performance_record WHERE task_id=?",Integer.class,id).intValue());
+    }
+    private static String chatReply(String request) {
+        return db.queryForObject("SELECT reply FROM leader_chat_turn WHERE request_id=?",String.class,request);
     }
     @Test public void fairSchedulingAndBindingChange() {
         VikaNativeWorkOrderService work=root.getBean(VikaNativeWorkOrderService.class);
