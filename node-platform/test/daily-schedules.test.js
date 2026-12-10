@@ -339,3 +339,77 @@ test("resuming a schedule whose original instance was rebound is refused until e
   assert.equal(store.dailySchedulesForSpace(1).plans[0].paused,0);
   assert.match(await (await http(path)).text(),/下次触发：2026-12-10 09:00 北京时间/);
 });
+
+test("a slow scheduled dispatch does not block another employee's due plan registration", async t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const a=seed(store,1,31003), b=seed(store,2,31004);
+  assert.equal(store.saveDailySchedule(1,null,input,a.approval,before),"saved");
+  assert.equal(store.saveDailySchedule(2,null,{...input,member:"2"},b.approval,before),"saved");
+  let releaseSlow;
+  const slowGate=new Promise(resolve=>{releaseSlow=resolve;});
+  const submitted=[];
+  const dispatch={ async submit(spaceId,order,original,lease) {
+    submitted.push({spaceId,requestId:order.requestId,memberId:order.memberId,
+      expectedBinding:original.expectedBinding,leaseId:lease.id});
+    if (spaceId===1) await slowGate;
+    return {state:"accepted",anchor:"dispatch-"+"x".repeat(43)};
+  } };
+  const runner=createScheduleRunner(store,dispatch,{clock:()=>due,log:{error:()=>{}}});
+  const firstTick=runner.step();
+  try {
+    // Give the fast dispatch every chance to settle while the slow original
+    // instance still has not answered.
+    for (let i=0;i<50 && store.dailySchedulesForSpace(2).runs[0]?.status!=="accepted";i++)
+      await new Promise(resolve=>setImmediate(resolve));
+    const other=store.dailySchedulesForSpace(2);
+    assert.equal(other.runs.length,1,"the other employee's due slot is registered");
+    assert.equal(other.runs[0].status,"accepted","and dispatched without waiting for the slow one");
+    assert.equal(other.plans[0].nextDue,due+86_400_000,"its next due time advanced past the slot");
+    assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"triggered","the slow run is still in flight");
+    const sentToOther=submitted.filter(x=>x.spaceId===2);
+    assert.equal(sentToOther.length,1);
+    assert.equal(sentToOther[0].memberId,2);
+    assert.equal(sentToOther[0].expectedBinding,b.approval.expectedBinding,"original binding preserved");
+  } finally {
+    releaseSlow();
+  }
+  assert.equal(await firstTick,true);
+  assert.equal(store.dailySchedulesForSpace(1).runs[0].status,"accepted");
+  assert.equal(submitted.length,2,"each due slot dispatched exactly once");
+  assert.notEqual(submitted[0].requestId,submitted[1].requestId,"distinct idempotency keys per slot");
+  assert.equal(await runner.step(),false);
+});
+
+test("due plans register even when the outbound concurrency cap is full", async t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const seeded=[1,2,3].map(n=>seed(store,n,31010+n));
+  for (const [index,x] of seeded.entries())
+    assert.equal(store.saveDailySchedule(index+1,null,{...input,member:String(index+1)},x.approval,before),"saved");
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const submitted=[];
+  const dispatch={ async submit(spaceId) {
+    submitted.push(spaceId);
+    await gate;
+    return {state:"accepted",anchor:"dispatch-"+"y".repeat(43)};
+  } };
+  const runner=createScheduleRunner(store,dispatch,{clock:()=>due,maxConcurrent:2,log:{error:()=>{}}});
+  const firstTick=runner.step();
+  try {
+    for (let i=0;i<50 && submitted.length<2;i++)
+      await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(submitted.length,2,"outbound dispatch stays within the cap");
+    const third=store.dailySchedulesForSpace(3);
+    assert.equal(third.runs.length,1,"the third due slot is still registered");
+    assert.equal(third.runs[0].status,"triggered");
+    assert.equal(third.plans[0].nextDue,due+86_400_000);
+  } finally {
+    release();
+  }
+  assert.equal(await firstTick,true);
+  assert.equal(await runner.step(),true,"the queued slot dispatches once a slot frees");
+  assert.deepEqual([...submitted].sort(),[1,2,3]);
+  assert.equal(store.dailySchedulesForSpace(3).runs[0].status,"accepted");
+});

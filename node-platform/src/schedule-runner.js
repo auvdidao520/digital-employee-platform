@@ -1,10 +1,15 @@
 import { validDispatchAnchor } from "./dispatch-state.js";
 
-export function createScheduleRunner(store, dispatch, { clock = Date.now, log = console } = {}) {
-  let active;
-  async function runOne() {
-    const claim=store.claimDailySchedule(clock());
-    if (!claim) return false;
+// Due-slot registration is decoupled from outbound dispatch: each step first
+// registers every due plan (run row + next_due advance), then claims and
+// dispatches up to maxConcurrent runs in parallel. One employee's slow
+// original instance therefore cannot block another employee's registration
+// or dispatch. Each claim keeps its own idempotency key, lease and original
+// binding snapshot; the dispatch timeout (6s) stays well under the lease
+// (30s), so an in-flight run is never re-claimed by a later step.
+export function createScheduleRunner(store, dispatch, { clock = Date.now, log = console, maxConcurrent = 4 } = {}) {
+  const inflight = new Set();
+  async function dispatchClaim(claim) {
     let result;
     try {
       result=await dispatch.submit(claim.spaceId,{
@@ -27,9 +32,22 @@ export function createScheduleRunner(store, dispatch, { clock = Date.now, log = 
     return true;
   }
   return {
+    // Resolves true when this step dispatched something, or when earlier
+    // dispatches are still in flight; false only when nothing is due and
+    // nothing is in flight.
     step() {
-      if (!active) active=runOne().finally(()=>{active=null;});
-      return active;
+      store.registerDueDailySchedules(clock());
+      const launched=[];
+      while (inflight.size < maxConcurrent) {
+        const claim=store.claimDailySchedule(clock());
+        if (!claim) break;
+        const task=dispatchClaim(claim).finally(()=>{inflight.delete(task);});
+        inflight.add(task);
+        launched.push(task);
+      }
+      if (launched.length) return Promise.all(launched).then(()=>true);
+      if (inflight.size) return Promise.all([...inflight]).then(()=>true);
+      return Promise.resolve(false);
     }
   };
 }

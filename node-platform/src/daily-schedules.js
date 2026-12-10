@@ -168,7 +168,7 @@ export function dailyScheduleStore(db, transaction) {
     WHERE space_id=? AND id=?
   `);
   const pause = db.prepare("UPDATE daily_schedules SET paused=?,next_due=? WHERE space_id=? AND id=?");
-  const plan = db.prepare("SELECT "+planRow+" FROM daily_schedules WHERE paused=0 AND next_due<=? ORDER BY next_due,id LIMIT 1");
+  const duePlans = db.prepare("SELECT "+planRow+" FROM daily_schedules WHERE paused=0 AND next_due<=? ORDER BY next_due,id");
   const advance = db.prepare("UPDATE daily_schedules SET next_due=? WHERE id=?");
   const reserve = db.prepare(`
     INSERT INTO daily_runs(schedule_id,due_at,request_id,member_id,generation,binding_key,bridge_port,bridge_binding,instruction,triggered_at)
@@ -190,6 +190,17 @@ export function dailyScheduleStore(db, transaction) {
       positiveSafeInteger(approval.generation) && validBindingKey(approval.bindingKey) &&
       Number.isInteger(approval.port) && approval.port>0 && approval.port<=65535 && validBridgeBinding(approval.expectedBinding) &&
       Boolean(currentBinding.get(spaceId,fields.memberId,approval.generation,approval.bindingKey));
+  }
+  // Caller must hold the write transaction.
+  function registerDue(now) {
+    let registered=0;
+    for (const due of duePlans.all(now)) {
+      // After downtime, catch up at most the newest missed daily slot; never enqueue a burst.
+      const slot=due.nextDue+Math.floor((now-due.nextDue)/day)*day;
+      registered+=reserve.run(due.id,slot,randomUUID(),due.memberId,due.generation,due.bindingKey,due.port,due.expectedBinding,due.instruction,now).changes;
+      advance.run(nextDaily(due.minuteOfDay,due.zone,now),due.id);
+    }
+    return registered;
   }
   return {
     dailySchedulesForSpace: spaceId => transaction(()=>({ plans:plans.all(spaceId),runs:listRuns.all(spaceId) }),"read"),
@@ -241,15 +252,17 @@ export function dailyScheduleStore(db, transaction) {
         return true;
       });
     },
+    // Registration is decoupled from outbound dispatch: every due plan gets
+    // its run row (stable request id, original binding snapshot) and its
+    // next_due advanced in one pass, so a slow dispatch for one employee
+    // can never leave another employee's due slot unregistered. Reserving
+    // is idempotent per (schedule, slot); claiming below only leases.
+    registerDueDailySchedules(now) {
+      return transaction(()=>registerDue(now));
+    },
     claimDailySchedule(now) {
       return transaction(()=>{
-        const due=plan.get(now);
-        if (due) {
-          // After downtime, catch up at most the newest missed daily slot; never enqueue a burst.
-          const slot=due.nextDue+Math.floor((now-due.nextDue)/day)*day;
-          reserve.run(due.id,slot,randomUUID(),due.memberId,due.generation,due.bindingKey,due.port,due.expectedBinding,due.instruction,now);
-          advance.run(nextDaily(due.minuteOfDay,due.zone,now),due.id);
-        }
+        registerDue(now);
         const run=expired.get(now);
         if (!run) return null;
         const leaseKey=randomUUID();

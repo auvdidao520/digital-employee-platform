@@ -212,10 +212,14 @@ async function run() {
     throw error;
   }
 
+  // Every tick steps the runner, even while earlier dispatches are still in
+  // flight: registration of newly due plans must not wait on a slow original
+  // instance. The runner bounds outbound concurrency itself. `active` only
+  // tracks the latest tick so shutdown can wait for in-flight dispatches
+  // (a tick that launched nothing still resolves after them).
   let active;
   function scheduleTick() {
-    if (!active) active=runner.step().catch(error=>console.error("定时派工循环暂时不可用",error))
-      .finally(()=>{active=null;});
+    active=runner.step().catch(error=>console.error("定时派工循环暂时不可用",error));
   }
   const timer=runner ? setInterval(scheduleTick,1000).unref() : null;
   server.once("close", () => {
