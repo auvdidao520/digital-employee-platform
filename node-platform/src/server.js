@@ -299,6 +299,15 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       instruction: input.instruction?.slice(0, 6000), error,
       attachmentName: input.attachment?.name,
       retryAnchor: retryable ? result.anchor : undefined,
+      // A retryable failure without an anchor means the outcome is unknown
+      // before any record could be located (e.g. the initial intent write
+      // failed). Offer an exact resubmission under the original requestId
+      // instead of locking the form with no way to retry.
+      retryInput: retryable && !result.anchor && validDispatchRequestId(input.requestId) &&
+        positiveSafeInteger(input.memberId) && typeof input.instruction === "string" ? {
+          memberId: input.memberId, requestId: input.requestId,
+          instruction: input.instruction, attachment: input.attachment ?? null
+        } : undefined,
       locked: !["invalid-order", "invalid-attachment"].includes(result.state)
     }));
   }

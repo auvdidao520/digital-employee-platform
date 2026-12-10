@@ -729,7 +729,25 @@ function retryDispatchForm(anchor, back) {
   </form>`;
 }
 
-function dispatchComposer({ employees, requestId, memberId, instruction = "", error, retryAnchor, locked, attachmentName }) {
+// Exact resubmission of the original dispatch when no anchor is known yet:
+// the initial write may have failed before any record existed, or acceptance
+// recording may have failed after the bridge received the order. Reusing the
+// same requestId lets the store dedupe or conflict-check instead of opening
+// a second order. The instruction rides in a hidden textarea, not a hidden
+// input, so browser newline normalization round-trips multiline text the
+// same way the original textarea submission did.
+function retryOriginalDispatchForm({ memberId, requestId, instruction, attachment }) {
+  return `<form method="post" action="/conversations">
+    <input type="hidden" name="memberId" value="${escape(memberId)}">
+    <input type="hidden" name="requestId" value="${escape(requestId)}">
+    <textarea name="instruction" hidden>\n${escape(instruction)}</textarea>
+    ${attachment ? `<input type="hidden" name="attachmentName" value="${escape(attachment.name)}">
+    <input type="hidden" name="attachmentContent" value="${escape(attachment.content)}">` : ""}
+    <button class="btn" type="submit">重试同次派工</button>
+  </form>`;
+}
+
+function dispatchComposer({ employees, requestId, memberId, instruction = "", error, retryAnchor, retryInput, locked, attachmentName }) {
   if (!employees.length && !error) return '<p class="empty-state">当前没有经宿主批准的派工员工。</p>';
   const notice = error ? `<p class="error" role="alert">${escape(error)}</p>` : "";
   if (locked) return `<section class="dispatch-compose">
@@ -738,7 +756,9 @@ function dispatchComposer({ employees, requestId, memberId, instruction = "", er
     ${instruction ? `<div class="field"><label for="dispatch-text">派工文本</label>
       <textarea id="dispatch-text" rows="4" readonly>\n${escape(instruction)}</textarea></div>` : ""}
     ${attachmentName ? `<p>原附件：${escape(attachmentName)}</p>` : ""}
-    ${retryAnchor ? retryDispatchForm(retryAnchor) : '<a class="conversation-link" href="/conversations">返回会话</a>'}
+    ${retryAnchor ? retryDispatchForm(retryAnchor)
+      : retryInput ? retryOriginalDispatchForm(retryInput)
+      : '<a class="conversation-link" href="/conversations">返回会话</a>'}
   </section>`;
 
   return `
