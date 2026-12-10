@@ -136,6 +136,45 @@ public class TaskApiExceptionMvcTest {
     }
 
     @Test
+    public void assignToDisabledOrArchivedReturnsBusinessFailNot500() throws Exception {
+        // 人工指派被停用/归档拦下是业务拒绝，应回 code=1 + 明确原因，不得走未知异常 500（#289）
+        com.auv.dep.entity.DigitalEmployee e = new com.auv.dep.entity.DigitalEmployee();
+        e.setName("冒烟：已停用智能体");
+        e.setRoleType("代码审查");
+        e.setSkills("代码审查");
+        e.setBaseModel("doubao-seed-1.6");
+        e = rootCtx.getBean(com.auv.dep.service.EmployeeService.class).create(1, e);
+        rootCtx.getBean(com.auv.dep.service.AgentService.class).setEnabled(1, e.getId(), false);
+
+        com.auv.dep.entity.Task t = new com.auv.dep.entity.Task();
+        t.setTitle("冒烟：指派给已停用智能体");
+        t.setContent("验证业务拒绝不回系统错误");
+        t.setPriority("中");
+        t = rootCtx.getBean(com.auv.dep.service.TaskService.class).create(t, 1);
+
+        mockMvc.perform(post("/api/tasks/" + t.getId() + "/assign").session(session())
+                        .contentType("application/json")
+                        .content("{\"employeeId\":" + e.getId() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(CoreMatchers.containsString("\"code\":1")));
+        // 已归档员工同样应是业务拒绝而非 500（自备员工归档，不依赖种子状态）
+        com.auv.dep.entity.DigitalEmployee archived = new com.auv.dep.entity.DigitalEmployee();
+        archived.setName("冒烟：已归档智能体");
+        archived.setRoleType("代码审查");
+        archived.setSkills("代码审查");
+        archived.setBaseModel("doubao-seed-1.6");
+        com.auv.dep.service.EmployeeService employees =
+                rootCtx.getBean(com.auv.dep.service.EmployeeService.class);
+        archived = employees.create(1, archived);
+        employees.delete(1, archived.getId());
+        mockMvc.perform(post("/api/tasks/" + t.getId() + "/assign").session(session())
+                        .contentType("application/json")
+                        .content("{\"employeeId\":" + archived.getId() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(CoreMatchers.containsString("\"code\":1")));
+    }
+
+    @Test
     public void createWithTitleStillWorks() throws Exception {
         mockMvc.perform(post("/api/tasks").session(session())
                         .contentType("application/json")
