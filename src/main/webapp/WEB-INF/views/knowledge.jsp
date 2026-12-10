@@ -136,12 +136,15 @@ kbForm.onsubmit = async ev => {
   if (saving) return;
   saving = true;
   saveKnowledge.disabled = true;
+  const submitted = {title:kTitle.value, category:kCategory.value, content:kContent.value};
   try {
     const saved = await knowledgeRequest("/api/knowledge", {method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({title:kTitle.value, category:kCategory.value, content:kContent.value})});
+      body:JSON.stringify(submitted)});
     if (!Number.isSafeInteger(saved?.id) || saved.id < 1) throw Error("未能确认条目编号");
     toast("知识条目已新增");
-    kbForm.reset();
+    // 回执只清已提交的那一份；等待期间新写的草稿保留（同 #390/#327 模式）。
+    if (kTitle.value === submitted.title && kCategory.value === submitted.category
+        && kContent.value === submitted.content) kbForm.reset();
     loadChips();
     load();
   } catch (error) {
