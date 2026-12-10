@@ -25,7 +25,8 @@
         UPDATE digital_employee
         <set>
             <if test="name != null">name = #{name},</if>
-            <if test="roleType != null">role_type = #{roleType},</if>
+            <!-- 空串不更新岗位：前端 select 无匹配选项时会带 roleType:""，不能据此清空既有岗位（#315） -->
+            <if test="roleType != null and roleType != ''">role_type = #{roleType},</if>
             <if test="skills != null">skills = #{skills},</if>
             <if test="status != null">status = #{status},</if>
             <if test="baseModel != null">base_model = #{baseModel},</if>
