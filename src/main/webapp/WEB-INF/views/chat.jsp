@@ -45,6 +45,7 @@
           <button type="button" class="tbtn" id="chatAttachmentRemove">移除</button>
         </p>
         <p id="chatAttachmentStatus" role="status" aria-live="polite"></p>
+        <button type="button" class="tbtn" id="chatAttachmentRetry" hidden>重试附件</button>
       </div>
       <div class="composer-box">
         <label id="chatAttachmentPick" class="panel-toggle chat-attachment-pick" title="上传附件" hidden>
@@ -118,30 +119,72 @@ function selectChatAttachment(file) {
 }
 attachmentRemove.addEventListener("click", () => selectChatAttachment(null));
 const attachmentStatus = document.getElementById("chatAttachmentStatus");
+const attachmentRetry = document.getElementById("chatAttachmentRetry");
 const attachmentPath = CTX + "/api/chat/attachments";
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-let attachmentAvailable = false, attachmentUploading = false, attachmentListRequest = 0;
+let attachmentAvailable = false, attachmentListUnavailable = false;
+let attachmentUploading = false, attachmentListRequest = 0;
 function syncAttachmentControls() {
-  attachmentArea.hidden = attachmentPick.hidden = !homeMode || !attachmentAvailable;
+  attachmentArea.hidden = !homeMode || (!attachmentAvailable && !attachmentListUnavailable);
+  attachmentPick.hidden = !homeMode || !attachmentAvailable;
+  attachmentRetry.hidden = !homeMode || !attachmentListUnavailable;
   attachmentInput.disabled = attachmentUploading || !homeMode || !attachmentAvailable;
 }
+function clearAttachmentAccess() {
+  attachmentAvailable = false;
+  attachmentListUnavailable = false;
+  attachmentStatus.textContent = "";
+  attachmentList.hidden = true;
+  document.getElementById("chatAttachmentFiles").replaceChildren();
+  document.getElementById("chatAttachmentSummary").textContent = "已上传附件";
+  selectChatAttachment(null);
+  syncAttachmentControls();
+}
+function showAttachmentListUnavailable() {
+  attachmentAvailable = false;
+  attachmentListUnavailable = true;
+  if (!attachmentStatus.textContent || attachmentStatus.textContent.includes("附件暂时不可用")) {
+    attachmentStatus.textContent = "附件暂时不可用，请稍后重试。";
+  }
+  syncAttachmentControls();
+}
+attachmentRetry.addEventListener("click", async () => {
+  attachmentRetry.disabled = true;
+  try { await updateAttachmentList(); }
+  finally { attachmentRetry.disabled = false; }
+});
 async function updateAttachmentList() {
   const request = ++attachmentListRequest;
-  const r = await fetch(attachmentPath, {cache:"no-store"});
+  let r;
+  try {
+    r = await fetch(attachmentPath, {cache:"no-store"});
+  } catch {
+    if (request === attachmentListRequest) showAttachmentListUnavailable();
+    return false;
+  }
   if (request !== attachmentListRequest) return false;
   if (r.status === 401 || r.status === 403 ||
       (r.redirected && new URL(r.url).pathname.endsWith("/login"))) {
-    attachmentAvailable = false;
-    attachmentList.hidden = true;
-    document.getElementById("chatAttachmentFiles").replaceChildren();
-    document.getElementById("chatAttachmentSummary").textContent = "已上传附件";
-    selectChatAttachment(null);
-    syncAttachmentControls();
+    clearAttachmentAccess();
     return false;
   }
-  if (!r.ok) return false;
-  const data = await r.json();
-  if (request !== attachmentListRequest || !Array.isArray(data.files)) return false;
+  if (!r.ok) {
+    // 400/404 mean this account/service does not offer attachments; keep the
+    // entry closed. 5xx/429 are temporary and get a visible retry instead.
+    if (r.status === 400 || r.status === 404) clearAttachmentAccess();
+    else showAttachmentListUnavailable();
+    return false;
+  }
+  let data;
+  try { data = await r.json(); } catch {
+    if (request === attachmentListRequest) showAttachmentListUnavailable();
+    return false;
+  }
+  if (request !== attachmentListRequest) return false;
+  if (!Array.isArray(data.files)) {
+    showAttachmentListUnavailable();
+    return false;
+  }
   const files = data.files.filter(f => attachmentId.test(f.id) && typeof f.name === "string");
   const links = files.map(f => {
     const li = document.createElement("li"), link = document.createElement("a");
@@ -167,6 +210,10 @@ async function updateAttachmentList() {
   document.getElementById("chatAttachmentFiles").replaceChildren(...links);
   document.getElementById("chatAttachmentSummary").textContent = "已上传附件（" + files.length + "）";
   attachmentList.hidden = files.length === 0;
+  if (attachmentListUnavailable && attachmentStatus.textContent.includes("附件暂时不可用")) {
+    attachmentStatus.textContent = "";
+  }
+  attachmentListUnavailable = false;
   attachmentAvailable = true;
   syncAttachmentControls();
   return true;
