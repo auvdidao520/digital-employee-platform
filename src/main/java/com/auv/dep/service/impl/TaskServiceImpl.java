@@ -1,5 +1,6 @@
 package com.auv.dep.service.impl;
 
+import com.auv.dep.common.TaskStateException;
 import com.auv.dep.entity.AgentTaskContext;
 import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.Task;
@@ -19,7 +20,9 @@ import com.auv.dep.vo.DispatchResultVO;
 import com.auv.dep.vo.TaskDetailVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Date;
 import java.util.List;
@@ -53,6 +56,9 @@ public class TaskServiceImpl implements TaskService {
 
     @Autowired
     private AgentService agentService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Override
     public List<Task> list(Integer spaceId, String status, Integer employeeId) {
@@ -133,8 +139,19 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
-    @Transactional
     public Task changeStatus(Integer spaceId, Integer taskId, String action, Double businessScore,
+                             String deliverable, Integer newAssigneeId) {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        Task updated = tx.execute(ignored -> applyStatus(spaceId, taskId, action,
+                businessScore, deliverable, newAssigneeId));
+        if ("打回".equals(action) || "转交".equals(action)) {
+            vikaDispatchService.tryDispatchAttempt(updated);
+            return taskMapper.findById(taskId);
+        }
+        return updated;
+    }
+
+    private Task applyStatus(Integer spaceId, Integer taskId, String action, Double businessScore,
                              String deliverable, Integer newAssigneeId) {
         Task task = requireTaskInSpace(spaceId, taskId);
         if (task.getNativeStage() != null
@@ -172,9 +189,7 @@ public class TaskServiceImpl implements TaskService {
                 break;
             case "打回":
                 requireStatus(task, "待审核", action);
-                update.setStatus("执行中");
-                update.setRejectCount((task.getRejectCount() == null ? 0 : task.getRejectCount()) + 1);
-                taskMapper.update(update);
+                restartAttempt(task, null);
                 addStep(spaceId, taskId, "主管打回重做");
                 break;
             case "转交":
@@ -193,10 +208,7 @@ public class TaskServiceImpl implements TaskService {
                 }
                 // 转交同样受新智能体容量约束，并按其配置换新快照（Issue #24，随本事务一起提交）
                 AgentTaskContext transferCtx = agentService.prepareContext(task, newAssignee, "任务转交");
-                update.setStatus("待接单");
-                update.setAssigneeId(newAssigneeId);
-                update.setTransferCount((task.getTransferCount() == null ? 0 : task.getTransferCount()) + 1);
-                taskMapper.update(update);
+                restartAttempt(task, newAssigneeId);
                 addStep(spaceId, taskId, "任务转交，新负责人：" + newAssignee.getName());
                 agentService.saveContext(transferCtx);
                 break;
@@ -204,6 +216,16 @@ public class TaskServiceImpl implements TaskService {
                 throw new com.auv.dep.common.TaskInputException("未知操作：" + action);
         }
         return taskMapper.findById(taskId);
+    }
+
+    private void restartAttempt(Task previous, Integer newAssigneeId) {
+        if (taskMapper.startNextAttempt(previous, newAssigneeId) != 1) {
+            throw new TaskStateException("工单执行状态已变化，请刷新后再操作");
+        }
+        if (previous.getDeliverable() != null && !previous.getDeliverable().isEmpty()) {
+            addComment(previous.getSpaceId(), previous.getId(), "上一轮产出",
+                    previous.getDeliverable(), null);
+        }
     }
 
     @Override

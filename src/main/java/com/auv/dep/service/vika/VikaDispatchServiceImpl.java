@@ -51,15 +51,21 @@ private AgentTaskContextMapper agentTaskContextMapper;
 
 @Override
 public void tryDispatch(Integer taskId) {
-if (!props.isEnabled()) {
+if (props.isEnabled()) tryDispatchAttempt(taskMapper.findById(taskId));
+}
+
+@Override
+public void tryDispatchAttempt(Task task) {
+if (!props.isEnabled() || task == null || task.getAssigneeId() == null
+|| task.getNativeStage() != null
+|| (!"待接单".equals(task.getStatus()) && !"执行中".equals(task.getStatus()))
+|| (task.getVikaSessionId() != null && !task.getVikaSessionId().isEmpty())) {
 return;
 }
-Task task = taskMapper.findById(taskId);
-if (task == null || task.getAssigneeId() == null) {
-return;
-}
+Integer taskId = task.getId();
 DigitalEmployee employee = employeeMapper.findById(task.getAssigneeId());
 if (employee == null || employee.getVikaInstance() == null
+|| !task.getSpaceId().equals(employee.getSpaceId())
 || employee.getVikaInstance().trim().isEmpty()) {
 return; // 未绑定 Vika：平台内模拟流转
 }
@@ -70,25 +76,19 @@ addStep(taskId, VikaSyncService.SOURCE_PLATFORM,
 "Vika 下发失败：网关不可达（" + props.normalizedBaseUrl() + "），转平台内模拟流转");
 return;
 }
-String sessionId = task.getVikaSessionId();
-if (sessionId == null || sessionId.isEmpty()) {
-sessionId = vikaClient.createSession(instance);
-Task update = new Task();
-update.setId(taskId);
-update.setVikaSessionId(sessionId);
-taskMapper.update(update);
-}
+// Read the current assignment before remote work; if a transfer races,
+// the conditional bind below rejects the obsolete attempt and no chat is sent.
+String message = buildTaskMessage(task);
+String sessionId = vikaClient.createSession(instance);
+if (sessionId == null || sessionId.isEmpty()) throw new VikaException("Vika 未返回会话编号");
+if (taskMapper.bindVikaAttempt(task, sessionId) != 1) return;
 addStep(taskId, VikaSyncService.SOURCE_PLATFORM,
 "任务已下发至 Vika 实例「" + instance + "」（会话 " + sessionId + "）");
 if ("待接单".equals(task.getStatus())) {
-Task update = new Task();
-update.setId(taskId);
-update.setStatus("执行中");
-taskMapper.update(update);
 addStep(taskId, VikaSyncService.SOURCE_VIKA, employee.getName() + "（Vika）接单，开始执行");
 }
 // 同步 chat：阻塞到 Agent 执行结束，响应返回即完成信号
-VikaChatResult result = vikaClient.chat(sessionId, instance, buildTaskMessage(task));
+VikaChatResult result = vikaClient.chat(sessionId, instance, message);
 vikaSyncService.ingestChatResult(taskId, result);
 } catch (VikaException e) {
 // 不中断派单：留痕后等待定时/手动同步回收（会话可能已建，记录可经会话详情补拉）

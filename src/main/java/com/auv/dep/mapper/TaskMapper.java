@@ -14,6 +14,8 @@ public interface TaskMapper {
     Task findById(Integer id);
     int insert(Task task);
     int update(Task task);
+    int startNextAttempt(@Param("expected") Task expected, @Param("newAssigneeId") Integer newAssigneeId);
+    int bindVikaAttempt(@Param("expected") Task expected, @Param("sessionId") String sessionId);
     int finishVikaResult(@Param("expected") Task expected, @Param("deliverable") String deliverable);
     /** Claim a pending legacy task once, including if automatic and manual assignment race. */
     int claimPendingAssignment(@Param("spaceId") Integer spaceId, @Param("taskId") Integer taskId,
