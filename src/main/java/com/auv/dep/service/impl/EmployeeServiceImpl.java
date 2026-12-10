@@ -155,7 +155,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     private void enrich(DigitalEmployee e) {
         int active = employeeMapper.countActiveTasks(e.getId());
         e.setActiveTaskCount(active);
-        e.setTodayTaskCount(agentTaskContextMapper.countTodayAssignments(e.getId(), null));
+        e.setTodayTaskCount(agentTaskContextMapper.countTodayAssignments(e.getId()));
         if (e.archivedFlag()) {
             e.setAgentStatus("已归档");
         } else if ("停用".equals(e.getStatus())) {

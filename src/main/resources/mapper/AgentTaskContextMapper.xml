@@ -20,13 +20,18 @@
         DELETE FROM agent_task_context WHERE task_id = #{taskId}
     </delete>
     <select id="countByEmployeeId" resultType="int">
-        SELECT COUNT(*) FROM agent_task_context WHERE employee_id = #{employeeId}
+        SELECT COUNT(*) FROM agent_task_context_history WHERE employee_id = #{employeeId}
     </select>
     <select id="countTodayAssignments" resultType="int">
-        SELECT COUNT(*) FROM task t
-        WHERE t.assignee_id = #{employeeId}
-        <if test="excludeTaskId != null">AND t.id != #{excludeTaskId}</if>
-        AND date(COALESCE((SELECT c.create_time FROM agent_task_context c WHERE c.task_id = t.id),
-                          t.create_time)) = date('now', 'localtime')
+        SELECT
+          (SELECT COUNT(*) FROM agent_task_context_history h
+           WHERE h.employee_id = #{employeeId}
+           AND h.create_time &gt;= datetime('now', 'localtime', 'start of day', 'utc')
+           AND h.create_time &lt; datetime('now', 'localtime', 'start of day', '+1 day', 'utc'))
+        + (SELECT COUNT(*) FROM task t
+           WHERE t.assignee_id = #{employeeId}
+           AND NOT EXISTS (SELECT 1 FROM agent_task_context c WHERE c.task_id = t.id)
+           AND t.create_time &gt;= datetime('now', 'localtime', 'start of day', 'utc')
+           AND t.create_time &lt; datetime('now', 'localtime', 'start of day', '+1 day', 'utc'))
     </select>
 </mapper>
