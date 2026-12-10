@@ -155,20 +155,20 @@ return today < config.getDailyTaskLimit();
 @Override
 public AgentTaskContext prepareContext(Task task, DigitalEmployee employee, String dispatchMode) {
 if (employee.archivedFlag()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已归档，不能接单");
+throw new TaskStateException("智能体「" + employee.getName() + "」已归档，不能接单");
 }
 if ("停用".equals(employee.getStatus())) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已停用，不能接单");
+throw new TaskStateException("智能体「" + employee.getName() + "」已停用，不能接单");
 }
 AgentConfig config = configOf(employee.getSpaceId(), employee.getId());
 int active = employeeMapper.countActiveTasksExcluding(employee.getId(), task.getId());
 if (active >= config.getConcurrencyLimit()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已达并发上限（"
+throw new TaskStateException("智能体「" + employee.getName() + "」已达并发上限（"
 + active + "/" + config.getConcurrencyLimit() + "），不能再接新任务");
 }
 int today = contextMapper.countTodayAssignments(employee.getId());
 if (today >= config.getDailyTaskLimit()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已达每日任务上限（"
+throw new TaskStateException("智能体「" + employee.getName() + "」已达每日任务上限（"
 + today + "/" + config.getDailyTaskLimit() + "），不能再接新任务");
 }
 
