@@ -60,6 +60,24 @@ async function sendComment(btn) {
     if (btn) btn.disabled = false;
   }
 }
+let stepSending = false;
+async function appendStep(btn) {
+  if (stepSending) return;
+  const box = document.getElementById("inStep");
+  stepSending = true;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await post(CTX + "/api/tasks/" + TASK_ID + "/steps", { content: box.value });
+    if (r.code !== 0) { alert(r.msg || "追加步骤失败"); return; }
+    box.value = "";
+    load();
+  } catch (e) {
+    alert("追加步骤失败：" + (e && e.message ? e.message : "网络异常，请重试"));
+  } finally {
+    stepSending = false;
+    if (btn) btn.disabled = false;
+  }
+}
 function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
     .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
@@ -160,7 +178,7 @@ function load() {
           \${t.vikaSessionId ? `<div class="actions"><span style="font-size:12.5px;color:var(--muted)">Vika 会话：\${esc(t.vikaSessionId)}</span>
             <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/sync-vika').then(r=>{alert((r.data && r.data.message) || r.msg);load()})"><i data-lucide="refresh-cw"></i>同步 Vika 记录</button></div>` : ""}
           \${t.nativeStage ? '': `<div class="actions"><input id="inStep" placeholder="追加一条执行步骤" size="30">
-            <button class="ghost" onclick="post(CTX+'/api/tasks/'+TASK_ID+'/steps',{content:document.getElementById('inStep').value}).then(()=>load())"><i data-lucide="plus"></i>追加步骤</button></div>`}
+            <button class="ghost" onclick="appendStep(this)"><i data-lucide="plus"></i>追加步骤</button></div>`}
           <h3 style="margin-top:16px">协作留言</h3>
           \${d.comments.map(c => `<div class="cmt"><b>\${esc(c.authorName)}</b><span>\${fmt(c.createTime)}</span><br>\${esc(c.content)}</div>`).join("") || '<p style="color:var(--muted);font-size:13.5px">暂无留言</p>'}
           <textarea class="ta" id="inComment" placeholder="写一条协作留言" style="margin-top:10px"></textarea>
