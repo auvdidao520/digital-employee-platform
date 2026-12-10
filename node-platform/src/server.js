@@ -934,6 +934,14 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     const result = await dispatch.submit(spaceId, {
       memberId:employee, requestId, instruction:text
     }, { memberId:employee, ...target });
+    // A pause landing between the plan check and submission is still just a
+    // pause when the approved binding remains current; a changed binding
+    // keeps the target-unavailable refusal and is never reassigned.
+    if (result.state === "target-unavailable") {
+      const binding = store.dispatchBindingsForSpace(spaceId).find(row => row.memberId === employee);
+      if (binding?.generation === target.generation && binding.bindingKey === target.bindingKey &&
+          store.isDispatchPaused(spaceId, employee, target.generation)) return { state:"paused" };
+    }
     return { state:result.state };
   }
 
@@ -949,7 +957,8 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
     if (result.state === "missing") return renderLeaderPlans(response, principal, id, 404, "步骤不存在或方案尚未批准。");
     if (result.state === "blocked") return renderLeaderPlans(response, principal, id, 409, "先核验前置步骤的交付报告。");
     if (!["accepted","reported","ended"].includes(result.state)) {
-      return renderLeaderPlans(response, principal, id, 409, result.state === "target-unavailable" ?
+      return renderLeaderPlans(response, principal, id, 409, result.state === "paused" ?
+        "员工暂停接单，恢复接单后可派发这一步，未改派。" : result.state === "target-unavailable" ?
         "原员工绑定不可用，未改派。" : "未确认接收。若生成了工单，重试仍使用原工单。");
     }
     return redirect(response, leaderPlanPath + "?id=" + id);
