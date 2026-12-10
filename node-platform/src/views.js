@@ -600,6 +600,7 @@ const stopStateText={
   idle:"已核对原实例、原工单和当前轮次。确认后才请求撤回。",
   requested:"已提交请求，原实例尚未确认停止。",
   stopped:"原实例已确认：撤回请求已停止原工单。",
+  "stopped-not-saved":"原实例已确认停止，但平台尚未保存回执。请刷新核对，不必再次发起撤回。",
   "observed-stopped":"原实例已停止；无法归因于此次网页请求。",
   "already-ended":"原工单已结束，没有执行停止；已记录报告保留。",
   "wrong-round":"原工单已进入其他轮次，未执行停止。",
@@ -617,7 +618,7 @@ export function taskStopPage(principal,{anchor,back,state,detailHref}) {
     ${state==="idle" ? `<form method="post" action="/tasks/stop/request" class="dispatch-compose">
       <input type="hidden" name="anchor" value="${escape(anchor)}">${taskBackField(back)}
       <button class="btn" type="submit">确认撤回原工单</button></form>` : ""}
-    ${["requested","unavailable","not-observed"].includes(state) ?
+    ${["requested","unavailable","not-observed","stopped-not-saved"].includes(state) ?
       `<p><a class="conversation-link" href="${escape(stopHref(anchor,back))}">核对撤回状态</a></p>` : ""}
     <p><a class="conversation-link" href="${escape(detailHref)}">返回原工单</a></p>
   </section>`);

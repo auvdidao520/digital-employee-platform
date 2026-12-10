@@ -72,7 +72,13 @@ test("web cancellation keeps the original owner and the selected return context"
   assert.equal(store.recordDispatchAcceptance(1,proof),"recorded");
   const [{anchor}]=store.conversationsForSpace(1);
   const digests=new Map([a,b].map(owner=>[tokenDigest(owner.cookie),owner.principal]));
-  const app=createPlatformServer({...store,principalForSession:digest=>digests.get(digest)},[approval],null,[],{nativeStopEnabled:true});
+  let failLocalReceipt=false;
+  const app=createPlatformServer({...store,principalForSession:digest=>digests.get(digest),
+    recordDispatchTerminalObservation(...args) {
+      if(failLocalReceipt) throw new Error("isolated receipt write failure");
+      return store.recordDispatchTerminalObservation(...args);
+    }
+  },[approval],null,[],{nativeStopEnabled:true});
   await once(app.listen(0,"127.0.0.1"),"listening");
   t.after(()=>new Promise(resolve=>app.close(resolve)));
   const port=app.address().port,base="http://127.0.0.1:"+port;
@@ -96,8 +102,21 @@ test("web cancellation keeps the original owner and the selected return context"
   assert.match(page,/已提交请求，原实例尚未确认停止/);
   assert.doesNotMatch(page,/撤回请求已停止/);
   assert.match(page,/triage=unconfirmed">返回原工单/);
+  assert.deepEqual(store.dispatchTriageForSpace(1,"ended",[approval]).entries,[]);
   state="stopped";
+  failLocalReceipt=true;
+  const incomplete=await get(control);
+  assert.equal(incomplete.status,503);
+  assert.match(await incomplete.text(),/原实例已确认停止，但平台尚未保存回执/);
+  assert.deepEqual(store.dispatchTriageForSpace(1,"ended",[approval]).entries,[]);
+  failLocalReceipt=false;
   assert.match(await (await get(control)).text(),/撤回请求已停止原工单/);
+  const stopped=store.dispatchTriageForSpace(1,"ended",[approval]).entries;
+  assert.equal(stopped.length,1);
+  assert.equal(stopped[0].anchor,anchor);
+  assert.equal(stopped[0].state,"ended");
+  assert.match(stopped[0].label,/已确认停止/);
+  assert.deepEqual(store.dispatchTriageForSpace(2,"ended",[]).entries,[]);
   assert.equal(observed.length,1);
   state="already-ended";
   assert.equal(store.recordDispatchResult(1,proof,{state:"result",taskId:"t1",round:1,reportId:1,

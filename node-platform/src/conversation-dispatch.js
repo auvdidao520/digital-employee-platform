@@ -61,24 +61,26 @@ export function conversationDispatch(store, approvals) {
     return binding ? targets(spaceId).find(approval => eligible(spaceId,binding,approval)) ?? null : null;
   }
 
+  function recordTerminal(spaceId,intent,pinned,state,stillAllowed) {
+    try {
+      return store.recordDispatchTerminalObservation(spaceId, {
+        intentId:intent.id,bindingGeneration:intent.bindingGeneration,
+        attemptKey:intent.attemptKey,bridgeBinding:pinned.bridgeBinding
+      },state,Date.now(),stillAllowed);
+    } catch (error) {
+      console.error("原实例回执记录失败",error);
+      return false;
+    }
+  }
+
   const pendingReports = new Map();
   async function pullReport(spaceId, intent, pinned, approval, stillAllowed) {
     const result = await readVikaRoundResult(approval, intent.attemptKey);
     if (stillAllowed && !stillAllowed()) return "authority-revoked";
     if (reportTarget(spaceId, intent, pinned) !== approval) return "target-unavailable";
     if (result.state !== "result") {
-      if (observedTerminalState(result.state)) {
-        try {
-          const saved = store.recordDispatchTerminalObservation(spaceId, {
-            intentId: intent.id, bindingGeneration: intent.bindingGeneration,
-            attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-          }, result.state, Date.now(), stillAllowed);
-          if (!saved) return "observation-not-saved";
-        } catch (error) {
-          console.error("原实例回执记录失败", error);
-          return "observation-not-saved";
-        }
-      }
+      if (observedTerminalState(result.state) &&
+          !recordTerminal(spaceId,intent,pinned,result.state,stillAllowed)) return "observation-not-saved";
       return result.state;
     }
     const outcome = store.recordDispatchResult(spaceId, {
@@ -141,6 +143,8 @@ export function conversationDispatch(store, approvals) {
       if (submit && store.dispatchResultForSpace(spaceId,intent.id)) return "already-ended";
       const status=await readVikaStop(approval,intent.attemptKey,submit);
       if(reportTarget(spaceId,intent,pinned)!==approval)return "unavailable";
+      if ((status.state==="stopped" || status.state==="observed-stopped") &&
+          !recordTerminal(spaceId,intent,pinned,"stopped")) return "stopped-not-saved";
       return status.state;
     },
     followups(spaceId,anchor) {

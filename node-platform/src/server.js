@@ -593,7 +593,7 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
       try{state=await dispatch.nativeStop(principal.spaceId,anchor,submit);}
       catch(error){ console.error("核对原工单撤回失败",error);state="unavailable"; }
     }
-    const code=state==="missing"?404:state==="unavailable"?503:submit && state==="requested"?202:200;
+    const code=state==="missing"?404:["unavailable","stopped-not-saved"].includes(state)?503:submit && state==="requested"?202:200;
     return html(response,code,taskStopPage(principal,{anchor,back,state,detailHref:taskDetailHref(anchor,back)}));
   }
 
