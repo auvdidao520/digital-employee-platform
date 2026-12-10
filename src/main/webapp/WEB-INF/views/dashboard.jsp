@@ -65,9 +65,12 @@ function renderFeed(tasks) {
 }
 function renderTrend(tasks) {
   const days = [], counts = [];
+  // 服务端 createTime 是北京时间（GMT+8）字符串，横轴与分桶统一按北京时间日期计算，
+  // 与浏览器所在时区无关（Issue #273）；中国无夏令时，固定 +8 偏移即可。
+  const beijingNow = new Date(Date.now() + 8 * 3600 * 1000);
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i);
-    const key = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const d = new Date(Date.UTC(beijingNow.getUTCFullYear(), beijingNow.getUTCMonth(), beijingNow.getUTCDate() - i));
+    const key = d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
     days.push(key.slice(5));
     counts.push(tasks.filter(x => (x.createTime || "").slice(0, 10) === key).length);
   }
