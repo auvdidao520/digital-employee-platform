@@ -95,7 +95,7 @@ function load() {
         </div>
         <div class="panel rv"><h3>测试运行 <span class="tag t-review" style="margin-left:6px">平台内模拟</span></h3>
           <div style="display:flex;gap:10px">
-            <input id="testInput" placeholder="输入一句话，模拟该智能体执行一次" style="flex:1;padding:10px 12px;border:1px solid #d2d2d7;border-radius:10px;font:inherit;font-size:14px">
+            <input class="test-input" id="testInput" placeholder="输入一句话，模拟该智能体执行一次">
             <button class="btn" onclick="testRun()"><i data-lucide="play"></i>运行</button>
           </div>
           <div id="testResult"></div>
