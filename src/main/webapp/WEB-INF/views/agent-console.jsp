@@ -98,20 +98,26 @@ function load() {
     icons(app); animateBars(app); reveal(document);
   });
 }
-function saveConfig() {
+function readConfig() {
   const tools = [...document.querySelectorAll(".tool-check:checked")].map(x => x.value).join(",");
-  const body = { systemPrompt: document.getElementById("cPrompt").value,
+  return { systemPrompt: document.getElementById("cPrompt").value,
     tools: tools, memoryEnabled: document.getElementById("cMemory").checked,
     temperature: parseFloat(document.getElementById("cTemp").value),
     maxTokens: parseInt(document.getElementById("cTokens").value, 10),
     concurrencyLimit: parseInt(document.getElementById("cConc").value, 10),
     dailyTaskLimit: parseInt(document.getElementById("cDaily").value, 10) };
+}
+function saveConfig() {
+  const body = readConfig();
+  const submitted = JSON.stringify(body);
   fetch(CTX + "/api/agents/" + EMP_ID + "/config", { method: "PUT",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    headers: { "Content-Type": "application/json" }, body: submitted })
     .then(r => r.json()).then(res => {
       if (res.code !== 0) { alert(res.msg); return; }
-      toast("配置已保存，后续新分配任务按新配置生成快照"); load();
-    });
+      toast("配置已保存，后续新分配任务按新配置生成快照");
+      // 等待回执期间又改了表单时不 load() 重建，未提交的新草稿不能被回执擦掉（#390）
+      if (JSON.stringify(readConfig()) === submitted) load();
+    }).catch(() => alert("保存请求失败，请检查网络后重试"));
 }
 function toggleEnabled(currentlyEnabled) {
   fetch(CTX + "/api/agents/" + EMP_ID + "/activation", { method: "POST",
