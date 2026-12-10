@@ -25,7 +25,8 @@ function page(overrides) {
   let sequence=0, aborts=0;
   const form=get("pubForm");
   form.querySelector = ()=>get("pSubmit");
-  form.reset = ()=>{ ++aborts; };
+  const fields={pTitle:{value:"A new task"},pContent:{value:"hello"},pPriority:{value:"中"},pSkill:{value:""},pDeadline:{value:""}};
+  form.reset = ()=>{ ++aborts; fields.pTitle.value=""; fields.pContent.value=""; fields.pPriority.value="中"; fields.pSkill.value=""; fields.pDeadline.value=""; };
   const defaults = {
     "/api/tasks": init=>init.method==="POST" ? ok({id:8}) : ok([seed]),
     "/api/agents": ()=>ok([{employee:{id:1,name:"A"}},{employee:{id:2,name:"B"}}]),
@@ -36,7 +37,7 @@ function page(overrides) {
   const routes={...defaults,...overrides};
   const sandbox={
     filters:get("filters"), taskBody:get("taskBody"), pubForm:form,
-    pTitle:{value:"A new task"},pContent:{value:"hello"},pPriority:{value:"中"},pSkill:{value:""},pDeadline:{value:""},
+    ...fields,
     document:{getElementById:get,activeElement:null,querySelectorAll:()=>[]},
     esc:x=>String(x??""), location:{hash:""}, icons(){},reveal(){},
     fetch:async (path,init={})=>{
@@ -105,6 +106,29 @@ test("a confirmed creation with failed auto dispatch is reported as a partial su
   assert.match(p.messages.join("\n"),/任务已发布.*自动派单失败/);
   assert.equal(p.resets(),1);
   assert.equal(p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="GET").length,2);
+});
+
+test("a late auto-dispatch receipt does not clear the next draft typed while waiting (Issue #407)",async()=>{
+  let confirmDispatch;
+  const p=page({"/api/tasks/8/dispatch":()=>new Promise(resolve=>{confirmDispatch=resolve;})});
+  await settle();
+  p.sandbox.pPriority.value="高";
+  p.sandbox.pSkill.value="代码审查";
+  p.sandbox.pDeadline.value="2026-12-11T10:00";
+  const publishing=p.form.onsubmit({preventDefault(){}});
+  await settle();
+  assert.equal(p.requests.filter(([url,method])=>url==="/api/tasks"&&method==="POST").length,1);
+  assert.ok(p.requests.some(([url])=>url==="/api/tasks/8/dispatch"),"creation confirmed, dispatch still pending");
+  p.sandbox.pTitle.value="下一张工单";
+  p.sandbox.pContent.value="等待期间新填的正文";
+  confirmDispatch(ok({reason:"delivered"}));
+  await publishing; await settle();
+  assert.equal(p.sandbox.pTitle.value,"下一张工单");
+  assert.equal(p.sandbox.pContent.value,"等待期间新填的正文");
+  assert.equal(p.sandbox.pPriority.value,"中");
+  assert.equal(p.sandbox.pSkill.value,"");
+  assert.equal(p.sandbox.pDeadline.value,"");
+  assert.equal(p.resets(),0);
 });
 
 test("failed manual assignment gives feedback rather than an unhandled rejection",async()=>{

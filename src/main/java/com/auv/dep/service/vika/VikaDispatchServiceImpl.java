@@ -13,7 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.text.SimpleDateFormat;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
 * 下发流程（与 OVSA 真实形态对齐，见 Issue #14 调研评论）：
@@ -29,6 +30,11 @@ import java.text.SimpleDateFormat;
 public class VikaDispatchServiceImpl implements VikaDispatchService {
 
 private static final Logger log = LoggerFactory.getLogger(VikaDispatchServiceImpl.class);
+
+/** 截止时间发送口径（Issue #420）：库内 UTC 存储，发给 Vika 统一北京时间并标注时区，
+ * 与工单详情 @JsonFormat GMT+8 同口径，不随 JVM 默认时区漂移 */
+private static final DateTimeFormatter DEADLINE_FORMAT =
+DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"));
 
 @Autowired
 private VikaProperties props;
@@ -145,7 +151,7 @@ if (task.getRequiredSkill()!= null &&!task.getRequiredSkill().isEmpty()) {
 sb.append("\n").append(task.getRequiredSkill());
 }
 if (task.getDeadline()!= null) {
-sb.append("\n").append(new SimpleDateFormat("yyyy-MM-dd HH:mm").format(task.getDeadline()));
+sb.append("\n截止时间：").append(DEADLINE_FORMAT.format(task.getDeadline().toInstant())).append("（北京时间）");
 }
 sb.append("\n请执行该任务，完成后在回复中给出产出物摘要。");
 return sb.toString();

@@ -193,6 +193,10 @@ pubForm.onsubmit = async ev => {
       // 截止时间按北京时间墙钟发送（yyyy-MM-dd HH:mm，与后端 Task.deadline 的 GMT+8 约定一致，
       // 存储为 UTC）；不经 Date 换算，避免随浏览器时区漂移、也避免 ISO 字符串被后端拒绝（Issue #419）
       requiredSkill:pSkill.value, deadline:pDeadline.value ? pDeadline.value.slice(0,16).replace("T"," ") : null};
+    // Snapshot submitted values: waiting for creation/dispatch must not let the
+    // late receipt wipe a next draft typed into the still-enabled inputs.
+    const submitted = [[pTitle,""],[pContent,""],[pPriority,"中"],[pSkill,""],[pDeadline,""]]
+      .map(([field,fallback]) => [field, field.value, fallback]);
     const created = await taskRequest("/api/tasks", jsonPost(body));
     if (!Number.isSafeInteger(created?.id) || created.id < 1) throw Error("未能确认任务编号");
     try {
@@ -201,7 +205,10 @@ pubForm.onsubmit = async ev => {
     } catch (error) {
       toast("任务已发布，但自动派单失败。请到列表重试：" + error.message);
     } finally {
-      pubForm.reset();
+      if (submitted.every(([field,value]) => field.value === value)) pubForm.reset();
+      else submitted.forEach(([field,value,fallback]) => {
+        if (field.value === value) field.value = fallback;
+      });
       load();
     }
   } catch (error) {
