@@ -20,7 +20,6 @@
   <aside class="sess-col">
     <div class="sess-brand">
       <h1>数字员工平台</h1>
-      <button class="btn sess-new" type="button" onclick="showNew()" aria-label="新建工单" title="新建工单"><i data-lucide="plus"></i><span>新建工单</span></button>
     </div>
     <dep:workspaceNav contextPath="${ctx}" activePath="/chat" variant="chat" />
     <div class="chat-resize" id="leftResize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" aria-controls="workspaceSidebar" tabindex="0"></div>
@@ -475,31 +474,6 @@ async function openTask(id) {
   flow.scrollTop = flow.scrollHeight;
 }
 
-function showNew() {
-  changeComposerScope(null);
-  homeMode = false;
-  clearTimeout(historyTimer);
-  historyRequest++;
-  currentId = null; currentTask = null;
-  updateLeaderStatus();
-  document.querySelectorAll(".sess-item").forEach(el => el.classList.remove("on"));
-  document.getElementById("headTitle").textContent = "新建工单";
-  document.getElementById("headBadge").innerHTML = "";
-  document.getElementById("headProg").style.display = "none";
-  document.getElementById("headDetail").style.display = "none";
-  document.getElementById("composer").style.display = "none";
-  document.getElementById("chatFlow").innerHTML =
-    '<div class="new-sess rv"><h3>新建工单</h3>' +
-    '<div class="field" style="margin-bottom:12px"><label>任务标题</label><input id="nTitle" maxlength="200" placeholder="如：订单服务代码审查"></div>' +
-    '<div class="field" style="margin-bottom:12px"><label>需求说明</label><textarea id="nContent" rows="4" maxlength="4000" placeholder="描述任务和期望结果，数字领导会安排数字员工执行"></textarea></div>' +
-    '<div class="form-grid">' +
-    '<div class="field"><label>所需技能</label><input id="nSkill" maxlength="100" placeholder="如：数据汇总"></div>' +
-    '<div class="field"><label>优先级</label><select id="nPriority"><option>高</option><option selected>中</option><option>低</option></select></div></div>' +
-    '<button class="btn" style="margin-top:16px" onclick="createTask()"><i data-lucide="send"></i>创建并派工</button></div>';
-  icons(document.getElementById("chatFlow"));
-  document.getElementById("nTitle").focus();
-}
-
 // Keep one stable key per unchanged submission across transport failures.
 const requestOwner=document.getElementById("bootMe").dataset.owner;
 async function requestFor(kind,data) {
@@ -529,32 +503,6 @@ async function retryDispatch(id) {
     toast("派单未确认：" + e.message + "。请稍后重试派单。");
   } finally {
     dispatchBusy = false;
-  }
-}
-
-async function createTask() {
-  if (pendingLabel) return;
-  const title = document.getElementById("nTitle").value.trim();
-  const content = document.getElementById("nContent").value.trim();
-  if (!title || !content) { toast("请填写任务标题与需求说明"); return; }
-  pendingLabel = "正在登记工单";
-  updateLeaderStatus();
-  try {
-    const payload = { title, content, requiredSkill: document.getElementById("nSkill").value.trim(),
-      priority: document.getElementById("nPriority").value };
-    const requestId = await requestFor("form",payload);
-    const task = await api("/api/chat/leader/work-orders", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({...payload, requestId})
-    });
-    clearRequest("form");
-    toast("工单已登记，等待数字领导派工");
-    await loadSessions(task.id);
-  } catch (error) {
-    toast(error.message || "工单创建失败");
-  } finally {
-    pendingLabel = "";
-    updateLeaderStatus();
   }
 }
 
