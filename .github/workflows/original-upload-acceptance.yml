@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify original page regressions
+        run: node --test src/test/js/*.test.cjs
       - name: Build the original Java WAR
         run: mvn -B -DskipTests package
       - name: Install pinned Chromium test tooling
