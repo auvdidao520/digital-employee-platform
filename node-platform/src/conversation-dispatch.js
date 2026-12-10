@@ -67,12 +67,16 @@ export function conversationDispatch(store, approvals) {
     if (stillAllowed && !stillAllowed()) return "authority-revoked";
     if (reportTarget(spaceId, intent, pinned) !== approval) return "target-unavailable";
     if (result.state !== "result") {
-      if (observedTerminalState(result.state)) {
+      // A verified empty final report means the original instance ended without
+      // a successful report; record that terminal fact so the triage board can
+      // find it, while callers still see "no-result" for the detail notice.
+      const observed = result.state === "no-result" ? "ended-without-result" : result.state;
+      if (observedTerminalState(observed)) {
         try {
           const saved = store.recordDispatchTerminalObservation(spaceId, {
             intentId: intent.id, bindingGeneration: intent.bindingGeneration,
             attemptKey: intent.attemptKey, bridgeBinding: pinned.bridgeBinding
-          }, result.state, Date.now(), stillAllowed);
+          }, observed, Date.now(), stillAllowed);
           if (!saved) return "observation-not-saved";
         } catch (error) {
           console.error("原实例回执记录失败", error);
