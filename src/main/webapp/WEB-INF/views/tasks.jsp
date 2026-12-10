@@ -27,7 +27,7 @@
       <div class="field"><label>优先级</label><select id="pPriority"><option>高</option><option selected>中</option><option>低</option></select></div>
       <div class="field"><label>所需技能</label><input id="pSkill" placeholder="如：代码审查"></div>
       <div class="field" style="grid-column:span 2"><label>任务说明</label><input id="pContent"></div>
-      <div class="field"><label>截止时间</label><input id="pDeadline" type="datetime-local"></div>
+      <div class="field"><label>截止时间（北京时间）</label><input id="pDeadline" type="datetime-local"></div>
       <div class="field"><label>&nbsp;</label><button class="btn" style="margin-top:0" id="pSubmit" type="submit"><i data-lucide="send"></i>发布并自动派单</button></div>
     </form>
   </div>
@@ -190,7 +190,9 @@ pubForm.onsubmit = async ev => {
   publishButton.disabled = true;
   try {
     const body = {title:pTitle.value, content:pContent.value, priority:pPriority.value,
-      requiredSkill:pSkill.value, deadline:pDeadline.value ? new Date(pDeadline.value).toISOString() : null};
+      // 截止时间按北京时间墙钟发送（yyyy-MM-dd HH:mm，与后端 Task.deadline 的 GMT+8 约定一致，
+      // 存储为 UTC）；不经 Date 换算，避免随浏览器时区漂移、也避免 ISO 字符串被后端拒绝（Issue #419）
+      requiredSkill:pSkill.value, deadline:pDeadline.value ? pDeadline.value.slice(0,16).replace("T"," ") : null};
     // Snapshot submitted values: waiting for creation/dispatch must not let the
     // late receipt wipe a next draft typed into the still-enabled inputs.
     const submitted = [[pTitle,""],[pContent,""],[pPriority,"中"],[pSkill,""],[pDeadline,""]]
