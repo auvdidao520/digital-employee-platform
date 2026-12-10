@@ -236,16 +236,25 @@ public class EmployeeDeleteGuardSmokeTest {
 
     @Test
     public void archivedEmployeeCannotBeEnabledOrDisabled() {
-        // 种子员工 5 已归档：启用/停用都应明确拒绝，不得回成功却依然不可用（#286）
+        // 自备员工并归档（不依赖其他用例的执行顺序）：启用/停用都应明确拒绝，
+        // 不得回成功却依然不可用（#286）
+        DigitalEmployee e = new DigitalEmployee();
+        e.setName("冒烟：归档后启停");
+        e.setRoleType("代码审查");
+        e.setSkills("代码审查");
+        e.setBaseModel("doubao-seed-1.6");
+        e = employees().create(SEED_SPACE, e);
+        assertTrue(employees().delete(SEED_SPACE, e.getId()));
+
         AgentService agents = ctx.getBean(AgentService.class);
         for (boolean enabled : new boolean[]{true, false}) {
             try {
-                agents.setEnabled(SEED_SPACE, 5, enabled);
+                agents.setEnabled(SEED_SPACE, e.getId(), enabled);
                 fail("已归档员工 setEnabled(" + enabled + ") 应被拒绝");
-            } catch (com.auv.dep.common.TaskStateException e) {
-                assertTrue(e.getMessage().contains("已归档"));
+            } catch (com.auv.dep.common.TaskStateException ex) {
+                assertTrue(ex.getMessage().contains("已归档"));
             }
         }
-        assertEquals("已归档", employees().get(SEED_SPACE, 5).getAgentStatus());
+        assertEquals("已归档", employees().get(SEED_SPACE, e.getId()).getAgentStatus());
     }
 }
