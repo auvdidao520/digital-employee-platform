@@ -72,7 +72,6 @@
       <div><dt>待审核</dt><dd id="leaderReview">0</dd></div>
       <div><dt>已完成</dt><dd id="leaderDone">0</dd></div>
     </dl>
-    <a class="leader-board" href="${ctx}/board/employees"><i data-lucide="users"></i>员工工作状态<i data-lucide="chevron-right"></i></a>
     <h3 class="leader-tickets-title" id="leaderTicketsTitle">工单</h3>
     <div class="sess-list" id="sessList" role="region" aria-labelledby="leaderTicketsTitle">
       <div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div><div class="skel skel-sess"></div>
@@ -96,6 +95,8 @@ let dispatchBusy = false;
 let historyRequest = 0;
 let historyTimer;
 let renderedHistory = null;
+let visibleNativeOrders = [], nativeOrdersUnavailable = false, legacyOrders = [];
+const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
 const composerInput = document.getElementById("composerInput");
 const composerDrafts = new Map();
 const submittingComments = new Set();
@@ -151,7 +152,7 @@ function selectTask(id) {
   document.getElementById("headTitle").focus({preventScroll:true});
 }
 document.getElementById("sessList").addEventListener("click", event => {
-  const ticket = event.target.closest(".sess-item");
+  const ticket = event.target.closest(".sess-item[data-id]");
   if (ticket) selectTask(Number(ticket.dataset.id));
 });
 document.getElementById("chatBack").addEventListener("click", () => {
@@ -259,16 +260,30 @@ async function api(path, opts) {
 function badge(st) { return '<span class="tag ' + (STATUS_CLASS[st] || "") + '">' + esc(st) + '</span>'; }
 
 async function refreshTickets() {
-  const list = await api("/api/tasks");
-  updateLeaderWork(list);
+  legacyOrders = await api("/api/tasks");
+  renderTickets();
+}
+function renderTickets() {
+  const list = legacyOrders;
+  updateLeaderWork(list.concat(visibleNativeOrders));
   const box = document.getElementById("sessList");
-  if (!list.length) { box.innerHTML = '<div class="empty">暂无工单</div>'; return; }
-  box.innerHTML = list.map(t =>
+  const native = visibleNativeOrders.map(t => {
+    const key = nativeOrderKey(t.id);
+    return key ? '<a class="sess-item" data-native-order="' + key + '" href="' + CTX + '/chat#' + key + '">' +
+      '<span class="t">' + esc(t.title) + '</span><span class="m">' + badge(t.status) + '</span></a>' : '';
+  }).join("");
+  const notice = nativeOrdersUnavailable ? '<div class="empty">数字领导工单暂不可读取</div>' : "";
+  const legacy = list.map(t =>
     '<button type="button" class="sess-item' + (t.id === currentId ? " on" : "") + '" data-id="' + t.id + '">' +
     '<span class="t">' + esc(t.title) + '</span>' +
     '<span class="m"><span class="sum">' + esc(t.content || "") + '</span>' +
     (t.status === "待审核" ? '<span class="tag t-review">待你审核</span>' : t.nativeStage ? badge(t.status) : '<span class="tm">' + esc(t.createTime ? t.createTime.substring(5) : "") + '</span>') + '</span></button>').join("");
-  icons(box);
+  const markup = (native + legacy + notice) || '<div class="empty">暂无工单</div>';
+  if (box._workOrderMarkup !== markup) {
+    box._workOrderMarkup = markup;
+    box.innerHTML = markup;
+    icons(box);
+  }
 }
 
 async function loadSessions(selectId) {
@@ -305,6 +320,8 @@ async function refreshHomeHistory(followLatest) {
     const turns = await api("/api/chat/leader");
     if (version !== historyRequest || !homeMode) return;
     const scrollTop = flow.scrollTop;
+    nativeOrdersUnavailable = turns.some(turn => turn.nativeWorkOrdersUnavailable);
+    if (!nativeOrdersUnavailable) visibleNativeOrders = turns.flatMap(turn => turn.nativeWorkOrders || []).reverse();
     let waiting = false;
     const markup = turns.map(turn => {
       const user = textMessage("me", "我", turn.user);
@@ -335,17 +352,22 @@ async function refreshHomeHistory(followLatest) {
     document.getElementById("composer").style.display = "block";
     document.getElementById("sendBtn").disabled = waiting || Boolean(pendingLabel);
     if (followLatest) {
-      const lastMessage = flow.lastElementChild;
-      if (lastMessage && turns.length) flow.scrollTop = lastMessage.offsetTop - 12;
+      if (!scrollToNativeOrder()) {
+        const lastMessage = flow.lastElementChild;
+        if (lastMessage && turns.length) flow.scrollTop = lastMessage.offsetTop - 12;
+      }
     } else {
       flow.scrollTop = scrollTop;
     }
+    renderTickets();
     refreshTickets().catch(() => {});
-    if (waiting || turns.some(turn => turn.active)) {
-      historyTimer = setTimeout(() => refreshHomeHistory(false), 2500);
+    if (waiting || turns.some(turn => turn.active) || nativeOrdersUnavailable) {
+      historyTimer = setTimeout(() => refreshHomeHistory(false), nativeOrdersUnavailable ? 10000 : waiting ? 2500 : 5000);
     }
   } catch (error) {
     if (version !== historyRequest || !homeMode) return;
+    nativeOrdersUnavailable = true;
+    renderTickets();
     historyTimer = setTimeout(() => refreshHomeHistory(false), 10000);
     if (!flow.querySelector(".msg")) flow.innerHTML = textMessage("bot", "加载会话失败", error.message);
     else toast(error.message);
@@ -370,7 +392,32 @@ function welcomeMessage() {
     '</section>';
 }
 
+function scrollToNativeOrder() {
+  const id = location.hash.slice(1);
+  if (!/^native-order-t[1-9][0-9]{0,15}$/.test(id)) return false;
+  const node = document.getElementById(id);
+  if (!node) return false;
+  node.scrollIntoView({block:"nearest"});
+  return true;
+}
+document.getElementById("sessList").addEventListener("click", e => {
+  const target = e.target.closest("[data-native-order]");
+  if (!target) return;
+  e.preventDefault();
+  history.replaceState(null, "", CTX + "/chat#" + target.dataset.nativeOrder);
+  if (!homeMode) showHome();
+  else scrollToNativeOrder();
+});
 function leaderTurn(turn) {
+  if (Array.isArray(turn.nativeWorkOrders) && turn.nativeWorkOrders.length) {
+    const cards = turn.nativeWorkOrders.map(order => {
+      const key = nativeOrderKey(order.id);
+      return key ? '<div class="chat-order" id="' + key + '"><div class="chat-order-detail">' +
+        '<p><strong>' + esc(order.title) + '</strong> ' + badge(order.status) + '</p>' +
+        '<a class="link" href="' + CTX + '/task/list#' + key + '">查看工单</a></div></div>' : '';
+    }).join("");
+    return markdownMessage(turn.assistantMarkdown, "数字领导", cards);
+  }
   if (!turn.workOrder) return markdownMessage(turn.assistantMarkdown ?? turn.assistant);
   const order = turn.workOrder;
   const id = order.id;
@@ -641,7 +688,7 @@ async function sendComment() {
 setInterval(async () => {
   if (pendingLabel) return;
   try {
-    updateLeaderWork(await api("/api/tasks"));
+    await refreshTickets();
     if (homeMode || !currentId || !currentTask) return;
     const id = currentId;
     const d = await api("/api/tasks/" + id);

@@ -1,5 +1,6 @@
 import { buildChatTurn } from './chat-turn.mjs';
 import { queueChatTurn } from './chat-queue.mjs';
+import { readNativeWorkOrders } from './native-work-orders.mjs';
 import { NativeReplyUnavailable, readVikaChatReplies } from './chat-reply-native.mjs';
 
 export const LEADER_CHAT_PATH = '/api/chat/leader';
@@ -115,7 +116,11 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
       if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
       const readAt=now();
       const turns=store.list(owner);
-      const scopes=turns.map(turn=>buildChatTurn(binding,turn).scope);
+      const built=turns.map(turn=>buildChatTurn(binding,turn));
+      const scopes=built.map(turn=>turn.scope);
+      let orders, workOrdersUnavailable=false;
+      try { orders=readNativeWorkOrders(nativeDb,built); }
+      catch { workOrdersUnavailable=true; }
       let replies, unavailable=false;
       try {
         replies=readVikaChatReplies(nativeDb,scopes);
@@ -131,13 +136,16 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
       const ordinary=turns.map((turn,index)=>{
         const reply=unavailable?store.savedReply(owner,turn,scopes[index]):replies[index];
         const age=readAt-turn.receivedAt;
+        const nativeWorkOrders=orders?.[index]??[];
+        const workActive=nativeWorkOrders.some(order=>order.active);
         const timedOut=!reply&&age>=replyWaitMs;
-        // A UI deadline is not a cancellation. A later genuine receipt wins,
-        // even after fast polling stops and the user reopens the conversation.
-        const status=reply?'complete':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
+        // After dispatch, the tracked work order explains the wait until a genuine reply arrives.
+        const status=reply?'complete':nativeWorkOrders.length?'dispatched':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
         const notice=status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
         return {user:turn.text,assistant:reply?.markdown??notice,status,
-          active:!reply&&age<replyWaitMs+latePollMs,assistantMarkdown:reply?.markdown??null,workOrder:null};
+          active:workActive||(!reply&&age<replyWaitMs+latePollMs),
+          assistantMarkdown:reply?.markdown??null,workOrder:null,
+          ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{})};
       });
       return ok([...history,...ordinary]);
     }catch(e){

@@ -44,6 +44,7 @@
     </form>
   </div>
   <div class="filters" id="filters"></div>
+  <p id="nativeWorkNotice" role="status" hidden>数字领导工单暂不可读取，原有工单不受影响。</p>
   <div class="panel rv"><table>
     <thead><tr><th>任务</th><th>优先级</th><th>负责员工</th><th>状态</th><th>截止</th><th>得分</th><th>操作</th></tr></thead>
     <tbody id="taskBody"><tr><td colspan="7"><div class="skel skel-line"></div></td></tr><tr><td colspan="7"><div class="skel skel-line"></div></td></tr><tr><td colspan="7"><div class="skel skel-line"></div></td></tr></tbody></table></div>
@@ -52,21 +53,49 @@
 const CTX = "${ctx}";
 const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
 const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
-let cur = "全部", tasks = [], agents = [];
+let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0;
+const nativeWorkNotice = document.getElementById("nativeWorkNotice");
+const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
 function renderFilters() {
   filters.innerHTML = STATUSES.map(s =>
     `<button class="\${esc(s === cur ? "on" : "")}" onclick="cur='\${s}';renderFilters();render()">\${s}</button>`).join("");
 }
 function render() {
   const rows = tasks.filter(t => cur === "全部" || t.status === cur);
-  taskBody.innerHTML = rows.map(t =>
+  const native = nativeOrders.filter(t => cur === "全部" || t.status === cur).map(t => {
+    const key = nativeOrderKey(t.id);
+    return key ? '<tr id="' + key + '"><td><a class="link" href="' + CTX + '/chat#' + key + '">' +
+      esc(t.title) + '</a></td><td>—</td><td>数字领导派工</td><td><span class="tag ' +
+      esc(STATUS_CLASS[t.status] || "") + '">' + esc(t.status) + '</span></td><td>—</td><td>—</td><td>只读</td></tr>' : '';
+  }).join("");
+  const legacy = rows.map(t =>
     `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(t.id)}">\${esc(t.title)}</a></td><td>\${esc(t.priority)}</td>` +
     `<td>\${esc(t.assigneeName ?? "待 Router 派单")}</td><td><span class="tag \${esc(STATUS_CLASS[t.status])}">\${esc(t.status)}</span></td>` +
     `<td>\${esc(t.deadline ?? "—")}</td><td>\${esc(t.score ?? "—")}</td>` +
     `<td>\${t.status === "待派发" ? `<select class="assign-sel" id="assignSel-\${esc(t.id)}">\${agents.map(a => `<option value="\${esc(a.employee.id)}">\${esc(a.employee.name)}</option>`).join("")}</select>
       <button class="mini" onclick="assignTask(\${esc(t.id)})"><i data-lucide="send"></i>指派</button>
-      <button class="mini" onclick="dispatch(\${esc(t.id)})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("") ||
-    `<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>`;
+      <button class="mini" onclick="dispatch(\${esc(t.id)})"><i data-lucide="sparkles"></i>Router 派单</button>` : ""}</td></tr>`).join("");
+  taskBody.innerHTML = (native + legacy) ||
+    '<tr><td colspan="7" style="color:var(--muted)">该状态下暂无任务</td></tr>';
+}
+async function loadNative() {
+  const seq = ++nativeLoad;
+  clearTimeout(nativeTimer);
+  try {
+    const r = await fetch(CTX + "/api/chat/leader", {cache:"no-store"});
+    const j = await r.json();
+    if (seq !== nativeLoad) return;
+    if (j.code !== 0 || !Array.isArray(j.data)) throw Error("无法读取工单");
+    nativeWorkNotice.hidden = !j.data.some(turn => turn.nativeWorkOrdersUnavailable);
+    if (nativeWorkNotice.hidden) nativeOrders = j.data.flatMap(turn => turn.nativeWorkOrders || []).reverse();
+    render();
+    const key = location.hash.slice(1);
+    if (seq === 1 && /^native-order-t[1-9][0-9]{0,15}$/.test(key)) document.getElementById(key)?.scrollIntoView({block:"nearest"});
+    if (nativeOrders.some(order => order.active) || !nativeWorkNotice.hidden)
+      nativeTimer = setTimeout(loadNative, 8000);
+  } catch {
+    if (seq === nativeLoad) nativeWorkNotice.hidden = false;
+  }
 }
 function load() {
   Promise.all([
@@ -76,7 +105,10 @@ function load() {
     tasks = res.data;
     agents = (agentRes.data || []).filter(a => a.employee.agentStatus !== "已停用");
     render(); reveal(document);
+  }).catch(() => {
+    taskBody.insertAdjacentHTML("beforeend", '<tr><td colspan="7">原有工单暂不可读取。</td></tr>');
   });
+  loadNative();
 }
 function assignTask(id) {
   const sel = document.getElementById("assignSel-" + id);
