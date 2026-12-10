@@ -39,9 +39,11 @@
 </main>
 <script>
 const CTX = "${ctx}";
-const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done" };
+const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done",
+  "已派单": "t-wait", "待答复": "t-wait", "执行受阻": "t-pending", "执行失败": "t-pending",
+  "已停止": "t-pending", "已关闭": "t-pending", "状态待核对": "t-review" };
 const STATUSES = ["全部", "待派发", "待接单", "执行中", "待审核", "已完成"];
-let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0;
+let cur = "全部", tasks = [], agents = [], nativeOrders = [], nativeTimer, nativeLoad = 0, scrolledToOrder = false;
 const nativeWorkNotice = document.getElementById("nativeWorkNotice");
 const nativeOrderKey = id => /^t[1-9][0-9]{0,15}$/.test(id) ? "native-order-" + id : "";
 function renderFilters() {
@@ -69,8 +71,17 @@ function render() {
 async function loadNative() {
   const seq = ++nativeLoad;
   clearTimeout(nativeTimer);
+  let retry = false;
   try {
     const r = await fetch(CTX + "/api/chat/leader", {cache:"no-store"});
+    if (seq !== nativeLoad) return;
+    if ([401, 403, 404].includes(r.status)) {
+      nativeOrders = [];
+      nativeWorkNotice.hidden = false;
+      render();
+      return;
+    }
+    if (!r.ok) throw Error("无法读取工单");
     const j = await r.json();
     if (seq !== nativeLoad) return;
     if (j.code !== 0 || !Array.isArray(j.data)) throw Error("无法读取工单");
@@ -78,11 +89,18 @@ async function loadNative() {
     if (nativeWorkNotice.hidden) nativeOrders = j.data.flatMap(turn => turn.nativeWorkOrders || []).reverse();
     render();
     const key = location.hash.slice(1);
-    if (seq === 1 && /^native-order-t[1-9][0-9]{0,15}$/.test(key)) document.getElementById(key)?.scrollIntoView({block:"nearest"});
-    if (nativeOrders.some(order => order.active) || !nativeWorkNotice.hidden)
-      nativeTimer = setTimeout(loadNative, 8000);
+    const target = !scrolledToOrder && /^native-order-t[1-9][0-9]{0,15}$/.test(key) && document.getElementById(key);
+    if (target) {
+      target.scrollIntoView({block:"nearest"});
+      scrolledToOrder = true;
+    }
+    retry = nativeOrders.some(order => order.active) || !nativeWorkNotice.hidden;
   } catch {
-    if (seq === nativeLoad) nativeWorkNotice.hidden = false;
+    if (seq !== nativeLoad) return;
+    nativeWorkNotice.hidden = false;
+    retry = true;
+  } finally {
+    if (retry && seq === nativeLoad) nativeTimer = setTimeout(loadNative, 8000);
   }
 }
 function load() {

@@ -69,7 +69,7 @@
 <script>
 const CTX = document.getElementById("bootCtx").textContent;
 const ME = document.getElementById("bootMe").textContent;
-const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
+const STATUS_CLASS = {"待派发":"t-pending","待接单":"t-wait","执行中":"t-doing","待审核":"t-review","已完成":"t-done","待核对":"t-review","状态待核对":"t-review","已派单":"t-wait","待答复":"t-wait","执行受阻":"t-pending","执行失败":"t-pending","已停止":"t-pending","已关闭":"t-pending"};
 const STAGE = {"待派发":20,"待接单":40,"执行中":60,"待审核":80,"已完成":100,"待核对":70,"待答复":60,"执行受阻":60,"执行失败":0,"已停止":0,"已关闭":0};
 let currentId = null, currentTask = null, homeMode = true;
 let lastMsgCount = 0;
@@ -319,16 +319,20 @@ async function refreshHomeHistory(followLatest) {
     }).join("") || welcomeMessage();
     if (renderedHistory !== markup) {
       const focus = document.activeElement;
-      const focusOrder = focus?.closest(".chat-order")?.dataset.orderId;
+      const focusOrder = focus?.closest("details.chat-order")?.dataset.orderId;
+      const nativeFocus = focus?.matches(".chat-order a.link") &&
+        focus.closest(".chat-order[id]")?.id;
+      const nativeKey = nativeFocus && /^native-order-t[1-9][0-9]{0,15}$/.test(nativeFocus) ? nativeFocus : null;
       const onAction = focus?.classList.contains("chat-order-action");
       const opened = new Set(Array.from(flow.querySelectorAll(".chat-order[open]"), card => card.dataset.orderId));
       flow.innerHTML = markup;
-      flow.querySelectorAll(".chat-order").forEach(card => {
+      flow.querySelectorAll("details.chat-order").forEach(card => {
         card.open = opened.has(card.dataset.orderId);
         if (card.dataset.orderId === focusOrder) {
           card.querySelector(onAction && card.open ? ".chat-order-action" : "summary")?.focus({preventScroll:true});
         }
       });
+      if (nativeKey) document.getElementById(nativeKey)?.querySelector("a.link")?.focus({preventScroll:true});
       renderedHistory = markup;
       icons(flow);
     }
