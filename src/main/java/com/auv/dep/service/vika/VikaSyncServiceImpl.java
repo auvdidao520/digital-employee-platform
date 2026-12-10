@@ -58,40 +58,58 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         recordResult(task, reply, result.getEvents(), false);
     }
 
+    private enum SyncState { RECLAIMED, WAITING, FAILED }
+
+    private static final class SyncResult {
+        final SyncState state;
+        final String message;
+
+        SyncResult(SyncState state, String message) {
+            this.state = state;
+            this.message = message;
+        }
+    }
+
     @Override
     public String syncTask(Integer taskId) {
+        return sync(taskId).message;
+    }
+
+    private SyncResult sync(Integer taskId) {
         if (!props.isEnabled()) {
-            return "Vika 接入未启用（vika.enabled=false）";
+            return new SyncResult(SyncState.WAITING, "Vika 接入未启用（vika.enabled=false）");
         }
         Task task = taskMapper.findById(taskId);
         if (task == null) {
-            return "任务不存在：" + taskId;
+            return new SyncResult(SyncState.WAITING, "任务不存在：" + taskId);
         }
         if (task.getVikaSessionId() == null || task.getVikaSessionId().isEmpty()) {
-            return "该任务未下发到 Vika，无可同步记录";
+            return new SyncResult(SyncState.WAITING, "该任务未下发到 Vika，无可同步记录");
         }
         if (!inProgress(task)) {
-            return "任务当前状态「" + task.getStatus() + "」，不在执行阶段，无需同步";
+            return new SyncResult(SyncState.WAITING, "任务当前状态「" + task.getStatus() + "」，不在执行阶段，无需同步");
         }
         VikaSessionDetail detail;
         try {
             detail = vikaClient.getSession(task.getVikaSessionId());
         } catch (VikaException e) {
-            return "同步失败：" + e.getMessage();
+            return new SyncResult(SyncState.FAILED, "同步失败：" + e.getMessage());
+        }
+        if (!task.getVikaSessionId().equals(detail.getSessionId())) {
+            return new SyncResult(SyncState.FAILED, "未回收：会话返回的标识不符");
         }
         // 会话详情只有消息级记录（无事件细节），粒度如实止于此
         String reply = detail.lastAssistantContent();
         if (reply == null || reply.trim().isEmpty()) {
-            return "Vika 侧暂无执行回复（会话进行中），稍后再试";
+            return new SyncResult(SyncState.WAITING, "Vika 侧暂无执行回复（会话进行中），稍后再试");
         }
-        if (!task.getVikaSessionId().equals(detail.getSessionId())) return "未回收：会话返回的标识不符";
         try {
             return recordResult(task, reply, Collections.emptyList(), true)
-                    ? "同步成功：已回收 Vika 执行记录，任务转入待审核"
-                    : "无需同步：任务已完成回收或执行状态已变";
+                    ? new SyncResult(SyncState.RECLAIMED, "同步成功：已回收 Vika 执行记录，任务转入待审核")
+                    : new SyncResult(SyncState.WAITING, "无需同步：任务已完成回收或执行状态已变");
         } catch (RuntimeException error) {
             log.warn("Vika 同步未保存任务 {}", taskId, error);
-            return "同步失败：本次结果未保存，可稍后重试";
+            return new SyncResult(SyncState.FAILED, "同步失败：本次结果未保存，可稍后重试");
         }
     }
 
@@ -103,24 +121,30 @@ public class VikaSyncServiceImpl implements VikaSyncService {
             return;
         }
         List<Task> pending = taskMapper.findVikaPending();
-        int ok = 0;
-        int fail = 0;
+        int reclaimed = 0;
+        int waiting = 0;
+        int failed = 0;
         for (Task task : pending) {
             try {
-                String result = syncTask(task.getId());
-                log.info("Vika 定时同步任务 {}：{}", task.getId(), result);
-                ok++;
+                SyncResult result = sync(task.getId());
+                log.info("Vika 定时同步任务 {}：{}", task.getId(), result.message);
+                switch (result.state) {
+                    case RECLAIMED: reclaimed++; break;
+                    case WAITING: waiting++; break;
+                    case FAILED: failed++; break;
+                }
             } catch (Exception e) {
                 log.warn("Vika 定时同步任务 {} 异常：{}", task.getId(), e.getMessage());
-                fail++;
+                failed++;
             }
         }
         // 执行结果落 job_run_log，供运营后台运行监控读取（Issue #30）；未启用时不产生记录
         try {
             JobRunLog run = new JobRunLog();
             run.setJobName("Vika 会话定时同步");
-            run.setResult(fail == 0 ? "成功" : "部分失败");
-            run.setSummary("扫描待同步任务 " + pending.size() + " 条，成功 " + ok + " 条，异常 " + fail + " 条");
+            run.setResult(failed == 0 ? "成功" : failed == pending.size() ? "失败" : "部分失败");
+            run.setSummary("扫描待同步任务 " + pending.size() + " 条，已回收 " + reclaimed
+                    + " 条，暂未回收 " + waiting + " 条，失败 " + failed + " 条");
             jobRunLogMapper.insert(run);
         } catch (Exception e) {
             log.warn("定时任务执行记录写入失败：{}", e.getMessage());
