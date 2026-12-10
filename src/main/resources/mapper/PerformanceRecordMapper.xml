@@ -3,16 +3,19 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.PerformanceRecordMapper">
     <insert id="insert" parameterType="PerformanceRecord" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO performance_record (task_id, employee_id, quality_score, efficiency_score,
+        INSERT INTO performance_record (space_id, task_id, employee_id, quality_score, efficiency_score,
                                         business_score, compliance_score, cost_score, total_score)
-        VALUES (#{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
+        VALUES (#{spaceId}, #{taskId}, #{employeeId}, #{qualityScore}, #{efficiencyScore},
                 #{businessScore}, #{complianceScore}, #{costScore}, #{totalScore})
     </insert>
     <select id="findByTaskId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE task_id = #{taskId} ORDER BY id DESC LIMIT 1
     </select>
+    <!-- 排行榜必须同时约束绩效记录与员工本人的空间（Issue #64）：只约束 pr.space_id 时，
+         跨空间关联的记录（如旧共享库迁移后记录随任务归 A 空间、员工归 B 空间）会把
+         B 空间员工的姓名/岗位带进 A 的排行榜，构成跨空间信息泄漏 -->
     <select id="findRanking" resultType="com.auv.dep.vo.RankingVO">
         SELECT e.id AS employee_id, e.name AS employee_name, e.role_type AS employee_role,
                pr.quality_score, pr.efficiency_score, pr.business_score,
@@ -20,16 +23,16 @@
         FROM digital_employee e
         JOIN performance_record pr ON pr.id = (
             SELECT id FROM performance_record WHERE employee_id = e.id ORDER BY id DESC LIMIT 1)
-        WHERE e.status != '停用'
+        WHERE e.status != '停用' AND pr.space_id = #{spaceId} AND e.space_id = #{spaceId}
         ORDER BY pr.total_score DESC
     </select>
     <select id="findByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id
     </select>
     <select id="findLatestByEmployeeId" resultType="PerformanceRecord">
-        SELECT id, task_id, employee_id, quality_score, efficiency_score, business_score,
+        SELECT id, space_id, task_id, employee_id, quality_score, efficiency_score, business_score,
                compliance_score, cost_score, total_score, create_time
         FROM performance_record WHERE employee_id = #{employeeId} ORDER BY id DESC LIMIT 1
     </select>

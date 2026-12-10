@@ -10,6 +10,8 @@ import java.util.Date;
  */
 public class AgentConfig {
     private Integer id;
+    /** 所属个人空间标识（Issue #64）：空间 = 空间主人账号，spaceId 即 sys_user.id */
+    private Integer spaceId;
     private Integer employeeId;
     /** 系统提示词：分配任务时作为执行上下文下发 */
     private String systemPrompt;
@@ -48,4 +50,6 @@ public class AgentConfig {
     public void setDailyTaskLimit(Integer dailyTaskLimit) { this.dailyTaskLimit = dailyTaskLimit; }
     public Date getUpdateTime() { return updateTime; }
     public void setUpdateTime(Date updateTime) { this.updateTime = updateTime; }
+    public Integer getSpaceId() { return spaceId; }
+    public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

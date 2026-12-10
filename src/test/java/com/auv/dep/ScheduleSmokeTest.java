@@ -11,6 +11,9 @@ import org.junit.ClassRule;
 import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import javax.sql.DataSource;
 
 import java.util.Calendar;
 import java.util.Date;
@@ -65,11 +68,11 @@ public class ScheduleSmokeTest {
 
     @Test
     public void presetNormalizesCronAndComputesNext() {
-        ScheduledTask saved = scheduleService.create(base("每日巡检-测试"));
+        ScheduledTask saved = scheduleService.create(1, base("每日巡检-测试"));
         assertEquals("0 0 9 * * *", saved.getCronExpr());
         assertNotNull(saved.getNextRunAt());
         assertTrue(saved.getNextRunAt().after(new Date()));
-        scheduleService.delete(saved.getId());
+        scheduleService.delete(1, saved.getId());
     }
 
     @Test
@@ -78,7 +81,7 @@ public class ScheduleSmokeTest {
         s.setPreset("CUSTOM");
         s.setCronExpr("not a cron");
         try {
-            scheduleService.create(s);
+            scheduleService.create(1, s);
             fail("非法 cron 应被拒绝");
         } catch (IllegalArgumentException expected) {
             // 预期
@@ -87,14 +90,14 @@ public class ScheduleSmokeTest {
 
     @Test
     public void dueScheduleFiresThroughDispatchChain() {
-        ScheduledTask saved = scheduleService.create(base("到期触发-测试"));
+        ScheduledTask saved = scheduleService.create(1, base("到期触发-测试"));
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.MINUTE, -5);
         scheduleMapper.updateRunTimes(saved.getId(), null, cal.getTime());
-        int before = taskService.list(null, null).size();
+        int before = taskService.list(1, null, null).size();
         int fired = scheduleService.runDue();
         assertTrue(fired >= 1);
-        List<Task> after = taskService.list(null, null);
+        List<Task> after = taskService.list(1, null, null);
         assertEquals(before + 1, after.size());
         Task generated = null;
         for (Task t : after) {
@@ -104,22 +107,44 @@ public class ScheduleSmokeTest {
         }
         assertNotNull(generated);
         assertNotEquals("待派发", generated.getStatus());
-        assertFalse(scheduleService.runs(saved.getId()).isEmpty());
-        ScheduledTask reloaded = scheduleService.get(saved.getId());
+        assertFalse(scheduleService.runs(1, saved.getId()).isEmpty());
+        ScheduledTask reloaded = scheduleService.get(1, saved.getId());
         assertNotNull(reloaded.getLastRunAt());
         assertTrue(reloaded.getNextRunAt().after(new Date()));
     }
 
     @Test
+    public void quarantinedScheduleDoesNotRunOrAdvance() {
+        ScheduledTask saved = scheduleService.create(1, base("待认领定时任务-测试"));
+        Date due = new Date(System.currentTimeMillis() - 60_000);
+        scheduleMapper.updateRunTimes(saved.getId(), null, due);
+        JdbcTemplate db = new JdbcTemplate(ctx.getBean(DataSource.class));
+        // Same state as an enabled legacy schedule parked by the space migration.
+        db.update("UPDATE scheduled_task SET space_id = 0 WHERE id = ?", saved.getId());
+        try {
+            int before = taskService.list(0, null, null).size();
+            scheduleService.runDue();
+            assertEquals("a quarantined schedule must not create tasks",
+                    before, taskService.list(0, null, null).size());
+            assertTrue("a quarantined schedule must not record an execution",
+                    scheduleMapper.findRuns(saved.getId()).isEmpty());
+            ScheduledTask reloaded = scheduleMapper.findById(saved.getId());
+            assertEquals("the original due time is kept for manual claim", due, reloaded.getNextRunAt());
+        } finally {
+            scheduleMapper.deleteById(saved.getId());
+        }
+    }
+
+    @Test
     public void disabledScheduleDoesNotFire() {
-        ScheduledTask saved = scheduleService.create(base("停用不触发-测试"));
-        scheduleService.toggle(saved.getId(), false);
+        ScheduledTask saved = scheduleService.create(1, base("停用不触发-测试"));
+        scheduleService.toggle(1, saved.getId(), false);
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.MINUTE, -5);
         scheduleMapper.updateRunTimes(saved.getId(), null, cal.getTime());
-        int before = taskService.list(null, null).size();
+        int before = taskService.list(1, null, null).size();
         scheduleService.runDue();
-        assertEquals(before, taskService.list(null, null).size());
-        scheduleService.delete(saved.getId());
+        assertEquals(before, taskService.list(1, null, null).size());
+        scheduleService.delete(1, saved.getId());
     }
 }

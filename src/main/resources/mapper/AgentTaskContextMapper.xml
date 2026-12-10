@@ -3,16 +3,16 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.auv.dep.mapper.AgentTaskContextMapper">
     <select id="findByTaskId" resultType="AgentTaskContext">
-        SELECT id, task_id, employee_id, system_prompt, tools, memory_enabled, temperature,
+        SELECT id, space_id, task_id, employee_id, system_prompt, tools, memory_enabled, temperature,
                max_tokens, concurrency_limit, daily_task_limit, dispatch_mode,
                history_context, execution_context, create_time
         FROM agent_task_context WHERE task_id = #{taskId}
     </select>
     <insert id="insert" parameterType="AgentTaskContext" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO agent_task_context (task_id, employee_id, system_prompt, tools, memory_enabled,
+        INSERT INTO agent_task_context (space_id, task_id, employee_id, system_prompt, tools, memory_enabled,
                                         temperature, max_tokens, concurrency_limit, daily_task_limit,
                                         dispatch_mode, history_context, execution_context)
-        VALUES (#{taskId}, #{employeeId}, #{systemPrompt}, #{tools}, #{memoryEnabled},
+        VALUES (#{spaceId}, #{taskId}, #{employeeId}, #{systemPrompt}, #{tools}, #{memoryEnabled},
                 #{temperature}, #{maxTokens}, #{concurrencyLimit}, #{dailyTaskLimit},
                 #{dispatchMode}, #{historyContext}, #{executionContext})
     </insert>

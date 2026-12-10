@@ -115,6 +115,8 @@ public class UserServiceImpl implements UserService {
         if (sysUserMapper.findByUsername(name) != null) {
             return "账号已存在";
         }
+        // 新账号即新个人空间（Issue #64）：空间标识就是账号 id，业务数据按 space_id 隔离，
+        // 新空间初始为空（员工/任务/知识库均无数据，评分规则首次读取时按默认生成）
         SysUser user = new SysUser();
         user.setUsername(name);
         user.setPassword(com.auv.dep.common.PasswordHasher.hash(password)); // 哈希入库（Issue #47）

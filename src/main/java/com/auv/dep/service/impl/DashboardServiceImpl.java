@@ -25,13 +25,13 @@ public class DashboardServiceImpl implements DashboardService {
     private TaskMapper taskMapper;
 
     @Override
-    public Map<String, Object> summary() {
+    public Map<String, Object> summary(Integer spaceId) {
         Map<String, Object> data = new LinkedHashMap<>();
-        int employeeCount = employeeMapper.countAll();
-        int taskCount = taskMapper.countAll();
-        int finished = taskMapper.countByStatus("已完成");
+        int employeeCount = employeeMapper.countInSpace(spaceId);
+        int taskCount = taskMapper.countInSpace(spaceId);
+        int finished = taskMapper.countByStatusInSpace(spaceId, "已完成");
         double finishRate = taskCount == 0 ? 0 : Math.round(finished * 1000.0 / taskCount) / 10.0;
-        Double avgScore = employeeMapper.avgOfAvgScore();
+        Double avgScore = employeeMapper.avgOfAvgScoreInSpace(spaceId);
 
         data.put("employeeCount", employeeCount);
         data.put("taskCount", taskCount);
@@ -40,7 +40,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         // 状态分布：按固定顺序输出，缺失状态补 0，保证前端饼图稳定
         Map<String, Integer> grouped = new LinkedHashMap<>();
-        for (Map<String, Object> row : taskMapper.countGroupByStatus()) {
+        for (Map<String, Object> row : taskMapper.countGroupByStatusInSpace(spaceId)) {
             grouped.put(String.valueOf(row.get("status")), Integer.valueOf(String.valueOf(row.get("cnt"))));
         }
         List<Map<String, Object>> statusDist = new ArrayList<>();
@@ -53,7 +53,7 @@ public class DashboardServiceImpl implements DashboardService {
         data.put("statusDist", statusDist);
 
         List<Map<String, Object>> recent = new ArrayList<>();
-        for (Task t : taskMapper.findRecent(5)) {
+        for (Task t : taskMapper.findRecentInSpace(spaceId, 5)) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", t.getId());
             item.put("title", t.getTitle());

@@ -151,11 +151,11 @@ public class VikaAdapterSmokeTest {
         VikaSyncService vikaSyncService = ctx.getBean(VikaSyncService.class);
 
         // 1. 种子员工小研已绑定 Vika 实例
-        DigitalEmployee xiaoyan = employeeService.get(5);
+        DigitalEmployee xiaoyan = employeeService.get(1, 5);
         assertEquals("vika-xiaoyan", xiaoyan.getVikaInstance());
 
         // 2. 派单任务 106（所需技能「文档编写」，Router 应派给小研）并触发 Vika 下发
-        DispatchResultVO dispatch = taskService.dispatch(106);
+        DispatchResultVO dispatch = taskService.dispatch(1, 106);
         assertEquals(Integer.valueOf(5), dispatch.getEmployeeId());
 
         // 3. fake 收到下发：以绑定实例为 user_id，任务全文在 message 里
@@ -168,7 +168,7 @@ public class VikaAdapterSmokeTest {
         assertTrue("下发内容应含工具约束", fake.lastMessage.get().contains("代码检索"));
 
         // 4. 回流落库：状态推到待审核、会话 ID 已存、Vika 来源步骤齐全
-        TaskDetailVO detail = taskService.detail(106);
+        TaskDetailVO detail = taskService.detail(1, 106);
         assertEquals("待审核", detail.getTask().getStatus());
         assertEquals(SESSION_ID, detail.getTask().getVikaSessionId());
         int vikaSteps = 0;
@@ -201,10 +201,10 @@ public class VikaAdapterSmokeTest {
         int stepsBefore = detail.getSteps().size();
         String syncMsg = vikaSyncService.syncTask(106);
         assertTrue("同步应说明无需同步，实际：" + syncMsg, syncMsg.contains("无需同步"));
-        assertEquals(stepsBefore, taskService.detail(106).getSteps().size());
+        assertEquals(stepsBefore, taskService.detail(1, 106).getSteps().size());
 
         // 7. 审核通过 → 绩效结算走既有路径出分（绩效引擎未改）
-        taskService.changeStatus(106, "审核通过", 90.0, null, null);
+        taskService.changeStatus(1, 106, "审核通过", 90.0, null, null);
         PerformanceRecord record = performanceService.recordOfTask(106);
         assertNotNull("审核通过后应有绩效记录", record);
         assertEquals(Integer.valueOf(5), record.getEmployeeId());
@@ -216,7 +216,7 @@ public class VikaAdapterSmokeTest {
     public void unboundEmployeeUnaffected() {
         TaskService taskService = ctx.getBean(TaskService.class);
         // 任务 101 负责人小惟未绑定 Vika：无会话、无 Vika 来源步骤
-        TaskDetailVO detail = taskService.detail(101);
+        TaskDetailVO detail = taskService.detail(1, 101);
         assertNull(detail.getTask().getVikaSessionId());
         for (TaskStep step : detail.getSteps()) {
             assertTrue("未绑定任务不应有 Vika 来源步骤",

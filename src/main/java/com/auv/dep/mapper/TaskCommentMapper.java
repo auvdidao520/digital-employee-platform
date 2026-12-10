@@ -8,5 +8,5 @@ import java.util.List;
 public interface TaskCommentMapper {
     List<TaskComment> findByTaskId(Integer taskId);
     int insert(TaskComment comment);
-    TaskComment findByRequest(@Param("taskId") Integer taskId, @Param("requestKey") String requestKey);
+    TaskComment findByRequest(@Param("spaceId") Integer spaceId, @Param("taskId") Integer taskId, @Param("requestKey") String requestKey);
 }
