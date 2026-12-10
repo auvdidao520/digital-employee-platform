@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
 <dep:workspaceAssets contextPath="${ctx}" />
-<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
+<link rel="stylesheet" href="${ctx}/assets/chat-workspace.css?v=20261210-dark1">
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
