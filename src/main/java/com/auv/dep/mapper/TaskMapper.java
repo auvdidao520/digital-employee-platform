@@ -17,6 +17,9 @@ public interface TaskMapper {
     int update(Task task);
     int startNextAttempt(@Param("expected") Task expected, @Param("newAssigneeId") Integer newAssigneeId);
     int bindVikaAttempt(@Param("expected") Task expected, @Param("sessionId") String sessionId);
+    /** Vika 明确拒绝执行请求（未入队，Issue #395）：退回待派发并释放负责人/会话绑定 */
+    int releaseVikaAttempt(@Param("expected") Task expected, @Param("sessionId") String sessionId,
+                           @Param("expectedStatus") String expectedStatus);
     int finishVikaResult(@Param("expected") Task expected, @Param("deliverable") String deliverable);
     /** Claim a pending legacy task once, including if automatic and manual assignment race. */
     int claimPendingAssignment(@Param("spaceId") Integer spaceId, @Param("taskId") Integer taskId,

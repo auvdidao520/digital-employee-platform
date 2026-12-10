@@ -143,7 +143,7 @@ public class HttpVikaClient implements VikaClient {
             String text = readAll(in);
             if (code < 200 || code >= 300) {
                 throw new VikaException("Vika 接口 " + method + " " + path + " 返回 HTTP " + code
-                        + (text.isEmpty() ? "" : "：" + abbreviate(text, 200)));
+                        + (text.isEmpty() ? "" : "：" + abbreviate(text, 200)), code);
             }
             return text.isEmpty() ? MAPPER.createObjectNode() : MAPPER.readTree(text);
         } catch (VikaException e) {

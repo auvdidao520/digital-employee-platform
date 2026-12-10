@@ -5,6 +5,7 @@ import com.auv.dep.service.TaskService;
 import com.auv.dep.service.vika.VikaChatResult;
 import com.auv.dep.service.vika.VikaClient;
 import com.auv.dep.service.vika.VikaDispatchServiceImpl;
+import com.auv.dep.service.vika.VikaException;
 import com.auv.dep.service.vika.VikaProperties;
 import com.auv.dep.service.vika.VikaSessionDetail;
 import com.auv.dep.service.vika.VikaSyncService;
@@ -99,6 +100,91 @@ public class VikaAttemptLifecycleSmokeTest {
             assertTrue(tasks.detail(1, id).getComments().stream()
                     .anyMatch(c -> "上一轮产出".equals(c.getAuthorName())
                             && "本轮结果：attempt-1".equals(c.getContent())));
+        }
+    }
+
+    /**
+     * Issue #395：网关建会话成功但 chat 明确拒绝（422，未入队）时，工单不得记已接单、
+     * 不得留在执行中占住员工（小研并发上限 1）的名额；应退回待派发释放名额，
+     * 网关恢复后另一条工单可正常指派给同一员工并执行到待审核。
+     */
+    @Test
+    public void definitiveChatRejectionReturnsTaskToPoolAndFreesSlot() throws Exception {
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(db.getRoot())) {
+            TaskService tasks = ctx.getBean(TaskService.class);
+            AtomicInteger sessions = new AtomicInteger();
+            AtomicInteger chatCalls = new AtomicInteger();
+            installTestGateway(ctx, new VikaClient() {
+                @Override public boolean health() { return true; }
+                @Override public String createSession(String userId) {
+                    return "reject-attempt-" + sessions.incrementAndGet();
+                }
+                @Override public VikaChatResult chat(String sessionId, String userId, String message) {
+                    if (chatCalls.incrementAndGet() == 1) {
+                        throw new VikaException("Vika 接口 POST /bot/v1/chat 返回 HTTP 422：未入队", 422);
+                    }
+                    return result(sessionId, "恢复后执行结果");
+                }
+                @Override public VikaSessionDetail getSession(String sessionId) {
+                    throw new AssertionError("明确拒绝后不应靠同步空会话回收");
+                }
+            });
+
+            Task first = new Task();
+            first.setTitle("被明确拒绝的工单");
+            int firstId = tasks.create(first, 1).getId();
+            Task assigned = tasks.assign(1, firstId, 5);
+            assertEquals("明确拒绝后应退回待派发", "待派发", assigned.getStatus());
+            assertNull("明确拒绝后应释放负责人名额", assigned.getAssigneeId());
+            assertNull("明确拒绝后应解除会话绑定", assigned.getVikaSessionId());
+            assertTrue("协作记录应说明明确拒绝并退回待派发",
+                    tasks.detail(1, firstId).getSteps().stream()
+                            .anyMatch(s -> s.getContent().contains("明确拒绝")
+                                    && s.getContent().contains("待派发")));
+            assertFalse("未入队不得记已接单",
+                    tasks.detail(1, firstId).getSteps().stream()
+                            .anyMatch(s -> s.getContent().contains("接单，开始执行")));
+
+            // 网关恢复：同一员工（并发上限 1）可接另一条正常工单，证明名额已释放
+            Task second = new Task();
+            second.setTitle("网关恢复后的工单");
+            int secondId = tasks.create(second, 1).getId();
+            Task secondAssigned = tasks.assign(1, secondId, 5);
+            assertEquals("待审核", secondAssigned.getStatus());
+            assertEquals("恢复后执行结果", secondAssigned.getDeliverable());
+            assertEquals(2, chatCalls.get());
+        }
+    }
+
+    /**
+     * Issue #395 对照：chat 结果未知（无明确拒绝，如超时/5xx）时不得盲目解绑重发，
+     * 保持执行中与会话绑定等待同步回收，且同样不得先记已接单。
+     */
+    @Test
+    public void unknownChatFailureKeepsBindingForSyncRecovery() throws Exception {
+        try (ClassPathXmlApplicationContext ctx = SmokeTestContext.open(db.getRoot())) {
+            TaskService tasks = ctx.getBean(TaskService.class);
+            installTestGateway(ctx, new VikaClient() {
+                @Override public boolean health() { return true; }
+                @Override public String createSession(String userId) { return "unknown-attempt-1"; }
+                @Override public VikaChatResult chat(String sessionId, String userId, String message) {
+                    throw new VikaException("Vika 接口 POST /bot/v1/chat 调用失败：Read timed out");
+                }
+                @Override public VikaSessionDetail getSession(String sessionId) {
+                    throw new AssertionError("本用例不触发同步");
+                }
+            });
+
+            Task task = new Task();
+            task.setTitle("结果未知的工单");
+            int id = tasks.create(task, 1).getId();
+            Task assigned = tasks.assign(1, id, 5);
+            assertEquals("执行中", assigned.getStatus());
+            assertEquals(Integer.valueOf(5), assigned.getAssigneeId());
+            assertEquals("unknown-attempt-1", assigned.getVikaSessionId());
+            assertFalse("结果未知不得先记已接单",
+                    tasks.detail(1, id).getSteps().stream()
+                            .anyMatch(s -> s.getContent().contains("接单，开始执行")));
         }
     }
 
