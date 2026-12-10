@@ -152,6 +152,48 @@ public class ScheduleSmokeTest {
     }
 
     @Test
+    public void renamingAnOverdueScheduleKeepsThePendingRun() {
+        ScheduledTask hourly = base("到期改名-测试");
+        hourly.setPreset("HOURLY");
+        ScheduledTask saved = scheduleService.create(1, hourly);
+        try {
+            Date due = new Date(System.currentTimeMillis() - 60_000);
+            scheduleMapper.updateRunTimes(saved.getId(), null, due);
+            ScheduledTask renamed = base("到期改名-已改");
+            renamed.setPreset("HOURLY");
+            renamed.setId(saved.getId());
+            ScheduledTask updated = scheduleService.update(1, renamed);
+            assertEquals("renaming must not skip the overdue occurrence",
+                    due, updated.getNextRunAt());
+            int fired = scheduleService.runDue();
+            assertTrue(fired >= 1);
+            assertFalse(scheduleService.runs(1, saved.getId()).isEmpty());
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
+    @Test
+    public void changingFrequencyRecomputesNextRun() {
+        ScheduledTask hourly = base("改频率-测试");
+        hourly.setPreset("HOURLY");
+        ScheduledTask saved = scheduleService.create(1, hourly);
+        try {
+            Date due = new Date(System.currentTimeMillis() - 60_000);
+            scheduleMapper.updateRunTimes(saved.getId(), null, due);
+            ScheduledTask changed = base("改频率-测试");
+            changed.setPreset("DAILY");
+            changed.setId(saved.getId());
+            ScheduledTask updated = scheduleService.update(1, changed);
+            assertNotEquals("a real frequency change must not keep the old rule's due time",
+                    due, updated.getNextRunAt());
+            assertTrue(updated.getNextRunAt().after(new Date()));
+        } finally {
+            scheduleService.delete(1, saved.getId());
+        }
+    }
+
+    @Test
     public void disabledScheduleDoesNotFire() {
         ScheduledTask saved = scheduleService.create(1, base("停用不触发-测试"));
         scheduleService.toggle(1, saved.getId(), false);

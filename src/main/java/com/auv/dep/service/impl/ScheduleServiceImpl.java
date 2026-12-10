@@ -96,6 +96,10 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     /** 校验并归一：预设频率覆盖 cron；cron 必须可解析；重算下次执行时间 */
     private void normalize(ScheduledTask s) {
+        normalize(s, null);
+    }
+
+    private void normalize(ScheduledTask s, ScheduledTask previous) {
         String preset = s.getPreset() == null ? "CUSTOM" : s.getPreset();
         if (PRESETS.containsKey(preset)) {
             s.setCronExpr(PRESETS.get(preset));
@@ -104,7 +108,20 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (s.getEnabled() == null) {
             s.setEnabled(1);
         }
-        setNextRun(s, Integer.valueOf(1).equals(s.getEnabled()));
+        // 同一个启用计划且频率不变时保留原待执行时间：仅改名称等字段不能跳过
+        // 已到期、尚未执行的一次（Issue #263）；改频率或启停变化仍重算。
+        boolean keepPendingRun = previous != null
+                && Integer.valueOf(1).equals(previous.getEnabled())
+                && Integer.valueOf(1).equals(s.getEnabled())
+                && previous.getNextRunAt() != null
+                && s.getCronExpr() != null
+                && s.getCronExpr().equals(previous.getCronExpr());
+        if (keepPendingRun) {
+            parseCron(s.getCronExpr());
+            s.setNextRunAt(previous.getNextRunAt());
+        } else {
+            setNextRun(s, Integer.valueOf(1).equals(s.getEnabled()));
+        }
     }
 
     private void setNextRun(ScheduledTask schedule, boolean mustRun) {
@@ -115,14 +132,16 @@ public class ScheduleServiceImpl implements ScheduleService {
         schedule.setNextRunAt(next);
     }
 
-    private Date nextFrom(String cron, LocalDateTime base) {
-        CronExpression expression;
+    private CronExpression parseCron(String cron) {
         try {
-            expression = CronExpression.parse(cron);
+            return CronExpression.parse(cron);
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException("cron 表达式不合法：" + cron);
         }
-        LocalDateTime next = expression.next(base);
+    }
+
+    private Date nextFrom(String cron, LocalDateTime base) {
+        LocalDateTime next = parseCron(cron).next(base);
         return next == null ? null : Date.from(next.atZone(ZoneId.systemDefault()).toInstant());
     }
 
@@ -149,7 +168,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         schedule.setSpaceId(spaceId);
         requireAssigneeInSpace(spaceId, schedule);
-        normalize(schedule);
+        normalize(schedule, previous);
         validateAssignee(schedule);
         scheduleMapper.update(schedule);
         return scheduleMapper.findById(schedule.getId());
