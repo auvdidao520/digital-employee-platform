@@ -5,6 +5,11 @@ import com.auv.dep.entity.ScheduledTaskRun;
 import com.auv.dep.mapper.ScheduledTaskMapper;
 import com.auv.dep.service.ScheduleService;
 import com.auv.dep.service.TaskService;
+import com.auv.dep.service.vika.VikaChatResult;
+import com.auv.dep.service.vika.VikaClient;
+import com.auv.dep.service.vika.VikaDispatchServiceImpl;
+import com.auv.dep.service.vika.VikaProperties;
+import com.auv.dep.service.vika.VikaSessionDetail;
 import org.junit.Before;
 import org.junit.After;
 import org.junit.Rule;
@@ -39,14 +44,25 @@ public class ScheduleRunConsistencyTest {
     }
 
     private ScheduledTask due(String name) {
+        return due(name, null, 60_000);
+    }
+
+    private ScheduledTask due(String name, Integer assigneeId, long overdueMs) {
         ScheduledTask plan = new ScheduledTask();
         plan.setName(name);
         plan.setPreset("HOURLY");
         plan.setTaskTitle(name + "：任务");
         plan.setTaskContent("真实临时库测试");
+        plan.setAssigneeId(assigneeId);
         ScheduledTask saved = schedules.create(1, plan);
-        mapper.updateRunTimes(saved.getId(), null, new Date(System.currentTimeMillis()-60_000));
+        mapper.updateRunTimes(saved.getId(), null, new Date(System.currentTimeMillis()-overdueMs));
         return schedules.get(1, saved.getId());
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private long copies(ScheduledTask s) {
@@ -147,5 +163,85 @@ public class ScheduleRunConsistencyTest {
         assertNotNull(runs.get(0).getTaskId());
         assertTrue(runs.get(0).getResult(),runs.get(0).getResult().startsWith("已生成任务"));
         assertTrue(runs.get(0).getResult(),runs.get(0).getResult().contains("派单"));
+    }
+
+    // Issue #404：同一轮到期扫描里，最早一条指派给已绑定 Vika 的员工（种子小研 #5）
+    // 并在同步 chat 上等待长回复时，后面无关的到期计划（未绑定员工小惟 #1）也必须
+    // 已经领取登记、生成工单并推进待执行时间，而不是等第一条返回后才轮到它。
+    // 放行后两条各只登记一次、第二条完成本地指派。
+    @Test public void waitingForVikaReplyDoesNotBlockLaterDuePlans() throws Exception {
+        java.util.concurrent.CountDownLatch chatEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseChat = new java.util.concurrent.CountDownLatch(1);
+        VikaClient blocking = new VikaClient() {
+            @Override public boolean health() { return true; }
+            @Override public String createSession(String userId) { return "session-404"; }
+            @Override public VikaChatResult chat(String sessionId, String userId, String message) {
+                chatEntered.countDown();
+                try {
+                    if (!releaseChat.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("test never released the chat");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                VikaChatResult result = new VikaChatResult();
+                result.setSessionId(sessionId);
+                result.setMessage("长回复已返回");
+                return result;
+            }
+            @Override public VikaSessionDetail getSession(String sessionId) { return null; }
+        };
+        VikaProperties props = ctx.getBean(VikaProperties.class);
+        setField(props, "apiKey", "test-gateway-token");
+        setField(ctx.getBean(VikaDispatchServiceImpl.class), "vikaClient", blocking);
+        setField(props, "enabled", true);
+
+        // 种子库两条已到期计划同轮触发并派给小惟，放宽其并发上限避免占满后
+        // 本测试的本地计划指派被容量校验拒绝（与 #404 无关的夹具干扰）
+        db.update("UPDATE agent_config SET concurrency_limit=10 WHERE space_id=1 AND employee_id=1");
+        ScheduledTask boundPlan = due("等长回复计划", 5, 120_000);
+        ScheduledTask localPlan = due("无关到期计划", 1, 60_000);
+
+        java.util.concurrent.atomic.AtomicInteger fired = new java.util.concurrent.atomic.AtomicInteger(-1);
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread tick = new Thread(() -> {
+            try {
+                fired.set(schedules.runDue());
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        }, "schedule-tick-404");
+        tick.start();
+        try {
+            assertTrue("第一条应已进入 Vika 同步等待",
+                    chatEntered.await(15, java.util.concurrent.TimeUnit.SECONDS));
+            // 第一条仍在等回复：第二条必须已登记、已建工单、待执行时间已推进
+            assertEquals("等待期间无关计划应已生成工单", 1, copies(localPlan));
+            assertEquals("等待期间无关计划应已登记执行历史", 1, schedules.runs(1, localPlan.getId()).size());
+            assertNotNull(schedules.runs(1, localPlan.getId()).get(0).getTaskId());
+            assertTrue("等待期间无关计划待执行时间应已推进到未来",
+                    schedules.get(1, localPlan.getId()).getNextRunAt().after(new Date()));
+        } finally {
+            releaseChat.countDown();
+            tick.join(30_000);
+        }
+        assertFalse("本轮扫描应已结束", tick.isAlive());
+        assertNull("本轮扫描不应抛错: " + failure.get(), failure.get());
+        // 种子库自带两条已到期计划也会计入本轮触发数，只断言本测试两条都在内
+        assertTrue("本轮至少触发本测试两条，实际 " + fired.get(), fired.get() >= 2);
+        assertEquals(1, copies(boundPlan));
+        assertEquals(1, copies(localPlan));
+        assertEquals(1, schedules.runs(1, boundPlan.getId()).size());
+        List<ScheduledTaskRun> localRuns = schedules.runs(1, localPlan.getId());
+        assertEquals(1, localRuns.size());
+        assertTrue(localRuns.get(0).getResult(),
+                localRuns.get(0).getResult().contains("已指派给员工 #1"));
+        // 同一触发点不重复：再扫一轮不新增工单与历史
+        schedules.runDue();
+        assertEquals(1, copies(boundPlan));
+        assertEquals(1, copies(localPlan));
+        assertEquals(1, schedules.runs(1, localPlan.getId()).size());
     }
 }
