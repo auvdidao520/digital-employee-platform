@@ -150,7 +150,7 @@
         WHERE create_time &gt;= date('now', 'localtime', '-' || (#{days} - 1) || ' days')
         GROUP BY date(create_time) ORDER BY day
     </select>
-    <select id="maxCreateTimeInSpace" resultType="string">
+    <select id="maxCreateTimeInSpace" resultType="date">
         SELECT MAX(create_time) FROM task WHERE space_id = #{spaceId}
     </select>
 </mapper>
