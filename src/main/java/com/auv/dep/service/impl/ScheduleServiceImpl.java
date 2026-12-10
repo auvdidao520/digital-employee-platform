@@ -101,17 +101,28 @@ public class ScheduleServiceImpl implements ScheduleService {
             s.setCronExpr(PRESETS.get(preset));
         }
         s.setPreset(preset);
-        if (s.getCronExpr() == null || !CronExpression.isValidExpression(s.getCronExpr())) {
-            throw new IllegalArgumentException("cron 表达式不合法：" + s.getCronExpr());
-        }
         if (s.getEnabled() == null) {
             s.setEnabled(1);
         }
-        s.setNextRunAt(nextFrom(s.getCronExpr(), LocalDateTime.now()));
+        setNextRun(s, Integer.valueOf(1).equals(s.getEnabled()));
+    }
+
+    private void setNextRun(ScheduledTask schedule, boolean mustRun) {
+        Date next = nextFrom(schedule.getCronExpr(), LocalDateTime.now());
+        if (mustRun && next == null) {
+            throw new IllegalArgumentException("此规则没有下次执行时间，请检查日期后再启用");
+        }
+        schedule.setNextRunAt(next);
     }
 
     private Date nextFrom(String cron, LocalDateTime base) {
-        LocalDateTime next = CronExpression.parse(cron).next(base);
+        CronExpression expression;
+        try {
+            expression = CronExpression.parse(cron);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("cron 表达式不合法：" + cron);
+        }
+        LocalDateTime next = expression.next(base);
         return next == null ? null : Date.from(next.atZone(ZoneId.systemDefault()).toInstant());
     }
 
@@ -162,11 +173,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         if (enabled) {
             validateAssignee(s);
+            setNextRun(s, true);
         }
         s.setEnabled(enabled ? 1 : 0);
-        if (enabled) {
-            s.setNextRunAt(nextFrom(s.getCronExpr(), LocalDateTime.now()));
-        }
         scheduleMapper.update(s);
         return scheduleMapper.findById(id);
     }
