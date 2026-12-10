@@ -20,9 +20,9 @@
   }
 
   function placeThemeToggle() {
-    var settings = document.querySelector("[data-workspace-settings]");
-    if (settings) {
-      if (themeToggle.parentNode !== settings) settings.append(themeToggle);
+    var mount = document.querySelector("[data-theme-mount]");
+    if (mount) {
+      if (themeToggle.parentNode !== mount) mount.append(themeToggle);
       return;
     }
     // 任务详情与智能体控制台会在请求完成后替换顶栏。

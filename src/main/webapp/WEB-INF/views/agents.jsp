@@ -9,9 +9,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>智能体管理 · 数字员工平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css?v=20261210-nav2">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js?v=20261210-nav2"></script>
+<dep:workspaceAssets contextPath="${ctx}" />
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
 </head>
 <body>
