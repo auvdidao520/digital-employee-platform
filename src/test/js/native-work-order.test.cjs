@@ -68,4 +68,3 @@ test("refreshing a changed native card restores focus to the same work-order lin
   });
   assert.equal(restored, true);
 });
-
