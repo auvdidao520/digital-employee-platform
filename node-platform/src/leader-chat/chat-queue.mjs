@@ -24,6 +24,63 @@ async function persisted(root, event) {
   return true;
 }
 
+function matchesQueuedTurn(existing, event, turn) {
+  if(!existing || typeof existing!=='object' || Array.isArray(existing)) return false;
+  if(existing.id!==event.id || existing.kind!==event.kind ||
+     existing.occurred_at!==event.occurred_at ||
+     existing.actor?.id!==event.actor.id ||
+     existing.conversation?.id!==event.conversation.id ||
+     existing.message?.id!==event.message.id ||
+     existing.content?.text!==event.content.text) return false;
+  // Attachment envelopes carry a staged reference the saved turn cannot
+  // rebuild; the per-message capability identifies that exact attachment.
+  if(turn.attachmentId) {
+    const attachments=existing.content?.attachments;
+    if(!Array.isArray(attachments) || !attachments.some(a=>a?.id===turn.capability)) return false;
+  }
+  return true;
+}
+
+// Reconcile a saved turn against the execution queue by its deterministic
+// event id. True only when the queue file or the connector ledger holds this
+// exact turn; false only when both are definitively absent. Corrupt or
+// mismatched queue state throws: delivery is unknown, never "undelivered".
+export async function chatTurnQueued(stateDirectory, binding, turn) {
+  const {event}=buildChatTurn(binding,turn);
+  let root;
+  try { root=await fs.realpath(stateDirectory); }
+  catch(e) { if(e.code==='ENOENT' || e.code==='ENOTDIR') return false; throw e; }
+  let ledger;
+  try { ledger=await readJson(path.join(root,'state.json')); }
+  catch(e) { if(e.code!=='ENOTDIR') throw e; ledger=null; }
+  if(ledger!==null) {
+    if(!ledger.events || typeof ledger.events!=='object' || Array.isArray(ledger.events)) {
+      throw new Error('Unrecognized connector ledger; delivery unknown');
+    }
+    if(Object.hasOwn(ledger.events,event.id)) {
+      if(!matchesQueuedTurn(ledger.events[event.id]?.envelope,event,turn)) {
+        throw new Error('Connector ledger entry does not match the saved turn; delivery unknown');
+      }
+      return true;
+    }
+  }
+  const d=path.join(root,'queue');
+  try {
+    if(await fs.realpath(d)!==d) throw new Error('Connector queue must be a directory inside its state; delivery unknown');
+  } catch(e) {
+    if(e.code==='ENOENT' || e.code==='ENOTDIR') return false;
+    throw e;
+  }
+  let queued;
+  try { queued=await readJson(path.join(d,event.id+'.json')); }
+  catch(e) { if(e.code==='ENOTDIR') return false; throw e; }
+  if(queued===null) return false;
+  if(!matchesQueuedTurn(queued,event,turn)) {
+    throw new Error('Queued chat turn does not match the saved turn; delivery unknown');
+  }
+  return true;
+}
+
 // Accept only a canonical turn read by the authenticated platform, and a
 // configured connector data directory. A successful receipt is not a reply.
 export async function queueChatTurn(stateDirectory, binding, turn, attachment) {
