@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { createOriginalSessionChatHandler } from "../node-platform/src/leader-chat/original-session-chat.mjs";
@@ -387,11 +388,118 @@ async function verifyChatAttachmentEntry(session, ownerA, ownerB, uploadDb, uplo
     assert.equal(chatResponse.status,200);
     assert.equal(chat.prepare("select count(*) as n from original_chat_turns").get().n,0,"upload must not dispatch or send anything");
     await stop(); await start(); await verifyDownload();
+    await verifyExplicitLeaderAttachment();
     assert.equal((await fetch(origin+"/logout",auth(ownerA))).status,302);
     assert.notEqual((await download(ownerA)).status,200);
     console.log("Real Java sign-in and original JSP → same-origin multipart relay: 5 MiB, private listing, byte-exact download, restart persistence, missing private relay, cross-account, logout and no task/message passed.");
   } finally {
     await stop();
     chat.close();
+  }
+
+
+  async function verifyExplicitLeaderAttachment() {
+    const nonce = randomBytes(24).toString("hex");
+    const content = Buffer.from("原文标记：" + nonce + "\n");
+    const save = async (name,data)=>{
+      const r = await post(name,data);
+      assert.equal(r.status,201);
+      return r.json();
+    };
+    const file = await save("专用实测.txt",content);
+    const second = await save("另一文件.txt",Buffer.alloc(4096,65));
+    const invalid = await save("坏编码.txt",Buffer.from([0xff]));
+    const oversized = await save("不可随附.txt",Buffer.alloc(4097,66));
+    const message = {text:"请读取我随本条消息发送的附件，并引用其中的原文标记。",requestId:"verify-file-turn",attachmentId:file.id};
+    const send = (body=message,cookie=ownerA) => fetch(origin + "/api/chat/leader",{
+      ...options, method:"POST",signal:AbortSignal.timeout(5000),
+      headers:{...split(cookie),Origin:uploadOrigin,"Content-Type":"application/json"},body:JSON.stringify(body)
+    });
+    assert.equal(chat.prepare("select count(*) as n from original_chat_turns").get().n,0);
+    assert.notEqual((await send(message,ownerB)).status,200,"another Java login cannot post a file to this leader");
+    for(const id of [saved.id,invalid.id,oversized.id]){
+      assert.equal((await send({...message,attachmentId:id})).status,422);
+    }
+    assert.equal((await send({...message,attachmentId:randomBytes(4).toString("hex")+"-f123-4567-89ab-123456789abc"})).status,404);
+    const first = await send();
+    assert.equal(first.status,200,await first.clone().text());
+    assert.equal((await send()).status,200);
+    assert.equal((await send({...message,attachmentId:second.id})).status,409);
+    assert.equal((await send({text:message.text,requestId:message.requestId})).status,409);
+    assert.equal(chat.prepare("select count(*) as n from original_chat_turns").get().n,1);
+    assert.equal(chat.prepare("select count(*) as n from original_chat_attachments").get().n,1);
+    const pending = await readdir(join(base,"queue"));
+    assert.equal(pending.length,1);
+    const raw = await readFile(join(base,"queue",pending[0]),"utf8");
+    const event = JSON.parse(raw);
+    assert.equal(event.kind,"message.created");
+    assert.equal(event.content.text,message.text);
+    assert.ok(!raw.includes(nonce) && !raw.includes(content.toString("base64")) && !raw.includes(file.id));
+    const [ref] = event.content.attachments;
+    assert.match(ref.id,/^file_[0-9a-f-]{36}$/);
+    assert.equal(ref.name,file.name);
+    const connector = fileURLToPath(new URL("./dep-connector-poc/connector.mjs",import.meta.url));
+    const child = spawn(process.execPath,[connector],{env:{DEP_STATE_DIR:base,DEP_CONNECTOR_NAME:"dep"},stdio:["pipe","pipe","ignore"]});
+    const exit = once(child,"exit");
+    const timeout = setTimeout(() => child.kill(),8000);
+    try {
+      const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+      const wait=async match=>{
+        for(;;){
+          const {value,done}=await lines.next();
+          assert.equal(done,false,"connector stopped before sending expected frame");
+          const frame=JSON.parse(value);
+          if(match(frame))return frame;
+        }
+      };
+      const cmd=(id,operation,payload)=>child.stdin.write(JSON.stringify({id,type:"REQUEST",operation,payload})+"\n");
+      cmd("start","start");
+      assert.deepEqual(await wait(frame=>frame.type==="EVENT"),event);
+      const ask=async (id,input)=>{
+        cmd(id,"action",{name:"message.media",input});
+        return wait(frame=>frame.request_id===id);
+      };
+      assert.equal((await ask("no-key",{message_id:event.message.id})).ok,false);
+      assert.equal((await ask("wrong-key",{message_id:event.message.id,key:"file_"+second.id})).ok,false);
+      assert.equal((await ask("wrong-msg",{message_id:"dep-chat-msg-"+"a".repeat(43),key:ref.id})).ok,false);
+      const exact=await ask("read-file",{message_id:event.message.id,key:ref.id});
+      assert.equal(exact.ok,true);
+      const media=exact.result.media[0];
+      assert.equal(media.name,file.name);
+      assert.equal(media.mime_type,"text/plain");
+      assert.deepEqual(await readFile(media.path),content);
+      assert.equal((await send()).status,200,"retry stays idempotent after connector hand-off");
+      assert.equal((await readdir(join(base,"queue"))).length,0);
+
+      // Restart the Java-facing Node relay, then attach the original upload to a new message.
+      await stop(); await start();
+      const again = await send({...message,requestId:"verify-file-second-turn"});
+      assert.equal(again.status,200,await again.clone().text());
+      const secondEvent = await wait(frame=>frame.type==="EVENT");
+      const [secondRef] = secondEvent.content.attachments;
+      assert.notEqual(secondEvent.message.id,event.message.id);
+      assert.notEqual(secondRef.id,ref.id);
+      assert.equal(secondRef.storage_key,ref.storage_key);
+      assert.equal((await ask("old-key-new-message",{message_id:secondEvent.message.id,key:ref.id})).ok,false);
+      const secondRead = await ask("read-shared-file",{message_id:secondEvent.message.id,key:secondRef.id});
+      assert.equal(secondRead.ok,true);
+      assert.equal(secondRead.result.media[0].path,media.path);
+      assert.deepEqual(await readFile(media.path),content);
+      assert.deepEqual(await readdir(join(base,"attachments")),[ref.storage_key+".txt"]);
+      const original = await fetch(route+"/"+file.id,auth(ownerA));
+      assert.equal(original.status,200);
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()),content);
+      cmd("stop","stop");
+    } finally {
+      clearTimeout(timeout);
+      if(child.exitCode===null&&child.signalCode===null)child.kill();
+      await exit;
+    }
+    const chatAfter = await fetch(origin+"/api/chat/leader",auth(ownerA));
+    assert.equal(chatAfter.status,200);
+    const last=(await chatAfter.json()).data.at(-1);
+    assert.equal(last.attachmentName,file.name);
+    assert.equal(last.assistantMarkdown,null,"connector response is not a model reply");
+    console.log("Java chat → actual connector media: byte-exact read, relay restart and single private copy for multiple messages passed; no model was run.");
   }
 }

@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { originalUploadStore } from '../src/original-upload.mjs';
+import { parseTextAttachment } from '../../tools/dep-connector-poc/text-attachment.mjs';
 import { withPlatformConnector } from '../test-support/leader-platform-connector.mjs';
 import { queueChatTurn } from '../src/leader-chat/chat-queue.mjs';
 
@@ -58,4 +62,35 @@ test('exact existing connector consumes a real queue file, emits one EVENT, and 
    return outputs;
  });
  assert.equal(outputs.filter(x=>x.id===q.scope.eventId).length,1);
+});
+test('staging reuses each quota-limited source without sharing between accounts or tenants',
+ {skip:process.platform==='win32'?'private POSIX connector state is exercised on Linux':false}, async t=>{
+ const root=await inTemp(t);
+ const db=new DatabaseSync(path.join(root,'uploads.sqlite'));
+ t.after(()=>db.close());
+ const uploads=originalUploadStore(db,{ownerFiles:1,totalFiles:2});
+ const A={accountId:1,spaceId:1}, B={accountId:1,spaceId:2}, C={accountId:2,spaceId:1};
+ const bytes=Buffer.from('Identical text across two tenants');
+ const sourceA=uploads.save(A,'report.txt',bytes), sourceB=uploads.save(B,'report.txt',bytes);
+ assert.throws(()=>uploads.save(A,'another.txt',bytes),/capacity/i);
+ assert.throws(()=>uploads.save(C,'another.txt',bytes),/capacity/i);
+ const stage=async (owner,source,n,route)=>{
+   const upload=uploads.read(owner,source.id);
+   const file=parseTextAttachment({name:upload.filename,content:Buffer.from(upload.content).toString('base64')});
+   const request={...turn,turnId:`attach-${n}`,attachmentId:source.id,attachmentName:file.name,capability:'file_'+randomUUID()};
+   const result=await queueChatTurn(root,route,request,file);
+   const saved=JSON.parse(await fs.readFile(path.join(root,'queue',result.scope.eventId+'.json'),'utf8'));
+   assert.ok(!JSON.stringify(saved).includes(source.id),'the upstream envelope does not expose the upload ID');
+   return saved.content.attachments[0];
+ };
+ const repeated=await Promise.all(Array.from({length:12},(_,n)=>stage(A,sourceA,n,binding)));
+ assert.equal(new Set(repeated.map(x=>x.id)).size,12);
+ assert.equal(new Set(repeated.map(x=>x.storage_key)).size,1);
+ const another=await stage(B,sourceB,0,{...binding,tenantId:'test-tenant-b'});
+ assert.notEqual(another.storage_key,repeated[0].storage_key);
+ const copies=await fs.readdir(path.join(root,'attachments'));
+ assert.deepEqual(copies.sort(),[repeated[0],another].map(x=>x.storage_key+'.txt').sort());
+ for (const copy of copies) assert.deepEqual(await fs.readFile(path.join(root,'attachments',copy)),bytes);
+ assert.deepEqual(Buffer.from(uploads.read(A,sourceA.id).content),bytes);
+ assert.equal(uploads.read(B,sourceA.id),null);
 });

@@ -42,7 +42,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { correlate } from './correlate.mjs';
-import { verifiedAttachment, workOrderKeyPattern } from './text-attachment.mjs';
+import { chatAttachmentCapability, chatAttachmentMessageId, chatAttachmentStorageKey, chatEventIdFor, verifiedAttachment, workOrderKeyPattern } from './text-attachment.mjs';
 
 const PROTOCOL_VERSION = '0.2';
 const CONNECTOR_VERSION = 'dep-poc/0.1.0';
@@ -453,6 +453,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       case 'action': {
         if (request.payload?.name === 'message.media') {
           const { message_id: messageId, key: requestedId } = request.payload.input ?? {};
+          if (typeof messageId === 'string' && chatAttachmentMessageId.test(messageId)) {
+            const envelope = state.events[chatEventIdFor(messageId)]?.envelope;
+            const refs = envelope?.content?.attachments;
+            const ref = refs?.length === 1 ? refs[0] : null;
+            if (envelope?.message?.id !== messageId || envelope?.instance !== NAME ||
+                envelope?.conversation?.type !== 'p2p' || !ref || ref.type !== 'file' ||
+                typeof requestedId !== 'string' || !chatAttachmentCapability.test(requestedId) ||
+                requestedId !== ref.id || !chatAttachmentStorageKey.test(ref.storage_key ?? '')) {
+              write(resultFrame(request.id, {}, 'Attachment unavailable'));
+            } else {
+              // The lookup key is a per-message capability, not the upload ID or a content digest.
+              try {
+                const item = verifiedAttachment(STATE_DIR, ref.storage_key, { ...ref, id:ref.sha256 });
+                write(resultFrame(request.id, { media: [item] }));
+              } catch {
+                write(resultFrame(request.id, {}, 'Attachment unavailable'));
+              }
+            }
+            break;
+          }
           const key = typeof messageId === 'string' && messageId.endsWith(':a1') ? messageId.slice(0, -3) : '';
           const envelope = workOrderKeyPattern.test(key) && state.events['dep-task-' + key + '-a1']?.envelope;
           const ref = envelope?.message?.id === messageId && envelope.content.attachments?.[0];

@@ -1,5 +1,6 @@
 
 import { createHash } from 'node:crypto';
+import { chatEventIdFor } from '../../../tools/dep-connector-poc/text-attachment.mjs';
 
 const SCOPED_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const MAX_IN_BYTES = 16 * 1024;
@@ -31,7 +32,7 @@ export function buildChatTurn(binding, { turnId, text, receivedAt }) {
   const actorId = key('dep-actor-',instance,tenant,account);
   const chatId = key('dep-chat-',instance,tenant,account,conversation);
   const messageId = key('dep-chat-msg-',chatId,turn);
-  const eventId = key('dep-chat-event-',messageId);
+  const eventId = chatEventIdFor(messageId);
   const scope = Object.freeze({ instance, tenantId, chatId, messageId, eventId });
   return {
     scope,

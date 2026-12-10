@@ -4,6 +4,13 @@ import { join } from "node:path";
 
 export const textAttachmentMaxBytes = 4096;
 export const workOrderKeyPattern = /^[1-9]\d{0,15}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\s\S])/i;
+export const chatAttachmentMessageId = /^dep-chat-msg-[A-Za-z0-9_-]{43}$/;
+export const chatAttachmentCapability = /^file_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+export const chatAttachmentStorageKey = /^dep-chat-file-[A-Za-z0-9_-]{43}$/;
+export const chatAttachmentFileKey = (actorId, uploadId) => "dep-chat-file-" + createHash("sha256")
+  .update(JSON.stringify([actorId, uploadId])).digest("base64url");
+export const chatEventIdFor = messageId => "dep-chat-event-" + createHash("sha256")
+  .update(JSON.stringify([messageId])).digest("base64url");
 const digestOf = bytes => createHash("sha256").update(bytes).digest("hex");
 const validName = name => typeof name === "string" && name.length <= 120 &&
   name.toLowerCase().endsWith(".txt") && !/[\\/\p{Cc}]/u.test(name) && name.isWellFormed();
@@ -23,7 +30,7 @@ export function attachmentReference({ name, bytes, digest }) {
 }
 
 function privateFile(stateDir, key) {
-  if (!workOrderKeyPattern.test(key)) throw new Error("Invalid attachment reference");
+  if (!workOrderKeyPattern.test(key) && !chatAttachmentStorageKey.test(key)) throw new Error("Invalid attachment reference");
   const dir = join(stateDir, "attachments");
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || (stat.mode & 0o077)) throw new Error("Attachment directory is not private");
@@ -48,13 +55,13 @@ export function storeTextAttachment(stateDir, key, attachment) {
   const path = privateFile(stateDir, key);
   const temporary = path + "." + randomUUID();
   try {
-    writeFileSync(temporary, attachment.bytes, { flag: "wx", mode: 0o600 });
+    writeFileSync(temporary, attachment.bytes, { flag: "wx", mode: 0o600, flush: true });
     try { linkSync(temporary, path); } catch (error) { if (error.code !== "EEXIST") throw error; }
   } finally { rmSync(temporary, { force: true }); }
   return verifiedAttachment(stateDir, key, attachmentReference(attachment));
 }
 
-// Call only after matching the original envelope. Refill a missing file without re-queuing.
+// Reuse a verified immutable copy, or restore it from the authorized source bytes.
 export function ensureTextAttachment(stateDir, key, attachment) {
   try { return verifiedAttachment(stateDir, key, attachmentReference(attachment)); }
   catch (error) { if (error.code !== "ENOENT") throw error; }

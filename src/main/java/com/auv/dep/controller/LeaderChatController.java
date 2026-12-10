@@ -1,5 +1,7 @@
 package com.auv.dep.controller;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import com.auv.dep.common.ApiResult;
 import com.auv.dep.common.TaskInputException;
 import com.auv.dep.entity.SysUser;
@@ -66,6 +68,9 @@ public class LeaderChatController {
         work.requireAccess(user.getUsername());
         message.text = required(message.text, "消息");
         if (peer.enabled()) return peer.relay(request, message);
+        if (message.attachmentId != null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ApiResult.fail("随消息发送附件暂不可用。"));
+        }
         return ResponseEntity.ok(ApiResult.ok(conversations.chat(user.getId(), message.text, message.requestId)));
     }
 
@@ -147,6 +152,8 @@ public class LeaderChatController {
     public static class Message {
         public String text;
         public String requestId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String attachmentId;
     }
 
     public static class WorkOrder {

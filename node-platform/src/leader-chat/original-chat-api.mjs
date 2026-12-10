@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { originalUploadId } from '../original-upload.mjs';
+import { parseTextAttachment, textAttachmentMaxBytes } from '../../../tools/dep-connector-poc/text-attachment.mjs';
 import { buildChatTurn } from './chat-turn.mjs';
 import { queueChatTurn } from './chat-queue.mjs';
 import { readNativeWorkOrders } from './native-work-orders.mjs';
@@ -25,6 +28,12 @@ export function chatTurnStore(db) {
     'event_id TEXT NOT NULL, reply_id TEXT NOT NULL, markdown TEXT NOT NULL, '+
     'PRIMARY KEY(space_id,account_id,turn_id,event_id), '+
     'FOREIGN KEY(space_id,account_id,turn_id) REFERENCES original_chat_turns (space_id,account_id,turn_id) ON DELETE CASCADE) STRICT');
+  db.exec('CREATE TABLE IF NOT EXISTS original_chat_attachments ('+
+    'space_id INTEGER NOT NULL, account_id INTEGER NOT NULL, turn_id TEXT NOT NULL, '+
+    'attachment_id TEXT NOT NULL, attachment_name TEXT NOT NULL, capability TEXT NOT NULL, '+
+    'PRIMARY KEY(space_id,account_id,turn_id), '+
+    'FOREIGN KEY(space_id,account_id,turn_id) REFERENCES original_chat_turns (space_id,account_id,turn_id) ON DELETE CASCADE) STRICT');
+  const saveAttachment=db.prepare('INSERT INTO original_chat_attachments VALUES (?,?,?,?,?,?)');
   const cached=db.prepare('SELECT reply_id AS replyId,markdown FROM original_chat_verified_replies WHERE space_id=? AND account_id=? AND turn_id=? AND event_id=?');
   const save=db.prepare(
     'INSERT INTO original_chat_verified_replies(space_id,account_id,turn_id,event_id,reply_id,markdown) VALUES(?,?,?,?,?,?) '+
@@ -33,16 +42,32 @@ export function chatTurnStore(db) {
   const forget=db.prepare('DELETE FROM original_chat_verified_replies WHERE space_id=? AND account_id=? AND turn_id=? AND event_id=?');
   const receiptKey=(owner,turn,scope)=>[owner.spaceId,owner.accountId,turn.turnId,scope.eventId];
   const insert=db.prepare('INSERT OR IGNORE INTO original_chat_turns (space_id,account_id,turn_id,text,received_at) VALUES (?,?,?,?,?)');
-  const one=db.prepare('SELECT turn_id AS turnId,text,received_at AS receivedAt FROM original_chat_turns WHERE space_id=? AND account_id=? AND turn_id=?');
-  const list=db.prepare('SELECT turn_id AS turnId,text,received_at AS receivedAt FROM original_chat_turns WHERE space_id=? AND account_id=? ORDER BY seq');
+  const select='SELECT t.turn_id AS turnId,t.text,t.received_at AS receivedAt, '+
+    'a.attachment_id AS attachmentId,a.attachment_name AS attachmentName,a.capability FROM original_chat_turns t '+
+    'LEFT JOIN original_chat_attachments a USING(space_id,account_id,turn_id) WHERE t.space_id=? AND t.account_id=?';
+  const one=db.prepare(select+' AND t.turn_id=?');
+  const list=db.prepare(select+' ORDER BY t.seq');
+  const withoutNullAttachment=({attachmentId,attachmentName,capability,...turn}) =>
+    attachmentId ? {...turn,attachmentId,attachmentName,capability} : turn;
   return {
     remember(owner,turn) {
-      insert.run(owner.spaceId,owner.accountId,turn.turnId,turn.text,turn.receivedAt);
-      const saved=one.get(owner.spaceId,owner.accountId,turn.turnId);
-      if(saved?.text!==turn.text)throw new ClientError(409,'该请求编号已用于另一条消息');
-      return saved;
+      const key=[owner.spaceId,owner.accountId,turn.turnId];
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const inserted=insert.run(...key,turn.text,turn.receivedAt).changes;
+        if(inserted&&turn.attachmentId)saveAttachment.run(...key,turn.attachmentId,turn.attachmentName,'file_'+randomUUID());
+        const saved=withoutNullAttachment(one.get(...key));
+        if(saved.text!==turn.text||saved.attachmentId!==turn.attachmentId||saved.attachmentName!==turn.attachmentName){
+          throw new ClientError(409,'该请求编号已用于另一条消息或附件');
+        }
+        db.exec('COMMIT');
+        return saved;
+      } catch(error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
-    list(owner){return list.all(owner.spaceId,owner.accountId);},
+    list(owner){return list.all(owner.spaceId,owner.accountId).map(withoutNullAttachment);},
     savedReply(owner,turn,scope){return cached.get(...receiptKey(owner,turn,scope))??null;},
     syncVerifiedReplies(owner,turns,scopes,replies){
       for(const [index,turn] of turns.entries()){
@@ -69,18 +94,19 @@ async function parseTurn(req) {
     chunks.push(chunk);
   }
   let x;try{x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{throw new ClientError(400,'消息格式无效');}
-  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==2||
+  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(field=>!['text','requestId','attachmentId'].includes(field))||
       !Object.hasOwn(x,'text')||!Object.hasOwn(x,'requestId')||
+      (Object.hasOwn(x,'attachmentId')&&(typeof x.attachmentId!=='string'||!originalUploadId.test(x.attachmentId)))||
       typeof x.requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(x.requestId)||
       typeof x.text!=='string'||!x.text.trim()||x.text.length>4000)throw new ClientError(400,'消息文本或请求编号不合法');
-  return {turnId:x.requestId,text:x.text.trim()};
+  return {turnId:x.requestId,text:x.text.trim(),...(x.attachmentId?{attachmentId:x.attachmentId}:{})};
 }
 
 // The reverse proxy would forward only the two exact conversation operations.
 // Work orders are kept on the existing Java routes and are never queued here.
 // verifySession is the existing original Java / Node account pairing verifier.
 // legacyHistory remains on the Java server and uses the same Java session.
-export function createOriginalChatHandler({verifySession,legacyHistory,expectedOrigin,instance,stateDir,nativeDb,store,
+export function createOriginalChatHandler({verifySession,legacyHistory,expectedOrigin,instance,stateDir,nativeDb,store,attachments,
   routePath=LEADER_CHAT_PATH,ready=async()=>true,now=Date.now,replyWaitMs=DEFAULT_REPLY_WAIT_MS,latePollMs=DEFAULT_LATE_POLL_MS}) {
   if(typeof verifySession!=='function'||typeof legacyHistory!=='function'||
      !URL.canParse(expectedOrigin)||new URL(expectedOrigin).origin!==expectedOrigin||
@@ -102,13 +128,23 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
       if(req.method==='POST'){
         const input=await parseTurn(req);
         if(!Array.isArray(await legacyHistory(owner,req.headers.cookie)))throw new Error("Legacy leader access unavailable");
-        if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
         if(!await ready())throw new ClientError(503,'Vika is offline; no message was accepted.');
-        // Run the wire validation before storing, then reuse persisted time/body on retries.
-        const request={...input,receivedAt:now()};
+        if(!sameOwner(owner,await verifySession(req.headers.cookie)))return json(401,{code:401,data:null,msg:'请先登录'});
+        let attachment;
+        if(input.attachmentId){
+          if(!attachments)throw new ClientError(503,'随消息发送附件暂不可用。');
+          const saved=attachments.read(owner,input.attachmentId);
+          if(!saved)throw new ClientError(404,'附件不存在。');
+          if(saved.content.byteLength<=textAttachmentMaxBytes){
+            attachment=parseTextAttachment({name:saved.filename,content:Buffer.from(saved.content).toString('base64')});
+          }
+          if(!attachment)throw new ClientError(422,'随消息发送目前只支持 4 KiB 以内的 UTF-8 文本文件（.txt）。');
+        }
+        // Reuse the persisted body, timestamp, and capability for an identical retry.
+        const request={...input,receivedAt:now(),...(attachment?{attachmentName:attachment.name}:{})};
         buildChatTurn(binding,request);
         const turn=store.remember(owner,request);
-        await queueChatTurn(stateDir,binding,turn);
+        await queueChatTurn(stateDir,binding,turn,attachment);
         return ok('消息已登记，等待回复。');
       }
       const history=await legacyHistory(owner,req.headers.cookie);
@@ -142,7 +178,7 @@ export function createOriginalChatHandler({verifySession,legacyHistory,expectedO
         // After dispatch, the tracked work order explains the wait until a genuine reply arrives.
         const status=reply?'complete':nativeWorkOrders.length?'dispatched':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
         const notice=status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
-        return {user:turn.text,assistant:reply?.markdown??notice,status,
+        return {user:turn.text,...(turn.attachmentName?{attachmentName:turn.attachmentName}:{}),assistant:reply?.markdown??notice,status,
           active:workActive||(!reply&&age<replyWaitMs+latePollMs),
           assistantMarkdown:reply?.markdown??null,workOrder:null,
           ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{})};
