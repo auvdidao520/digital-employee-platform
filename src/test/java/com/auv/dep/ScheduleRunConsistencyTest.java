@@ -2,12 +2,14 @@ package com.auv.dep;
 
 import com.auv.dep.entity.ScheduledTask;
 import com.auv.dep.entity.ScheduledTaskRun;
+import com.auv.dep.entity.Task;
 import com.auv.dep.mapper.ScheduledTaskMapper;
 import com.auv.dep.service.ScheduleService;
 import com.auv.dep.service.TaskService;
 import com.auv.dep.service.vika.VikaChatResult;
 import com.auv.dep.service.vika.VikaClient;
 import com.auv.dep.service.vika.VikaDispatchServiceImpl;
+import com.auv.dep.service.vika.VikaException;
 import com.auv.dep.service.vika.VikaProperties;
 import com.auv.dep.service.vika.VikaSessionDetail;
 import org.junit.Before;
@@ -243,5 +245,89 @@ public class ScheduleRunConsistencyTest {
         assertEquals(1, copies(boundPlan));
         assertEquals(1, copies(localPlan));
         assertEquals(1, schedules.runs(1, localPlan.getId()).size());
+    }
+
+    // Issue #421：Vika 明确拒绝（422，未入队）后工单已按 #395 退回待派发，
+    // 定时历史不得再按最初选中的员工写「已指派」；须保留已创建的任务编号，
+    // 写明派单被拒绝、工单已退回待派发，且不得重建任务。显式指派与 Router
+    // 两条分支同一口径；超时未知不视为明确拒绝，历史仍如实写已指派。
+    private void installGateway(VikaClient client) throws Exception {
+        VikaProperties props = ctx.getBean(VikaProperties.class);
+        setField(props, "apiKey", "test-gateway-token");
+        setField(ctx.getBean(VikaDispatchServiceImpl.class), "vikaClient", client);
+        setField(props, "enabled", true);
+        // 种子到期计划同轮触发，放宽小研并发避免夹具占满名额干扰本用例
+        db.update("UPDATE agent_config SET concurrency_limit=10 WHERE space_id=1 AND employee_id=5");
+    }
+
+    private VikaClient rejectingGateway() {
+        return new VikaClient() {
+            @Override public boolean health() { return true; }
+            @Override public String createSession(String userId) { return "session-421"; }
+            @Override public VikaChatResult chat(String sessionId, String userId, String message) {
+                throw new VikaException("Vika 接口 POST /bot/v1/chat 返回 HTTP 422：未入队", 422);
+            }
+            @Override public VikaSessionDetail getSession(String sessionId) { return null; }
+        };
+    }
+
+    private void assertRejectedRun(ScheduledTask plan) {
+        assertEquals("不得因历史回执重建任务", 1, copies(plan));
+        List<ScheduledTaskRun> runs = schedules.runs(1, plan.getId());
+        assertEquals(1, runs.size());
+        assertNotNull("历史须保留已创建的任务编号", runs.get(0).getTaskId());
+        String result = runs.get(0).getResult();
+        assertTrue(result, result.startsWith("已生成任务 #" + runs.get(0).getTaskId()));
+        assertTrue(result, result.contains("派单被拒绝"));
+        assertTrue(result, result.contains("已退回待派发"));
+        assertFalse(result, result.contains("已指派给员工"));
+        assertFalse(result, result.contains("已分配给"));
+        Task task = tasks.detail(1, runs.get(0).getTaskId()).getTask();
+        assertEquals("待派发", task.getStatus());
+        assertNull(task.getAssigneeId());
+        assertNull(task.getVikaSessionId());
+    }
+
+    @Test public void explicitAssignRejectedByVikaIsNotReportedAsAssigned() throws Exception {
+        installGateway(rejectingGateway());
+        ScheduledTask plan = due("显式指派被拒绝计划", 5, 60_000);
+        schedules.runDue();
+        assertRejectedRun(plan);
+        schedules.runDue();
+        assertRejectedRun(plan);
+    }
+
+    @Test public void routerAssignRejectedByVikaIsNotReportedAsAssigned() throws Exception {
+        installGateway(rejectingGateway());
+        ScheduledTask plan = due("Router 派单被拒绝计划");
+        // 技能命中种子小研 #5（已绑定 Vika），Router 必然选中她
+        db.update("UPDATE scheduled_task SET required_skill='文档编写' WHERE id=?", plan.getId());
+        schedules.runDue();
+        assertRejectedRun(plan);
+        schedules.runDue();
+        assertRejectedRun(plan);
+    }
+
+    @Test public void unknownVikaOutcomeIsNotReportedAsRejected() throws Exception {
+        installGateway(new VikaClient() {
+            @Override public boolean health() { return true; }
+            @Override public String createSession(String userId) { return "session-421-unknown"; }
+            @Override public VikaChatResult chat(String sessionId, String userId, String message) {
+                throw new VikaException("Vika 接口 POST /bot/v1/chat 调用失败：Read timed out");
+            }
+            @Override public VikaSessionDetail getSession(String sessionId) { return null; }
+        });
+        ScheduledTask plan = due("Vika 结果未知计划", 5, 60_000);
+        schedules.runDue();
+        assertEquals(1, copies(plan));
+        List<ScheduledTaskRun> runs = schedules.runs(1, plan.getId());
+        assertEquals(1, runs.size());
+        String result = runs.get(0).getResult();
+        assertTrue(result, result.contains("已指派给员工 #5"));
+        assertFalse(result, result.contains("派单被拒绝"));
+        Task task = tasks.detail(1, runs.get(0).getTaskId()).getTask();
+        assertEquals("执行中", task.getStatus());
+        assertEquals(Integer.valueOf(5), task.getAssigneeId());
+        assertEquals("session-421-unknown", task.getVikaSessionId());
     }
 }

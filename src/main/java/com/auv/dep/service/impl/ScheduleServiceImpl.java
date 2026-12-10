@@ -291,11 +291,21 @@ public class ScheduleServiceImpl implements ScheduleService {
         String prefix = "已生成任务 #" + run.getTaskId() + "，";
         try {
             if (prepared.assigneeId != null) {
-                taskService.assign(run.getSpaceId(), run.getTaskId(), prepared.assigneeId);
-                run.setResult(prefix + "已指派给员工 #" + prepared.assigneeId);
+                // assign 返回 Vika 下发后重读的实际工单（Issue #421）：明确拒绝时
+                // 工单已退回待派发（#395），回执必须按实际状态写，不能按最初
+                // 选中的员工无条件写已指派。超时未知时工单仍绑定员工，仍写已指派。
+                Task assigned = taskService.assign(run.getSpaceId(), run.getTaskId(), prepared.assigneeId);
+                run.setResult(dispatchOutcome(prefix, assigned, prepared.assigneeId,
+                        "已指派给员工 #" + prepared.assigneeId,
+                        "指派员工 #" + prepared.assigneeId + " 派单被拒绝，工单已退回待派发"));
             } else {
                 DispatchResultVO result = taskService.dispatch(run.getSpaceId(), run.getTaskId());
-                run.setResult(prefix + "Router 已分配给 " + result.getEmployeeName() + "（" + result.getReason() + "）");
+                // Router 结果只是选人结果，Vika 下发在其后同步执行（Issue #421）：
+                // 明确拒绝同样退回待派发，须重读实际工单再写回执，与显式指派同口径。
+                Task actual = taskService.detail(run.getSpaceId(), run.getTaskId()).getTask();
+                run.setResult(dispatchOutcome(prefix, actual, result.getEmployeeId(),
+                        "Router 已分配给 " + result.getEmployeeName() + "（" + result.getReason() + "）",
+                        "Router 分配给 " + result.getEmployeeName() + " 后派单被拒绝，工单已退回待派发"));
             }
         } catch (RuntimeException e) {
             run.setResult(prefix + "派单未确认，请从工单列表核对"
@@ -308,6 +318,25 @@ public class ScheduleServiceImpl implements ScheduleService {
             // The initial receipt and task were committed together. Do not recreate the task.
             log.warn("定时任务 #{} 已生成工单，未能更新派单回执", run.getScheduleId(), e);
         }
+    }
+
+    /**
+     * 按派单后工单的实际状态拼回执（Issue #421）：仍绑定选中的员工且已离开
+     * 待派发才写成功文案；退回待派发且负责人为空是 Vika 明确拒绝（#395），
+     * 如实写被拒绝；其余（并发转交等）不冒认，提示从工单列表核对。
+     */
+    private static String dispatchOutcome(String prefix, Task actual, Integer selectedEmployeeId,
+                                          String successText, String rejectedText) {
+        if (actual != null && "待派发".equals(actual.getStatus()) && actual.getAssigneeId() == null) {
+            return prefix + rejectedText;
+        }
+        if (actual != null && selectedEmployeeId != null
+                && selectedEmployeeId.equals(actual.getAssigneeId())
+                && !"待派发".equals(actual.getStatus())) {
+            return prefix + successText;
+        }
+        return prefix + "派单结果已变化，请从工单列表核对"
+                + (actual == null ? "" : "（当前状态：" + actual.getStatus() + "）");
     }
 
     private static final class RunToDispatch {
