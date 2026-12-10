@@ -340,14 +340,14 @@ export function createPlatformServer(store, approvals = [], knowledgeAccess = nu
   function pendingDispatchDetail({ response, principal, url }) {
     const params = new URLSearchParams(url.searchParams);
     const back = taskBackLink(params);
-    if (back && !["triage","schedule"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
+    if (back && !["triage","schedule","history"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
     return showPendingDispatch(response, principal, dispatchRequestAnchor(params), back);
   }
 
   async function retryConversation({ request, response, principal }) {
     const form = await readForm(request, 1024);
     const back = taskBackLink(form);
-    if (back && !["triage","schedule"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
+    if (back && !["triage","schedule","history"].includes(back.name)) throw new RequestError(400, "无效的返回入口");
     const anchor = dispatchRequestAnchor(form);
     return dispatchOutcome(response, principal, () => dispatch.resume(principal.spaceId, anchor), { anchor, back });
   }

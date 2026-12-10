@@ -771,7 +771,7 @@ export function pendingDispatchPage(principal, record, back, error = "") {
     <pre>\n${escape(record.instruction)}</pre>
   </details>
   ${record.dispatchPaused ? '<p class="list-note">员工已暂停接收新工单；恢复后可重试原派工。</p>' : retryDispatchForm(record.anchor,back)}` : '<p class="empty-state">派工记录不存在或不可访问。</p>';
-  return workspacePage(principal, back ? "/tasks" : "/conversations", back ? "待确认派工" : "会话", `
+  return workspacePage(principal, back && back.name !== "history" ? "/tasks" : "/conversations", back ? "待确认派工" : "会话", `
 <section class="panel">${detail}
   <a class="conversation-link" href="${escape(back?.href ?? "/conversations")}">${escape(back?.label ?? "返回派工动态")}</a>
 </section>`);
@@ -820,8 +820,9 @@ export function conversationHistoryPage(principal, data, filters, message = "") 
   ${data.rows.length ? `<ul class="conversation-entries">${data.rows.map(row => {
     const action = row.archivedAt != null ? "restore" : row.decision === "accepted" ? "archive" : null;
     const terminal = terminalObservationLabels.get(row.terminalState);
+    const path = !row.accepted && !row.hasReport ? "/conversations/detail" : "/tasks/detail";
     return `<li><div class="expansion-record">
-      <a href="/tasks/detail?${escape(new URLSearchParams({anchor:row.anchor,history:historyQuery(filters)}).toString())}"><strong>${escape(row.title)}</strong></a>
+      <a href="${path}?${escape(new URLSearchParams({anchor:row.anchor,history:historyQuery(filters)}).toString())}"><strong>${escape(row.title)}</strong></a>
       <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"}${terminal ? ` · ${terminal}` : ""} ·
         ${row.createdAt == null ? "历史时间缺失" : new Date(row.createdAt).toISOString().slice(0,10)}</p>
       ${action ? `<form method="post" action="/conversations/history/archive">
