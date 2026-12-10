@@ -68,6 +68,30 @@ public class EmployeePartialUpdateSmokeTest {
     }
 
     @Test
+    public void emptyRoleTypeDoesNotClearExistingRole() {
+        // #315：前端 select 无匹配选项时带 roleType:""，空串不得清空既有岗位
+        DigitalEmployee before = employees().get(SEED_SPACE, 2);
+        assertNotNull(before);
+        String originalRole = before.getRoleType();
+        assertNotNull(originalRole);
+
+        DigitalEmployee renameOnly = new DigitalEmployee();
+        renameOnly.setId(2);
+        renameOnly.setName(before.getName());
+        renameOnly.setRoleType("");
+        assertTrue(employees().update(SEED_SPACE, renameOnly));
+        assertEquals("空岗位不得清空既有岗位", originalRole,
+                employees().get(SEED_SPACE, 2).getRoleType());
+
+        DigitalEmployee changeRole = new DigitalEmployee();
+        changeRole.setId(2);
+        changeRole.setRoleType("需求分析");
+        assertTrue(employees().update(SEED_SPACE, changeRole));
+        assertEquals("显式改岗位仍应保存", "需求分析",
+                employees().get(SEED_SPACE, 2).getRoleType());
+    }
+
+    @Test
     public void updateWithIllegalNameStillRejected() {
         DigitalEmployee bad = new DigitalEmployee();
         bad.setId(2);
