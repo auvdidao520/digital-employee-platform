@@ -90,7 +90,7 @@ function loadDash() {
       `<td><span class="tag \${esc(STATUS_CLASS[x.status])}">\${esc(x.status)}</span></td><td>\${esc(x.score ?? "—")}</td></tr>`).join("");
     const sk = document.getElementById("skelStatus"); if (sk) sk.remove();
     safeChart(document.getElementById("chartStatus"), {
-      animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3"],
+      animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3", "#ff6482", "#64d2ff", "#ffd60a", "#ac8e68", "#5e5ce6"],
       series: [{ type: "pie", radius: ["46%", "70%"],
         label: { formatter: "{b} {c}" },
         data: s.statusDist.map(d => ({ name: d.status, value: d.count })) }]

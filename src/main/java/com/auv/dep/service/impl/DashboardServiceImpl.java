@@ -39,7 +39,8 @@ public class DashboardServiceImpl implements DashboardService {
         // 无任何已评估员工时保持 null，前端显示「暂无」，不当成全员 0 分（Issue #287）
         data.put("avgScore", avgScore);
 
-        // 状态分布：按固定顺序输出，缺失状态补 0，保证前端饼图稳定
+        // 状态分布：契约五状态按固定顺序输出、缺失补 0；原生工单等其余状态（如待核对）
+        // 随后逐项列出，保证分布合计等于任务总量，不漏算也不误归已完成（Issue #288）
         Map<String, Integer> grouped = new LinkedHashMap<>();
         for (Map<String, Object> row : taskMapper.countGroupByStatusInSpace(spaceId)) {
             grouped.put(String.valueOf(row.get("status")), Integer.valueOf(String.valueOf(row.get("cnt"))));
@@ -48,9 +49,19 @@ public class DashboardServiceImpl implements DashboardService {
         for (String status : STATUS_ORDER) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("status", status);
-            item.put("count", grouped.getOrDefault(status, 0));
+            Integer count = grouped.remove(status);
+            item.put("count", count == null ? 0 : count);
             statusDist.add(item);
         }
+        grouped.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("status", entry.getKey());
+                    item.put("count", entry.getValue());
+                    statusDist.add(item);
+                });
         data.put("statusDist", statusDist);
 
         List<Map<String, Object>> recent = new ArrayList<>();
