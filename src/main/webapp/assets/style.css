@@ -76,7 +76,7 @@ button:active svg.lucide,a:active svg.lucide{transform:scale(.94)}
 /* ---------- 布局：毛玻璃侧栏 + 毛玻璃顶栏（Depth） ---------- */
 .sidebar{width:228px;background:var(--sidebar-bg);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border-right:1px solid var(--line);position:fixed;top:0;bottom:0;left:0;padding:22px 0;display:flex;flex-direction:column;z-index:30}
 .logo{padding:0 22px 18px;border-bottom:1px solid var(--line2)}
-.logo h1{font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.logo h1,.sess-brand h1{font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
 .nav{margin-top:14px;flex:1}
 .nav a{display:flex;gap:10px;align-items:center;margin:2px 12px;padding:10px 12px;color:var(--ink-secondary);text-decoration:none;font-size:14px;border-radius:10px;transition:background-color .18s ease,color .18s ease}
 .nav a:hover{background:var(--overlay-soft);color:var(--ink)}
@@ -230,6 +230,11 @@ input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:var
 .login-wrap h1{font-size:21px;font-weight:700;letter-spacing:-.01em;color:var(--ink);text-align:center;line-height:1.45}
 .login-wrap .brand{text-align:center;color:var(--accent);letter-spacing:3px;font-size:11.5px;font-weight:600;margin-bottom:10px}
 .login-wrap .btn{margin-top:24px}
+.login-page{display:grid;grid-template-rows:1fr auto;justify-items:center;min-height:100dvh;gap:16px;padding:clamp(14px,4vw,28px);padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.login-page .login-wrap{width:min(400px,100%);padding:clamp(22px,6vw,38px) clamp(18px,5vw,34px)}
+.login-appearance{display:flex;justify-content:flex-end;align-items:center;width:100%;min-height:36px}
+.login-appearance .theme-toggle{display:inline-flex;gap:6px;align-items:center}
+.login-appearance .theme-toggle .lucide{display:block;width:15px;height:15px}
 
 @media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}.sidebar{display:none}.main{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
@@ -238,7 +243,7 @@ input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:var
 .chat-shell{display:flex;width:100%;height:100vh}
 .sess-col{width:228px;flex:none;display:flex;flex-direction:column;background:var(--session-bg);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border-right:1px solid var(--line)}
 .sess-brand{padding:18px 16px 10px}
-.sess-brand h1{font-size:16px;font-weight:700;letter-spacing:-.01em;margin-bottom:12px}
+.sess-brand h1{margin-bottom:12px}
 .sess-new{width:100%}
 .sess-list{flex:1 1 220px;min-height:110px;overflow-y:auto;padding:3px 4px;text-align:left;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
 .sess-item{display:block;width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:11px 12px;border-radius:12px;cursor:pointer;transition:background .18s var(--ease);margin-bottom:2px}
@@ -248,12 +253,14 @@ input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:var
 .sess-item .m{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:12px;color:var(--muted)}
 .sess-item .m .sum{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sess-item .m .tm{flex:none}
-.sess-nav{border-top:1px solid var(--line);padding:10px;display:grid;gap:2px}
-.sess-nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;color:var(--ink-secondary);font-size:13.5px;font-weight:500;transition:background .18s var(--ease),color .18s var(--ease)}
-.sess-nav a:hover{background:var(--overlay-softer)}
+.sess-nav{border-top:1px solid var(--line);padding-top:10px}
+.app-navigation{display:flex;flex-direction:column;gap:2px;padding-inline:12px}
+.app-navigation a{display:flex;align-items:center;flex:none;gap:10px;margin:0;padding:8px 12px;min-height:38px;border-radius:10px;color:var(--ink-secondary);font-size:14px;font-weight:500;line-height:20px;text-decoration:none;transition:background .18s var(--ease),color .18s var(--ease)}
+.app-navigation a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.app-navigation a:hover{background:var(--overlay-soft);color:var(--ink)}
 .sess-nav a.active{background:var(--accent-soft);color:var(--accent)}
-.sess-nav a:active{background:var(--overlay-mid)}
-.sess-nav a .lucide{width:17px;height:17px}
+.app-navigation a:active{background:var(--overlay-strong)}
+.app-navigation a .lucide{width:17px;height:17px}
 .chat-main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
 .chat-head{display:flex;align-items:center;gap:12px;padding:13px 22px;border-bottom:1px solid var(--line2);background:var(--chat-head-bg);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);flex:none}
 .chat-head h2{font-size:16.5px;font-weight:700;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -420,7 +427,8 @@ select.assign-sel:focus{border-color:var(--accent)}
 .workspace-sidebar.is-collapsed .logo,.workspace-sidebar.is-collapsed .sess-brand{grid-template-columns:1fr;justify-items:center;padding-inline:8px}
 .workspace-sidebar.is-collapsed h1,.workspace-sidebar.is-collapsed .sess-new span{display:none}
 .workspace-sidebar.is-collapsed nav a{font-size:0;justify-content:center;gap:0;padding:9px 0;margin-inline:7px}
-.workspace-sidebar.is-collapsed .sess-nav{flex:1;max-height:none;padding-inline:0}
+.workspace-sidebar.is-collapsed .sess-nav{flex:1;max-height:none}
+.workspace-sidebar.is-collapsed .app-navigation{padding-inline:0}
 .workspace-sidebar.is-collapsed .sess-new{min-height:36px;padding:0}
 .with-workspace-sidebar .main{min-width:0}
 .with-workspace-sidebar .sidebar.is-collapsed ~ .main{margin-left:60px;max-width:none}
@@ -542,3 +550,19 @@ a.emp-cur:hover{background:var(--accent-soft)}
   .chat-head .theme-toggle svg.lucide{display:block}
   .chat-head .theme-toggle:has(svg) span{display:none}
 }
+
+/* 账号与外观是工作区设置，与正文和导航列表分开。 */
+.workspace-settings{flex:none;margin-top:auto;display:flex;align-items:center;gap:8px;padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.workspace-account{display:flex;flex:1;gap:8px;align-items:center;min-width:0;color:var(--ink)}
+.workspace-account-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--line2);color:var(--muted)}
+.workspace-account-icon .lucide,.workspace-settings .theme-toggle .lucide{display:block;width:17px;height:17px}
+.workspace-account-label{display:grid;gap:1px;min-width:0}
+.workspace-account-label>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-account-label strong{font-size:13px;line-height:18px}
+.workspace-account-label small{font-size:11px;line-height:15px;color:var(--muted)}
+.workspace-settings .theme-toggle{width:36px;min-height:36px;padding:0;display:grid;place-items:center;border-radius:9px}
+.workspace-settings .theme-toggle span{display:none}
+.workspace-settings .theme-toggle:not(:has(svg))::before{content:"◐";font-size:17px}
+.workspace-settings .theme-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.workspace-sidebar.is-collapsed .workspace-settings{flex-direction:column;padding-inline:0}
+.workspace-sidebar.is-collapsed .workspace-account-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
