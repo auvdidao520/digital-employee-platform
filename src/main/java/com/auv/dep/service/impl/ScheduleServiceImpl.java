@@ -100,6 +100,10 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     private void normalize(ScheduledTask s, ScheduledTask previous) {
+        // 与普通建单一致（Issue #380）：全空格标题触发后会生成无标题工单，创建/更新统一拒绝
+        if (s.getTaskTitle() == null || s.getTaskTitle().trim().isEmpty()) {
+            throw new IllegalArgumentException("任务标题不能为空");
+        }
         String preset = s.getPreset() == null ? "CUSTOM" : s.getPreset();
         if (PRESETS.containsKey(preset)) {
             s.setCronExpr(PRESETS.get(preset));
