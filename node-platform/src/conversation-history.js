@@ -46,6 +46,10 @@ export const conversationHistoryMigration = `
   ) STRICT;
 `;
 
+// SQLite lower() only folds ASCII, so title matching folds in JS instead:
+// NFC-normalize then Unicode-lowercase both sides; stored titles are untouched.
+const foldTitle = value => value.normalize("NFC").toLowerCase();
+
 export function conversationHistoryStore(db, transaction) {
   const employees = db.prepare("SELECT id,name FROM team_members WHERE space_id=? AND role='employee' ORDER BY id");
   const selector = db.prepare(`
@@ -64,10 +68,9 @@ export function conversationHistoryStore(db, transaction) {
     WHERE i.space_id=? AND (a.intent_id IS NOT NULL OR d.intent_id IS NOT NULL)
       AND (c.intent_id IS NOT NULL)=?
       AND (? IS NULL OR i.member_id=?)
-      AND instr(lower(i.title), lower(?))>0
       AND (? IS NULL OR i.created_at>=?) AND (? IS NULL OR i.created_at<?)
       AND (? IS NULL OR i.id<?)
-    ORDER BY i.id DESC LIMIT 101
+    ORDER BY i.id DESC
   `);
   const pageFrom = db.prepare(`
     SELECT i.id FROM dispatch_public_anchors k JOIN dispatch_intents i ON i.id=k.intent_id
@@ -89,8 +92,14 @@ export function conversationHistoryStore(db, transaction) {
         if(filters.member!==null && !roster.some(row=>row.id===filters.member)) return null;
         const beforeId=filters.cursor ? pageFrom.get(spaceId, filters.cursor)?.id : null;
         if(beforeId === undefined) return null;
-        const result=selector.all(spaceId,Number(filters.state==="archived"),filters.member,filters.member,
-          filters.q,filters.start,filters.start,filters.before,filters.before,beforeId,beforeId);
+        const foldedQuery=foldTitle(filters.q);
+        const result=[];
+        for(const row of selector.iterate(spaceId,Number(filters.state==="archived"),filters.member,filters.member,
+          filters.start,filters.start,filters.before,filters.before,beforeId,beforeId)){
+          if(!foldTitle(row.title).includes(foldedQuery)) continue;
+          result.push(row);
+          if(result.length>100) break;
+        }
         const hasMore=result.length>100;
         if(hasMore)result.pop();
         return {roster,rows:result,nextCursor:hasMore ? result.at(-1).anchor : null};
