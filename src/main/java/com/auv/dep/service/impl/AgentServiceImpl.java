@@ -132,6 +132,10 @@ DigitalEmployee employee = employeeMapper.findById(employeeId);
 if (employee == null || !spaceId.equals(employee.getSpaceId())) {
 return false;
 }
+if (employee.archivedFlag()) {
+// 归档员工不可启用/停用：此前照常改 status 并回成功，但 isAvailable 仍判不可用，用户无从知晓（#286）
+throw new TaskStateException("员工「" + employee.getName() + "」已归档，不能启用或停用");
+}
 DigitalEmployee update = new DigitalEmployee();
 update.setId(employeeId);
 update.setStatus(enabled? "空闲": "停用");
