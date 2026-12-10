@@ -100,6 +100,9 @@ function load() {
     const actionHtml = t.nativeStage && t.status !== "已完成"
       ? (t.status === "待审核" && t.nativeStage === "delivery-confirmed" ? `<button onclick="act('审核通过')"><i data-lucide="badge-check"></i>审核通过</button>` : "")
       : manualActions;
+    const progressHtml = !t.nativeStage && stageIdx >= 0
+      ? `<div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>`
+      : "";
     const p = d.performance;
     app.innerHTML = `
       <div class="topbar"><div><h2>\${esc(t.title)}</h2>
@@ -109,7 +112,7 @@ function load() {
       <p style="margin-top:10px;font-size:13.5px;color:var(--muted)">发布人：\${esc(t.creatorName ?? "—")} · 优先级：\${esc(t.priority)} · 所需技能：\${esc(t.requiredSkill ?? "—")} ·
       负责员工：\${esc(t.assigneeName ? t.assigneeName + "（" + t.assigneeRole + "数字员工）" : t.nativeStage ? "Vika Worker" : "尚未派单")}</p>
       \${t.assigneeId ? `<p style="margin-top:6px;font-size:13.5px">该任务由智能体 <b>\${esc(t.assigneeName)}</b> 执行 · <a class="tbtn" href="${ctx}/agent/console/\${esc(t.assigneeId)}"><i data-lucide="settings-2"></i>进入智能体控制台</a></p>` : ""}
-      <div class="progress-wrap"><div class="pbar"><div class="pbar-fill" data-bar="\${esc(stageIdx * 25)}"></div></div><div class="progress-steps">\${STAGES.map((st, i) => `<span class="\${esc(i <= stageIdx ? "on" : "")}">\${st}</span>`).join("")}</div></div>
+      \${progressHtml}
       <div class="actions">\${actionHtml}</div></div>
       <div class="grid2">
         <div class="panel"><h3>执行步骤（平台观测与留痕）</h3><div class="timeline">
