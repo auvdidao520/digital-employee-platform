@@ -264,3 +264,71 @@ test('undelivered history returns original attachment id only until delivered',a
   assert.equal(saved.requestId,undefined);
   assert.equal(saved.attachmentId,undefined);
 });
+
+test('queued turn whose delivery marker write fails is reconciled, never reported undelivered',async t=>{
+  const root=await realpath(tmpdir());
+  const base=await mkdtemp(join(root,'dep-leader-marker-'));
+  const owner={accountId:1,spaceId:1};
+  const db=new DatabaseSync(':memory:');
+  const realStore=chatTurnStore(db);
+  const receivedAt=1796880000000;
+  // A turn that truly never reached the queue keeps #281 undelivered semantics.
+  realStore.remember(owner,{turnId:'never-queued',text:'从未入队的消息',receivedAt});
+  let markerFails=true;
+  const store={...realStore,markQueued(...args){
+    if(markerFails)throw new Error('delivery marker write failed');
+    return realStore.markQueued(...args);
+  }};
+  const origin='http://127.0.0.1:8090';
+  const logs=[];
+  const originalError=console.error;
+  console.error=(...args)=>logs.push(args);
+  t.after(()=>{console.error=originalError;});
+  const service=createServer(createOriginalChatHandler({
+    verifySession:async c=>c==='JSESSIONID=owner-local-test'?owner:null,
+    legacyHistory: async()=>[], expectedOrigin:origin,
+    instance:'dep', stateDir:base, nativeDb:join(base,'no-runtime.sqlite3'),
+    store, ready:async()=>true, now:()=>receivedAt,
+  }));
+  t.after(async()=>{
+    await new Promise(resolve=>{service.close(resolve);service.closeAllConnections()});
+    db.close();
+    const target=await realpath(base);
+    if(dirname(target)!==root||!/^dep-leader-marker-[A-Za-z0-9]+$/.test(basename(target)))throw new Error('Unexpected cleanup path');
+    await rm(target,{recursive:true,force:true});
+  });
+  service.listen(0,'127.0.0.1'); await once(service,'listening');
+  const endpoint='http://127.0.0.1:'+service.address().port+'/api/chat/leader';
+  const post=value=>fetch(endpoint,{method:'POST',
+    headers:{Origin:origin,Cookie:'JSESSIONID=owner-local-test','Content-Type':'application/json'},
+    body:JSON.stringify(value)});
+  const history=async()=>(await (await fetch(endpoint,{headers:{Cookie:'JSESSIONID=owner-local-test'}})).json()).data;
+  const msg={text:'已入队但标记丢失的消息',requestId:'marker-lost-turn'};
+  // The queue write succeeds; only the SQLite delivery marker fails. The send
+  // must not be reported as failed/unsent once registration is confirmed.
+  const sent=await post(msg);
+  assert.equal(sent.status,200);
+  assert.equal((await readdir(join(base,'queue'))).length,1);
+  assert.equal(realStore.list(owner).find(turn=>turn.turnId==='marker-lost-turn').delivery,'undelivered');
+  let [ghost,queued]=await history();
+  assert.equal(ghost.status,'undelivered');
+  assert.equal(ghost.requestId,'never-queued');
+  assert.notEqual(queued.status,'undelivered');
+  assert.equal(queued.requestId,undefined);
+  // Queued is not replied: no fabricated assistant answer.
+  assert.equal(queued.assistantMarkdown,null);
+  assert.equal(queued.deliveryMarkerUnavailable,true);
+  assert.ok(logs.some(args=>String(args[0]).includes('送达标记')));
+  // Once the marker write recovers, reading history repairs the marker by
+  // reconciling the original turn id against the execution queue.
+  markerFails=false;
+  [ghost,queued]=await history();
+  assert.equal(ghost.status,'undelivered');
+  assert.notEqual(queued.status,'undelivered');
+  assert.equal(queued.deliveryMarkerUnavailable,undefined);
+  assert.equal(realStore.list(owner).find(turn=>turn.turnId==='marker-lost-turn').delivery,'queued');
+  // Retrying the original requestId never duplicates the queue entry.
+  assert.equal((await post(msg)).status,200);
+  assert.equal((await readdir(join(base,'queue'))).length,1);
+  assert.equal(realStore.list(owner).length,2);
+});

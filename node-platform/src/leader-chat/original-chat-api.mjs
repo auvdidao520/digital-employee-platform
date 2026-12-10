@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { originalUploadId } from '../original-upload.mjs';
 import { parseTextAttachment, textAttachmentMaxBytes } from '../../../tools/dep-connector-poc/text-attachment.mjs';
 import { buildChatTurn } from './chat-turn.mjs';
-import { queueChatTurn } from './chat-queue.mjs';
+import { chatTurnQueued, queueChatTurn } from './chat-queue.mjs';
 import { readNativeWorkOrders } from './native-work-orders.mjs';
 import { NativeReplyUnavailable, readVikaChatReplies } from './chat-reply-native.mjs';
 
@@ -193,7 +193,14 @@ export function createOriginalChatHandler({verifySession,legacyHistory,verifyLeg
           console.error('聊天消息未能写入执行队列',error);
           throw new ClientError(503,'消息已保留但尚未送达执行队列，可用原请求编号重新发送。');
         }
-        store.markQueued(owner,turn);
+        try {
+          store.markQueued(owner,turn);
+        } catch(error) {
+          // queueChatTurn already confirmed registration, so a lost local
+          // marker must not be reported as a failed send. History reconciles
+          // the original turn id against the queue and repairs the marker.
+          console.error('聊天消息已写入执行队列，但本地送达标记写入失败',error);
+        }
         return ok('消息已登记，等待回复。');
       }
       let history, legacyUnavailable=false;
@@ -218,6 +225,31 @@ export function createOriginalChatHandler({verifySession,legacyHistory,verifyLeg
       const turns=store.list(owner);
       const built=turns.map(turn=>buildChatTurn(binding,turn));
       const scopes=built.map(turn=>turn.scope);
+      // A turn marked undelivered may only have lost its local marker after
+      // reaching the queue. Reconcile by the original turn id before ever
+      // asserting undelivered; repair the marker when the queue confirms.
+      // Unknown queue state also must not assert undelivered, while a turn
+      // definitively absent from the queue keeps #281 undelivered semantics.
+      const delivery=new Map();
+      for(const turn of turns){
+        if(turn.delivery!=='undelivered')continue;
+        try {
+          if(await chatTurnQueued(stateDir,binding,turn)){
+            let markerUnavailable=false;
+            try { store.markQueued(owner,turn); }
+            catch(error) {
+              markerUnavailable=true;
+              console.error('聊天消息已在执行队列中，但送达标记恢复失败',error);
+            }
+            delivery.set(turn.turnId,{undelivered:false,markerUnavailable});
+          } else {
+            delivery.set(turn.turnId,{undelivered:true});
+          }
+        } catch(error) {
+          console.error('无法核对聊天消息是否已写入执行队列，不再断言未送达',error);
+          delivery.set(turn.turnId,{undelivered:false,checkUnavailable:true});
+        }
+      }
       let orders, workOrdersUnavailable=false;
       try { orders=readNativeWorkOrders(nativeDb,built); }
       catch { workOrdersUnavailable=true; }
@@ -252,7 +284,8 @@ export function createOriginalChatHandler({verifySession,legacyHistory,verifyLeg
         // A turn that never reached the queue is not awaiting a reply and
         // must never age into timed_out. A genuine reply or tracked work
         // order still wins: it proves delivery happened despite local state.
-        const undelivered=turn.delivery==='undelivered';
+        const reconciled=delivery.get(turn.turnId);
+        const undelivered=reconciled?reconciled.undelivered:turn.delivery==='undelivered';
         // After dispatch, the tracked work order explains the wait until a genuine reply arrives.
         const status=reply?'complete':nativeWorkOrders.length?'dispatched':undelivered?'undelivered':unavailable?'reply_unavailable':timedOut?'timed_out':'pending';
         const notice=status==='undelivered'?UNDELIVERED_NOTICE:status==='reply_unavailable'?OFFLINE_NOTICE:status==='timed_out'?WAIT_NOTICE:null;
@@ -262,7 +295,9 @@ export function createOriginalChatHandler({verifySession,legacyHistory,verifyLeg
           active:workActive||(status!=='undelivered'&&!reply&&age<replyWaitMs+latePollMs),
           assistantMarkdown:reply?.markdown??null,workOrder:null,
           ...(nativeWorkOrders.length?{nativeWorkOrders}:{}),...(workOrdersUnavailable?{nativeWorkOrdersUnavailable:true}:{}),
-          ...(receiptCacheUnavailable?{receiptCacheUnavailable:true}:{})};
+          ...(receiptCacheUnavailable?{receiptCacheUnavailable:true}:{}),
+          ...(reconciled?.markerUnavailable?{deliveryMarkerUnavailable:true}:{}),
+          ...(reconciled?.checkUnavailable?{deliveryCheckUnavailable:true}:{})};
       });
       return ok([...history,...ordinary]);
     }catch(e){

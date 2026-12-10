@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { originalUploadStore } from '../src/original-upload.mjs';
 import { parseTextAttachment } from '../../tools/dep-connector-poc/text-attachment.mjs';
 import { withPlatformConnector } from '../test-support/leader-platform-connector.mjs';
-import { queueChatTurn } from '../src/leader-chat/chat-queue.mjs';
+import { chatTurnQueued, queueChatTurn } from '../src/leader-chat/chat-queue.mjs';
 
 const binding={instance:'dep',tenantId:'test-tenant',accountId:'account-a',conversationId:'chat-a'};
 const turn={turnId:'turn-1',text:'这是隔离的连接器协议验证。',receivedAt:1796841200000};
@@ -93,4 +93,33 @@ test('staging reuses each quota-limited source without sharing between accounts 
  for (const copy of copies) assert.deepEqual(await fs.readFile(path.join(root,'attachments',copy)),bytes);
  assert.deepEqual(Buffer.from(uploads.read(A,sourceA.id).content),bytes);
  assert.equal(uploads.read(B,sourceA.id),null);
+});
+test('chatTurnQueued reconciles queue file and ledger, absent only when definitively missing',async t=>{
+ const root=await inTemp(t);
+ // Nothing queued yet, and a queue path blocked by a regular file (#281
+ // shape): both definitively absent, so undelivered may still be asserted.
+ assert.equal(await chatTurnQueued(root,binding,turn),false);
+ await fs.writeFile(path.join(root,'queue'),'blocked');
+ assert.equal(await chatTurnQueued(root,binding,turn),false);
+ await fs.rm(path.join(root,'queue'));
+ const q=await queueChatTurn(root,binding,turn);
+ assert.equal(await chatTurnQueued(root,binding,turn),true);
+ // A different body under the same turn id is unknown, never absent.
+ await assert.rejects(chatTurnQueued(root,binding,{...turn,text:'different'}),/delivery unknown/);
+ // Connector consumed the file and recorded the envelope in its ledger.
+ const envelope=JSON.parse(await fs.readFile(path.join(root,'queue',q.scope.eventId+'.json'),'utf8'));
+ await fs.rm(path.join(root,'queue',q.scope.eventId+'.json'));
+ await fs.writeFile(path.join(root,'state.json'),JSON.stringify({events:{[q.scope.eventId]:{envelope}}}));
+ assert.equal(await chatTurnQueued(root,binding,turn),true);
+ // Corrupt ledger state is unknown, not proof of non-delivery.
+ await fs.writeFile(path.join(root,'state.json'),'{"events":[]}');
+ await assert.rejects(chatTurnQueued(root,binding,turn),/delivery unknown/);
+});
+test('chatTurnQueued matches attachment turns by per-message capability',async t=>{
+ const root=await inTemp(t);
+ const file=parseTextAttachment({name:'note.txt',content:Buffer.from('hello').toString('base64')});
+ const request={...turn,turnId:'attach-reconcile',attachmentId:'upload-1',attachmentName:file.name,capability:'file_'+randomUUID()};
+ await queueChatTurn(root,binding,request,file);
+ assert.equal(await chatTurnQueued(root,binding,request),true);
+ await assert.rejects(chatTurnQueued(root,binding,{...request,capability:'file_'+randomUUID()}),/delivery unknown/);
 });
