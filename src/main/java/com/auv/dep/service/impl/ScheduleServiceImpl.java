@@ -192,7 +192,14 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         if (enabled) {
             validateAssignee(s);
-            setNextRun(s, true);
+            // 已启用→已启用（旧页面重复 POST）保留原待执行时间，不能跳过
+            // 已到期、尚未领取的一次（Issue #379，与 #263 编辑路径同理）；
+            // 停用→启用、或已启用但 nextRunAt 为空（旧数据）才重算。
+            boolean alreadyEnabledWithPendingRun = Integer.valueOf(1).equals(s.getEnabled())
+                    && s.getNextRunAt() != null;
+            if (!alreadyEnabledWithPendingRun) {
+                setNextRun(s, true);
+            }
         }
         s.setEnabled(enabled ? 1 : 0);
         scheduleMapper.update(s);
