@@ -98,3 +98,29 @@ test("a failed toggle resets the visible switch to its last confirmed state",asy
   assert.equal(control.disabled,false);
   assert.match(p.messages.join(" "),/切换失败/);
 });
+
+test("a late save receipt does not clear edits typed while waiting",async()=>{
+  const first=wait();
+  const p=setup({"POST /api/schedules":()=>first.promise});
+  await idle();
+  p.get("fName").value="版本一";
+  p.get("fContent").value="版本一";
+  p.form.onsubmit({preventDefault(){}});
+  p.get("fContent").value="后来补写的内容";
+  first.resolve(ok({id:3})); await idle();
+  assert.equal(p.get("fContent").value,"后来补写的内容");
+  assert.equal(p.get("fName").value,"版本一");
+  assert.match(p.messages.join(" "),/未保存的新改动/);
+});
+
+test("an unchanged form still clears after a successful save",async()=>{
+  const first=wait();
+  const p=setup({"POST /api/schedules":()=>first.promise});
+  await idle();
+  p.get("fName").value="版本一";
+  p.form.onsubmit({preventDefault(){}});
+  first.resolve(ok({id:3})); await idle();
+  assert.equal(p.get("fName").value,"");
+  assert.match(p.messages.join(" "),/定时任务已创建/);
+  assert.doesNotMatch(p.messages.join(" "),/未保存/);
+});
