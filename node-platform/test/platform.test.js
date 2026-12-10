@@ -1606,3 +1606,36 @@ test("会话历史筛选和可恢复归档只改本空间会话可见性", async
   assert.equal(refresh.status,404);
   assert.match(await refresh.text(),/href="\/conversations\/history\?employee=1&amp;q=[^"]+">返回会话历史/);
 });
+
+test("个人工单导出保留经原实例确认的停止和退回事实", async t => {
+  const file=databaseFixture(t);
+  const owner={username:"verified.export",displayName:"工单导出验证",password:randomBytes(18).toString("hex")};
+  assert.equal(addAccount(file,owner).status,0);
+  const store=openStore(file);
+  t.after(()=>store.close());
+  const bindingKey="verified-export";
+  assert.equal(store.registerMember(owner.username,"employee","导出验证员工",bindingKey),true);
+  const bridgeBinding=randomUUID();
+  const expected=new Map();
+  for(const state of ["stopped","handed-back","ended-without-result"]) {
+    const {intent}=store.recordDispatchIntent(1,{
+      memberId:1,requestId:randomUUID(),title:"工单归档验证 "+state,instruction:"记录已观察的结果"
+    },{spaceId:1,memberId:1,generation:1,bindingKey,port:31001,expectedBinding:bridgeBinding});
+    const receipt={intentId:intent.id,bindingGeneration:intent.bindingGeneration,
+      attemptKey:intent.attemptKey,bridgeBinding};
+    assert.equal(store.recordDispatchAcceptance(1,receipt),"recorded");
+    assert.equal(store.recordDispatchTerminalObservation(1,receipt,state,1700000000000),true);
+    expected.set(store.conversationsForSpace(1).find(row=>row.title==="工单归档验证 "+state).anchor,state);
+  }
+  const app=await start(t,file);
+  const cookie=readCookie(await app.login(owner));
+  const download=await app.http("/exports",{method:"POST",cookie});
+  assert.equal(download.status,200);
+  const {records}=await download.json();
+  assert.equal(records.length,3);
+  assert.equal(expected.size,3);
+  for(const record of records) {
+    assert.equal(record.status,"accepted"); // Receipt is still valid; execution ended afterwards.
+    assert.deepEqual(record.terminal,{state:expected.get(record.reference),observedAt:1700000000000});
+  }
+});
