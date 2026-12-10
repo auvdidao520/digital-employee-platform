@@ -1,4 +1,4 @@
-const observations = new Map([
+export const terminalObservationLabels = new Map([
   ["handed-back", "原实例确认退回任务"],
   ["stopped", "原实例已确认停止"],
   ["ended-without-result", "原实例已结束，未给出成功报告"]
@@ -14,7 +14,7 @@ export function triageHref(filter = "all") {
 }
 
 export function observedTerminalState(state) {
-  return observations.has(state);
+  return terminalObservationLabels.has(state);
 }
 
 export const taskTriageMigration = `
@@ -83,7 +83,7 @@ export function taskTriageStore(db, transaction, findIntent) {
         if (!state || (filter !== "all" && state !== filter)) continue;
         if (entries.length === 50) { hasMore=true; break; }
         entries.push({ anchor:row.anchor, title:row.title, assignee:row.assignee, accepted:Boolean(row.accepted),
-          state, label:row.remoteState ? observations.get(row.remoteState) : triageFilters.get(state), observedAt:row.observedAt });
+          state, label:row.remoteState ? terminalObservationLabels.get(row.remoteState) : triageFilters.get(state), observedAt:row.observedAt });
       }
       return { entries, hasMore };
     }

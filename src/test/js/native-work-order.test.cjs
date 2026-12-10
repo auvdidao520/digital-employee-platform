@@ -69,3 +69,43 @@ test("refreshing a changed native card restores focus to the same work-order lin
   });
   assert.equal(restored, true);
 });
+
+async function renderTaskDetail(task) {
+  const jsp = readFileSync(resolve(__dirname, "../../main/webapp/WEB-INF/views/task-detail.jsp"), "utf8");
+  const start = jsp.indexOf("const CTX");
+  const script = jsp.slice(start, jsp.indexOf("</script>", start))
+    .replaceAll("${ctx}", "/dep").replaceAll("${taskId}", "7").replaceAll("\\${", "${");
+  const app = { innerHTML: "" };
+  const data = { task: { title: "工单", content: "", priority: "中", ...task },
+    steps: [], comments: [], subtasks: [] };
+  runInNewContext(script, {
+    app, esc: x => String(x ?? ""), animateBars() {}, toast() {}, alert() {},
+    document: { getElementById: () => null },
+    fetch: async url => ({ json: async () => ({ code: 0,
+      data: url.endsWith("/api/employees") ? [] : data }) })
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return app.innerHTML;
+}
+
+test("native statuses outside the legacy five stages render no legacy progress bar", async () => {
+  for (const [status, nativeStage] of [["待核对", "reconciliation-required"],
+      ["已停止", "stopped"], ["待答复", "awaiting-reply"], ["执行中", "running"]]) {
+    const html = await renderTaskDetail({ status, nativeStage });
+    assert.ok(html.includes(status), status + " label should still show");
+    assert.ok(!html.includes("progress-wrap"), status + " should not render legacy progress");
+    assert.ok(!html.includes('data-bar="-'), status + " should not render a negative bar");
+  }
+});
+
+test("legacy five-stage tasks keep their progress bar percentages", async () => {
+  const stages = ["待派发", "待接单", "执行中", "待审核", "已完成"];
+  for (const [i, status] of stages.entries()) {
+    const html = await renderTaskDetail({ status });
+    assert.ok(html.includes("progress-wrap"), status);
+    assert.ok(html.includes(`data-bar="${i * 25}"`), status + " bar");
+  }
+  const unknown = await renderTaskDetail({ status: "已停止" });
+  assert.ok(!unknown.includes("progress-wrap"));
+  assert.ok(!unknown.includes('data-bar="-'));
+});

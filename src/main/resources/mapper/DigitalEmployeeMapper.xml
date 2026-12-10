@@ -45,8 +45,13 @@
     <select id="countInSpace" resultType="int">
         SELECT COUNT(*) FROM digital_employee WHERE space_id = #{spaceId} AND status != '停用' AND archived = 0
     </select>
+    <!-- 只平均已有绩效记录的员工：新员工初始 avg_score=0 不是真实绩效（Issue #287）；
+         已结算 0 分的员工有记录，仍计入 -->
     <select id="avgOfAvgScoreInSpace" resultType="java.lang.Double">
-        SELECT ROUND(AVG(avg_score), 1) FROM digital_employee WHERE space_id = #{spaceId} AND status != '停用' AND archived = 0
+        SELECT ROUND(AVG(e.avg_score), 1) FROM digital_employee e
+        WHERE e.space_id = #{spaceId} AND e.status != '停用' AND e.archived = 0
+          AND EXISTS (SELECT 1 FROM performance_record pr
+                      WHERE pr.employee_id = e.id AND pr.space_id = e.space_id)
     </select>
     <!-- 进行中任务计数按员工所属空间对齐（Issue #64 复核清单 3）：任务空间与员工空间
          在派单校验下恒一致，子查询再对齐一次防存量跨空间关联污染守卫口径 -->

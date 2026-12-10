@@ -44,16 +44,26 @@
 </main>
 <script>
 const CTX = "${ctx}";
-fetch(CTX + "/api/ops/monitor").then(r => r.json()).then(res => {
-  const m = res.data;
-  mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
-  mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
-  runBody.innerHTML = m.jobRuns.map(j =>
-    `<tr><td>\${esc(j.jobName)}</td><td><span class="tag \${esc(j.result === "成功" ? "t-done" : "t-wait")}">\${esc(j.result)}</span></td>` +
-    `<td>\${esc(j.summary ?? "—")}</td><td>\${esc(j.runTime ?? "—")}</td></tr>`).join("")
-    || '<tr><td colspan="4">暂无执行记录</td></tr>';
-  reveal(document);
-});
+// 读取失败须与加载中区分：指标与记录表都显示失败并可重试（Issue #294）
+function load() {
+  fetch(CTX + "/api/ops/monitor").then(r => r.json()).then(res => {
+    const m = res.data;
+    if (!m || !Array.isArray(m.jobRuns)) throw new Error("bad response");
+    mApp.textContent = m.serverStatus; mDb.textContent = m.dbStatus;
+    mVika.textContent = m.vikaSyncEnabled ? "已启用" : "未启用"; mTime.textContent = m.checkTime;
+    runBody.innerHTML = m.jobRuns.map(j =>
+      `<tr><td>\${esc(j.jobName)}</td><td><span class="tag \${esc(j.result === "成功" ? "t-done" : "t-wait")}">\${esc(j.result)}</span></td>` +
+      `<td>\${esc(j.summary ?? "—")}</td><td>\${esc(j.runTime ?? "—")}</td></tr>`).join("")
+      || '<tr><td colspan="4">暂无执行记录</td></tr>';
+    reveal(document);
+  }).catch(() => {
+    mApp.textContent = "读取失败"; mDb.textContent = "读取失败";
+    mVika.textContent = "读取失败"; mTime.textContent = "—";
+    runBody.innerHTML = '<tr><td colspan="4">运行监控读取失败 <button class="tbtn" onclick="load()">重试</button></td></tr>';
+    reveal(document);
+  });
+}
+load();
 </script>
 </body>
 </html>
