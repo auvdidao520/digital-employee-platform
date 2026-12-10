@@ -400,7 +400,7 @@ public class VikaNativeWorkOrderService {
                             + " WHERE platform_task_id=? AND stage='delivery-unconfirmed' AND finished=0"
                             + " AND binding_id=? AND observation=?",confirmation,id,binding,raw);
             if (changed!=1) throw new TaskStateException("证据已变化，请刷新");
-            if (db.update("UPDATE task SET status='待审核',deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
+            if (db.update("UPDATE task SET status='待审核',submit_time=CURRENT_TIMESTAMP,deliverable=? WHERE id=? AND creator_id=? AND status='待核对'",
                     output,id,owner)!=1) throw new TaskStateException("工单状态已变化");
             db.update("INSERT INTO task_step(task_id,content,source,space_id)"
                             + " SELECT id,?,?,space_id FROM task WHERE id=?",

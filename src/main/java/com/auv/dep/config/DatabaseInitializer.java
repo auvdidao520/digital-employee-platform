@@ -566,6 +566,7 @@ public class DatabaseInitializer implements InitializingBean {
     private void ensureColumns() throws Exception {
         ensureColumn("digital_employee", "vika_instance", "VARCHAR(100)");
         ensureColumn("task", "vika_session_id", "VARCHAR(100)");
+        ensureSubmitTimeColumn();
         ensureColumn("task_step", "source", "VARCHAR(20) DEFAULT '平台'");
         // 绩效归档身份盖戳列（Issue #51）：员工归档时把姓名/岗位盖进绩效记录，历史不随员工行消失
         ensureColumn("performance_record", "employee_name", "VARCHAR(50)");
@@ -666,6 +667,37 @@ public class DatabaseInitializer implements InitializingBean {
                     + "source_employee_id INT, source_task_id INT,"
                     + "create_time DATETIME DEFAULT CURRENT_TIMESTAMP,"
                     + "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
+        }
+    }
+
+    /**
+     * 提交审核时间列（Issue #401）：新库由 schema.sql 建列；存量库补列时一次性回填。
+     * 回填只认三条真实流转写下的系统步骤原文（手动提交的「<负责人> 提交审核」及种子
+     * 「提交审核，…」形态、Vika 转入待审核、原生工单人工核对），普通备注含「提交审核」
+     * 不得冒充；且只回填仍在待审核/已完成的工单，打回重做中的不恢复上一轮时间。
+     * 列已存在时整步跳过，后续流转由状态变更直接落时，不再按文案推导。
+     */
+    private void ensureSubmitTimeColumn() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            boolean exists;
+            try (ResultSet rs = conn.getMetaData().getColumns(null, null, "task", "submit_time")) {
+                exists = rs.next();
+            }
+            if (exists) {
+                return;
+            }
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("ALTER TABLE task ADD COLUMN submit_time DATETIME");
+                int filled = st.executeUpdate(
+                        "UPDATE task SET submit_time = (SELECT MAX(s.step_time) FROM task_step s"
+                                + " WHERE s.task_id = task.id AND s.space_id = task.space_id AND ("
+                                + " s.content = 'Vika 执行完成，任务转入待审核，等待主管验收结算'"
+                                + " OR s.content = '空间主人已人工核实选定回传与原生工单结束情况；待业务审核。'"
+                                + " OR s.content = '提交审核' OR s.content LIKE '提交审核，%'"
+                                + " OR s.content LIKE '% 提交审核'))"
+                                + " WHERE status IN ('待审核', '已完成')");
+                log.info("存量库迁移：已为 task 补列 submit_time 并回填 {} 行", filled);
+            }
         }
     }
 

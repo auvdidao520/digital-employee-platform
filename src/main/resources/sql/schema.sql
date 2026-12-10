@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS task (
     deliverable    VARCHAR(500),
     deadline       DATETIME,
     create_time    DATETIME DEFAULT CURRENT_TIMESTAMP,
+    submit_time    DATETIME,
     finish_time    DATETIME,
     score          DECIMAL(5,1),
     reject_count   INT DEFAULT 0,
