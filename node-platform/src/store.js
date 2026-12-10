@@ -1,3 +1,4 @@
+import { ownerPrincipalReader } from './owner-principal.js';
 import { runtimeOwnedByOtherBinding, runtimeOwnerIndexMigration } from "./runtime-owner.js";
 import { deliveryArchiveMigration, deliveryArchiveStore } from "./delivery-archive.js";
 import { memberBindingRotateStore } from "./member-binding-rotate.js";
@@ -134,13 +135,7 @@ export function readTeamAdminAudit(filename, owner, before) {
   });
 }
 
-export function ownerPrincipalReader(db) {
-  const find = db.prepare(`
-    SELECT a.id AS accountId, s.id AS spaceId FROM accounts a
-    JOIN spaces s ON s.owner_id = a.id WHERE a.id = ?
-  `);
-  return accountId => Number.isSafeInteger(accountId) && accountId > 0 ? find.get(accountId) ?? null : null;
-}
+export { ownerPrincipalReader };
 
 export function openStore(filename) {
   checkDatabaseHeader(filename);
