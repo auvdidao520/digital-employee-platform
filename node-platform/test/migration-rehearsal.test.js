@@ -76,7 +76,7 @@ test("offline SQLite rehearsal from v13 to the current schema: success, future v
   copyFileSync(original, working);
   openStore(working).close();
   const after = snapshot(working);
-  assert.equal(after.version, 24);
+  assert.equal(after.version, 25);
   assert.ok(after.tables.includes("conversation_archives"));
   assert.ok(after.tables.includes("dispatch_terminal_observations"));
   assert.ok(after.intentColumns.includes("created_at"));

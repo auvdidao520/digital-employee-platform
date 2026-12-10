@@ -16,7 +16,7 @@ export function memberBindingRotateStore(db,transaction,{ownerSpace,audit}) {
     LEFT JOIN dispatch_results r ON r.intent_id=i.id
     WHERE i.space_id=? AND i.member_id=? AND i.binding_generation=?
       AND (r.intent_id IS NULL
-        OR EXISTS (SELECT 1 FROM dispatch_followups f WHERE f.intent_id=i.id AND f.state NOT IN ('result','ended')))
+        OR EXISTS (SELECT 1 FROM dispatch_followups f WHERE f.intent_id=i.id AND f.state NOT IN ('result','ended','rejected')))
     LIMIT 1`);
   const publicationCandidates=db.prepare(`
     SELECT i.id,r.summary,r.draft FROM dispatch_intents i JOIN dispatch_results r ON r.intent_id=i.id
