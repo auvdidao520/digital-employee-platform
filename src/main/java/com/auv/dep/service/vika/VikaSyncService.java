@@ -14,7 +14,7 @@ public interface VikaSyncService {
 
     /**
      * 把一次 chat 同步响应的事件与最终回复落库，并把任务推到「待审核」。
-     * 幂等：任务已不在接单/执行阶段时直接跳过（靠状态门防重复落库）。
+     * 幂等：同一执行只有一次状态推进，步骤、留言与状态在同一事务提交。
      */
     void ingestChatResult(Integer taskId, VikaChatResult result);
 

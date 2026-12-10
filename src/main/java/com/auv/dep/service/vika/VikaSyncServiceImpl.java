@@ -14,7 +14,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Collections;
 import java.util.List;
 
 @Service
@@ -42,36 +45,17 @@ public class VikaSyncServiceImpl implements VikaSyncService {
     @Autowired
     private JobRunLogMapper jobRunLogMapper;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @Override
     public void ingestChatResult(Integer taskId, VikaChatResult result) {
         Task task = taskMapper.findById(taskId);
-        if (task == null || !inProgress(task)) {
-            return; // 已回收或任务不存在：状态门保证幂等
-        }
-        for (JsonNode event : result.getEvents()) {
-            String type = event.path("type").asText("");
-            String data = dataText(event);
-            switch (type) {
-                case "tool_call":
-                    addStep(taskId, SOURCE_VIKA, "Vika 工具调用：" + HttpVikaClient.abbreviate(data, 440));
-                    break;
-                case "tool_result":
-                    addStep(taskId, SOURCE_VIKA, "Vika 工具结果：" + HttpVikaClient.abbreviate(data, 440));
-                    break;
-                case "iteration":
-                    addStep(taskId, SOURCE_VIKA, "Vika 执行轮次：" + HttpVikaClient.abbreviate(data, 440));
-                    break;
-                default:
-                    // response / reasoning / *_delta 等不在此落痕：最终回复统一在下方落库
-                    break;
-            }
-        }
+        if (task == null || !inProgress(task) || task.getVikaSessionId() == null
+                || !task.getVikaSessionId().equals(result.getSessionId())) return;
         String reply = result.getMessage();
-        if (reply != null && !reply.trim().isEmpty()) {
-            addStep(taskId, SOURCE_VIKA, "Vika 执行完成：" + HttpVikaClient.abbreviate(reply, 440));
-            addComment(taskId, task, reply);
-            finishToReview(taskId, task, reply, "Vika 执行完成，任务转入待审核，等待主管验收结算");
-        }
+        if (reply == null || reply.trim().isEmpty()) return;
+        recordResult(task, reply, result.getEvents(), false);
     }
 
     @Override
@@ -97,13 +81,18 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         }
         // 会话详情只有消息级记录（无事件细节），粒度如实止于此
         String reply = detail.lastAssistantContent();
-        if (reply == null) {
+        if (reply == null || reply.trim().isEmpty()) {
             return "Vika 侧暂无执行回复（会话进行中），稍后再试";
         }
-        addStep(taskId, SOURCE_VIKA, "Vika 回复（同步回收）：" + HttpVikaClient.abbreviate(reply, 430));
-        addComment(taskId, task, reply);
-        finishToReview(taskId, task, reply, "Vika 执行完成（同步回收），任务转入待审核，等待主管验收结算");
-        return "同步成功：已回收 Vika 执行记录，任务转入待审核";
+        if (!task.getVikaSessionId().equals(detail.getSessionId())) return "未回收：会话返回的标识不符";
+        try {
+            return recordResult(task, reply, Collections.emptyList(), true)
+                    ? "同步成功：已回收 Vika 执行记录，任务转入待审核"
+                    : "无需同步：任务已完成回收或执行状态已变";
+        } catch (RuntimeException error) {
+            log.warn("Vika 同步未保存任务 {}", taskId, error);
+            return "同步失败：本次结果未保存，可稍后重试";
+        }
     }
 
     /** 定时回收：扫描已下发 Vika 但未落库的任务逐个对账（间隔见 vika.sync-interval-seconds） */
@@ -138,16 +127,39 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         }
     }
 
-    /** 回复落库的公共收尾：补产出物（为空时）、状态推到待审核、写对齐留痕 */
-    private void finishToReview(Integer taskId, Task task, String reply, String stepText) {
-        Task update = new Task();
-        update.setId(taskId);
-        update.setStatus("待审核");
-        if (task.getDeliverable() == null || task.getDeliverable().isEmpty()) {
-            update.setDeliverable(HttpVikaClient.abbreviate(reply, 480));
-        }
-        taskMapper.update(update);
-        addStep(taskId, SOURCE_VIKA, stepText);
+    private boolean recordResult(Task expected, String reply, List<JsonNode> events, boolean fromSync) {
+        // No remote I/O inside this transaction. The conditional update claims one completion;
+        // if any of its related rows fail, the state transition and previous rows roll back.
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            if (taskMapper.finishVikaResult(expected, HttpVikaClient.abbreviate(reply, 480)) != 1) {
+                return false;
+            }
+            if (events != null) {
+                for (JsonNode event : events) {
+                    String type = event.path("type").asText("");
+                    String data = HttpVikaClient.abbreviate(dataText(event), 440);
+                    switch (type) {
+                        case "tool_call":
+                            addStep(expected, "Vika 工具调用：" + data);
+                            break;
+                        case "tool_result":
+                            addStep(expected, "Vika 工具结果：" + data);
+                            break;
+                        case "iteration":
+                            addStep(expected, "Vika 执行轮次：" + data);
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+            addStep(expected, (fromSync ? "Vika 回复（同步回收）：" : "Vika 执行完成：")
+                    + HttpVikaClient.abbreviate(reply, 430));
+            addComment(expected.getId(), expected, reply);
+            addStep(expected, "Vika 执行完成，任务转入待审核，等待主管验收结算");
+            return true;
+        }));
     }
 
     /** Vika 的最终回复同时以员工名义留一条协作留言（task_comment.content 列宽 1000，截断留余量） */
@@ -165,12 +177,11 @@ public class VikaSyncServiceImpl implements VikaSyncService {
         return "待接单".equals(task.getStatus()) || "执行中".equals(task.getStatus());
     }
 
-    private void addStep(Integer taskId, String source, String content) {
+    private void addStep(Task task, String content) {
         TaskStep step = new TaskStep();
-        Task owner = taskMapper.findById(taskId);
-        step.setSpaceId(owner == null ? null : owner.getSpaceId()); // 留痕归属随任务空间（Issue #64）
-        step.setTaskId(taskId);
-        step.setSource(source);
+        step.setSpaceId(task.getSpaceId());
+        step.setTaskId(task.getId());
+        step.setSource(SOURCE_VIKA);
         step.setContent(content.length() <= STEP_MAX ? content : content.substring(0, STEP_MAX));
         taskStepMapper.insert(step);
     }
