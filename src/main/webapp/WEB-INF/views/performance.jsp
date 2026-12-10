@@ -108,8 +108,15 @@ async function pick(id, { showLoading = true } = {}) {
   selId = id;
   renderRank();
   if (showLoading) chartState("正在加载绩效", true);
+  // 失败的详情请求不留在缓存里（Issue #265）：拒绝后清掉该条目，
+  // 重新点击同一员工会重新请求；成功结果仍缓存复用。
+  let pending = detailsById.get(id);
+  if (!pending) {
+    pending = fetchPerf("/api/performance/employee/" + id);
+    detailsById.set(id, pending);
+  }
   try {
-    const d = await (detailsById.get(id) || fetchPerf("/api/performance/employee/" + id));
+    const d = await pending;
     if (request !== selectedRequest) return;
     if (!d?.latest || !d?.employee) {
       chartState("该员工暂无绩效记录");
@@ -123,10 +130,11 @@ async function pick(id, { showLoading = true } = {}) {
       series: [{ type: "radar", areaStyle: { opacity: .25 }, color: ["#0071e3"],
         data: [{ name: d.employee.name, value: [p.qualityScore, p.efficiencyScore, p.businessScore, p.complianceScore, p.costScore] }] }] });
     safeChart(document.getElementById("chartTrend"), { animationDuration: 700, tooltip: {}, xAxis: { type: "category", data: d.trend.map((_, i) => "第" + (i + 1) + "期") },
-      yAxis: { type: "value", min: 60, max: 100 },
+      yAxis: { type: "value", min: 0, max: 100 },
       series: [{ type: "line", smooth: true, color: "#0071e3", name: d.employee.name, data: d.trend }] });
 
   } catch (_) {
+    if (detailsById.get(id) === pending) detailsById.delete(id);
     if (request === selectedRequest) chartState("绩效详情加载失败，请稍后重试");
   }
 }

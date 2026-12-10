@@ -74,7 +74,14 @@ function load() {
 function editEmp(id) {
   const a = agents.find(x => x.employee.id === id); if (!a) return;
   const e = a.employee;
-  fId.value = e.id; fName.value = e.name; fRole.value = e.roleType;
+  fId.value = e.id; fName.value = e.name;
+  // 既有岗位不在预设选项内时先补一个同名 option，否则赋值后 select 变空、保存会清空岗位（#315）
+  if (e.roleType && ![...fRole.options].some(o => o.value === e.roleType)) {
+    const opt = document.createElement("option");
+    opt.value = e.roleType; opt.textContent = e.roleType;
+    fRole.appendChild(opt);
+  }
+  fRole.value = e.roleType;
   fSkills.value = e.skills ?? ""; fModel.value = e.baseModel ?? ""; fVika.value = e.vikaInstance ?? "";
   formTitle.textContent = "编辑智能体 · " + e.name;
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -89,7 +96,12 @@ function toggleEnabled(id, currentlyEnabled) {
 }
 function delEmp(id) {
   if (!confirm("确认归档该智能体？归档后退出在册与派单，其快照、配置与绩效历史保留备查。")) return;
-  fetch(CTX + "/api/employees/" + id, { method: "DELETE" }).then(() => { toast("智能体已归档"); load(); });
+  fetch(CTX + "/api/employees/" + id, { method: "DELETE" })
+    .then(r => r.json()).then(res => {
+      if (res.code !== 0) { alert(res.msg || "归档失败"); return; }
+      toast("智能体已归档"); load();
+    })
+    .catch(() => alert("归档请求失败，请检查网络后重试"));
 }
 empForm.onsubmit = ev => {
   ev.preventDefault();

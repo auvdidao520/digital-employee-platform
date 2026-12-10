@@ -21,7 +21,7 @@ function page() {
   const puts = [];
   const sandbox = {
     sliders: { innerHTML: "" }, rankBody,
-    saveBtn: {}, saveTip: { textContent: "" },
+    saveBtn: {}, retryBtn: {}, saveTip: { textContent: "" },
     esc: v => String(v), reveal() {}, toast() {}, document: {},
     fetch: (path, opts) => {
       if (opts && opts.method === "PUT") {

@@ -187,9 +187,18 @@ schedForm.onsubmit = async ev => {
       taskTitle:fTitle.value, taskContent:fContent.value, requiredSkill:fSkill.value,
       assigneeId:fAssignee.value ? Number(fAssignee.value) : null};
     const id = fId.value;
+    // 快照已提交内容：等待回执期间的新改动不能被成功回调清空（Issue #327）
+    const submitted = JSON.stringify([id, fName.value, fPreset.value, fCron.value,
+      fTitle.value, fContent.value, fSkill.value, fAssignee.value]);
     await scheduleRequest("/api/schedules" + (id ? "/" + id : ""), jsonRequest(id ? "PUT" : "POST", body));
-    toast(id ? "定时任务已保存" : "定时任务已创建");
-    resetForm();
+    const current = JSON.stringify([fId.value, fName.value, fPreset.value, fCron.value,
+      fTitle.value, fContent.value, fSkill.value, fAssignee.value]);
+    if (current === submitted) {
+      toast(id ? "定时任务已保存" : "定时任务已创建");
+      resetForm();
+    } else {
+      toast((id ? "定时任务已保存" : "定时任务已创建") + "，表单中有未保存的新改动");
+    }
     load();
   } catch (error) {
     toast("保存失败：" + error.message);
