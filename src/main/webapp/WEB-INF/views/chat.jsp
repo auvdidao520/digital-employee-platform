@@ -1,3 +1,4 @@
+<%@ taglib prefix="dep" tagdir="/WEB-INF/tags" %>
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
@@ -8,10 +9,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会话 · 数字员工协作与绩效平台</title>
-<link rel="stylesheet" href="${ctx}/assets/style.css">
+<dep:workspaceAssets contextPath="${ctx}" />
 <link rel="stylesheet" href="${ctx}/assets/chat-workspace.css">
-<script src="${ctx}/assets/vendor/lucide.min.js"></script>
-<script src="${ctx}/assets/ui.js"></script>
 <script src="${ctx}/assets/vendor/marked.umd.js"></script>
 <script src="${ctx}/assets/vendor/purify.min.js"></script>
 <script>window.icons=window.icons||function(){};window.toast=window.toast||function(){};window.countUp=window.countUp||function(e,t,s){if(e){e.textContent=t+(s||"");}};window.animateBars=window.animateBars||function(r){(r||document).querySelectorAll("[data-bar]").forEach(function(f){f.style.width=f.getAttribute("data-bar")+"%";});(r||document).querySelectorAll("[data-count]").forEach(function(n){n.textContent=n.getAttribute("data-count");});};window.reveal=window.reveal||function(r){(r||document).querySelectorAll(".rv").forEach(function(e){e.classList.add("on");});};</script>
@@ -22,21 +21,7 @@
     <div class="sess-brand">
       <h1>数字员工平台</h1>
     </div>
-    <nav class="sess-nav">
-      <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
-      <a href="${ctx}/dashboard"><i data-lucide="layout-dashboard"></i>数据总览</a>
-    <a href="${ctx}/board/employees"><i data-lucide="users"></i>员工状态</a>
-    <a href="${ctx}/board/schedules"><i data-lucide="alarm-clock"></i>定时任务</a>
-    <a href="${ctx}/board/knowledge"><i data-lucide="library"></i>知识库</a>
-    <a href="${ctx}/performance"><i data-lucide="trending-up"></i>绩效考核</a>
-    
-    
-      <a href="${ctx}/task/list"><i data-lucide="list-checks"></i>任务协作</a>
-      <a href="${ctx}/agent/list"><i data-lucide="bot"></i>智能体管理</a>
-      
-      <a href="${ctx}/rules"><i data-lucide="sliders-horizontal"></i>规则配置</a>
-      <a href="${ctx}/logout"><i data-lucide="log-out"></i>退出登录</a>
-    </nav>
+    <dep:workspaceNav contextPath="${ctx}" activePath="/chat" variant="chat" />
     <div class="chat-resize" id="leftResize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" aria-controls="workspaceSidebar" tabindex="0"></div>
   </aside>
   <section class="chat-main">
@@ -48,7 +33,6 @@
       <span style="flex:1"></span>
       <a class="btn secondary mini" id="headDetail" href="#" style="display:none"><i data-lucide="list-checks"></i>协作记录</a>
       <button type="button" class="panel-toggle leader-toggle" id="leaderToggle" aria-controls="leaderPanel" aria-label="展开右侧栏" title="展开右侧栏"><i data-lucide="panel-right"></i></button>
-      <span class="userchip">${fn:escapeXml(sessionScope.loginUser.realName)} · ${fn:escapeXml(sessionScope.loginUser.role)}</span>
     </header>
     <div class="chat-flow" id="chatFlow"></div>
     <div class="composer" id="composer" style="display:none">
