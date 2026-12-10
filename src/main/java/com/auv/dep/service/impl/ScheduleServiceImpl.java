@@ -39,8 +39,6 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Autowired
     private ScheduledTaskMapper scheduleMapper;
     @Autowired
-    private com.auv.dep.mapper.DigitalEmployeeMapper employeeMapper;
-    @Autowired
     private TaskService taskService;
     @Autowired
     private DigitalEmployeeMapper employeeMapper;
