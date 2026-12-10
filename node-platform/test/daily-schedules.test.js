@@ -282,6 +282,29 @@ test("schedule run history shows a returned owner review, not only reported",t=>
   assert.match(page,new RegExp("/tasks/detail\\?anchor="+run.anchor));
 });
 
+test("run history distinguishes planned and actual trigger times for a catch-up run",t=>{
+  const store=openStore(dirFixture(t));
+  t.after(()=>store.close());
+  const {approval,principal}=seed(store,1,31903);
+  assert.equal(store.saveDailySchedule(1,null,input,approval,before),"saved");
+  // Downtime spans the 09:00 Beijing slot; the runner recovers at 12:00
+  // Beijing and catches up once, keeping the original due slot.
+  const recovered=due+3*3_600_000;
+  assert.ok(store.claimDailySchedule(recovered));
+  const run=store.dailySchedulesForSpace(1).runs[0];
+  assert.equal(run.due,due);
+  assert.equal(run.triggeredAt,recovered);
+  const page=schedulesPage(principal,{employees:[],plans:[],runs:[run]},
+    {edit:null,message:null,schedulesEnabled:true});
+  assert.match(page,/计划触发 2026-12-10 09:00 北京时间 · 实际触发 2026-12-10 12:00 北京时间（补跑）/);
+  assert.doesNotMatch(page,/01:00 UTC/);
+  // An on-time trigger shows both labels with the same time and no 补跑 mark.
+  const onTime=schedulesPage(principal,{employees:[],plans:[],
+    runs:[{...run,triggeredAt:due+1000}]},{edit:null,message:null,schedulesEnabled:true});
+  assert.match(onTime,/计划触发 2026-12-10 09:00 北京时间 · 实际触发 2026-12-10 09:00 北京时间 ·/);
+  assert.doesNotMatch(onTime,/补跑/);
+});
+
 test("resuming a schedule whose original instance was rebound is refused until explicitly re-saved", async t=>{
   const store=openStore(dirFixture(t));
   t.after(()=>store.close());
