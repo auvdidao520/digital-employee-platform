@@ -21,7 +21,6 @@
   <aside class="sess-col">
     <div class="sess-brand">
       <h1>数字员工平台</h1>
-      <button class="btn sess-new" type="button" onclick="showNew()" aria-label="新建工单" title="新建工单"><i data-lucide="plus"></i><span>新建工单</span></button>
     </div>
     <nav class="sess-nav">
       <a href="${ctx}/chat" class="active"><i data-lucide="message-square"></i>会话</a>
