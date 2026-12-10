@@ -14,6 +14,9 @@ public interface TaskMapper {
     Task findById(Integer id);
     int insert(Task task);
     int update(Task task);
+    /** Claim a pending legacy task once, including if automatic and manual assignment race. */
+    int claimPendingAssignment(@Param("spaceId") Integer spaceId, @Param("taskId") Integer taskId,
+                               @Param("assigneeId") Integer assigneeId);
     /** 平台总量（运营总览用，跨空间聚合，Issue #30） */
     int countAll();
     /** 某空间的任务总数（看板与运营空间聚合用，Issue #64） */
