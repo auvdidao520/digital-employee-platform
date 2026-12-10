@@ -98,7 +98,7 @@ async function readFile(request, type) {
 
 // Dedicated backend, no login page, no user identity taken from request payload.
 // Caller supplies original Java's real session verifier, and an exact allowed Origin.
-export function createOriginalUploadServer({ store, verifySession, uploadOrigin }) {
+export function createOriginalUploadServer({ store, verifySession, uploadOrigin, leaderAttachments = null }) {
   if (!URL.canParse(uploadOrigin) || new URL(uploadOrigin).origin !== uploadOrigin ||
       !/^https?:/.test(uploadOrigin) || typeof verifySession !== "function") throw new TypeError("Invalid upload settings");
   return createServer({ headersTimeout: 5000, requestTimeout: 15000 }, async (req, res) => {
@@ -110,6 +110,7 @@ export function createOriginalUploadServer({ store, verifySession, uploadOrigin 
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
     try {
+      if (leaderAttachments && await leaderAttachments(req, reply)) return;
       const upload = req.method === "POST" && req.url === "/api/attachments";
       const download = req.method === "GET" && /^\/api\/attachments\/([\da-f-]+)$/.exec(req.url);
       if (!upload && !download) return reply(404, { error: "not-found" });

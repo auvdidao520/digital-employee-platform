@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readPrivateJsonFile } from "./private-json.js";
 import { createOriginalAppSessionVerifier } from "./original-app-session.mjs";
 import { createOriginalUploadServer, originalUploadStore } from "./original-upload.mjs";
+import { createOriginalLeaderRoutes } from "./original-leader-routes.mjs";
 import { ownerPrincipalReader } from "./store.js";
 
 function requirePrivatePath(path, isNewAllowed = false) {
@@ -41,7 +42,12 @@ try {
     javaPort, contextPath, token, pairs, readCurrentOwner: ownerPrincipalReader(owners)
   });
   const files = new DatabaseSync(uploadDb);
-  const server = createOriginalUploadServer({ store: originalUploadStore(files), verifySession, uploadOrigin });
+  const store = originalUploadStore(files);
+  const leaderAttachments = config.leaderApprovals === undefined ? null : createOriginalLeaderRoutes({
+    owners, files, store, verifySession, uploadOrigin, leaderApprovals: config.leaderApprovals,
+    excludedPorts: [port, javaPort], sessionToken: token
+  });
+  const server = createOriginalUploadServer({ store, verifySession, uploadOrigin, leaderAttachments });
   server.once("error", () => {
     console.error("Original upload service could not listen on its configured loopback port");
     process.exitCode = 1;

@@ -2,7 +2,7 @@
 // services and temporary databases are allowed; this tool takes no service URL.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -197,6 +197,10 @@ async function verifyOriginalUpload(javaDb) {
   const uploadOrigin = new URL(origin).origin;
   await chmod(ownerDbPath, 0o600);
   const uploadConfigPath = join(base, "upload.json");
+  const leaderApprovals = join(base, "leader-approvals.json");
+  // No approved Vika in this run. Exercise the real entrypoint and verify that
+  // it never reserves a delivery without a bound leader.
+  await writeFile(leaderApprovals, "[]", { mode: 0o600 });
   let uploadBase;
   async function startUpload() {
     let uploadPort;
@@ -204,7 +208,7 @@ async function verifyOriginalUpload(javaDb) {
     uploadBase = "http://127.0.0.1:" + uploadPort + "/api/attachments";
     await writeFile(uploadConfigPath, JSON.stringify({
       javaPort: port, contextPath, token, pairs: config.pairs, port: uploadPort,
-      ownerDb: ownerDbPath, uploadDb: uploads, uploadOrigin
+      ownerDb: ownerDbPath, uploadDb: uploads, uploadOrigin, leaderApprovals
     }), { mode: 0o600 });
     uploadProcess = launch(process.execPath, [uploadEntrypoint, uploadConfigPath], {
       stdio: ["ignore", "ignore", "pipe"],
@@ -217,10 +221,13 @@ async function verifyOriginalUpload(javaDb) {
       return probe.status === 401 && body.error === "sign-in-required";
     }, "standalone Node upload service");
   }
-  function numberOfUploads() {
+  function uploadCounts() {
     const database = new DatabaseSync(uploads, { readOnly: true });
-    try { return database.prepare("SELECT count(*) AS count FROM original_uploads").get().count; }
-    finally { database.close(); }
+    try {
+      return database.prepare(`SELECT
+        (SELECT count(*) FROM original_uploads) AS files,
+        (SELECT count(*) FROM original_leader_deliveries) AS deliveries`).get();
+    } finally { database.close(); }
   }
   function upload(cookie, name, bytes, requestOrigin = uploadOrigin) {
     const form = new FormData();
@@ -232,6 +239,18 @@ async function verifyOriginalUpload(javaDb) {
   function download(cookie, id) {
     return fetch(uploadBase + "/" + id, {
       ...options, headers: { Cookie: cookie }, signal: AbortSignal.timeout(8000)
+    });
+  }
+  function leader(cookie, requestOrigin, attachmentId) {
+    const headers = cookie ? { Cookie: cookie } : {};
+    const method = attachmentId === undefined ? "GET" : "POST";
+    if (method === "POST") {
+      headers.Origin = requestOrigin;
+      headers["Content-Type"] = "application/json";
+    }
+    return fetch(new URL("/api/chat/leader/attachments", uploadBase), {
+      ...options, method, headers, signal: AbortSignal.timeout(8000),
+      ...(method === "POST" && { body: JSON.stringify({ requestId: randomUUID(), attachmentId, text: "核对附件" }) })
     });
   }
   async function verifyBytes(cookie, saved, bytes) {
@@ -266,7 +285,16 @@ async function verifyOriginalUpload(javaDb) {
   await verifyBytes(ownerB, savedB, bytesB);
   assert.equal((await download(ownerB, savedA.id)).status, 404);
   assert.equal((await download(ownerA, savedB.id)).status, 404);
-  assert.equal(numberOfUploads(), 2);
+  assert.deepEqual({ ...uploadCounts() }, { files: 2, deliveries: 0 });
+
+  assert.deepEqual(await (await leader(ownerA)).json(), { available: false });
+  assert.deepEqual(await (await leader(ownerB)).json(), { available: false });
+  assert.equal((await leader(null)).status, 401);
+  assert.equal((await leader(ops)).status, 401);
+  assert.deepEqual(await (await leader(ownerA, "http://127.0.0.1:1", savedA.id)).json(), { error: "origin-rejected" });
+  assert.deepEqual(await (await leader(ownerA, uploadOrigin, savedA.id)).json(), { error: "leader-unavailable" });
+  assert.deepEqual({ ...uploadCounts() }, { files: 2, deliveries: 0 });
+  console.log("Real Java login on the leader routes: unauthorized sessions and origin denied, no available leader or reserved delivery without approved Vika.");
 
   // Restart just the Node server/store; reuse the actual Java login session.
   assert.deepEqual(await stopProcess(uploadProcess), [0, null], "Node process should stop cleanly");
@@ -276,6 +304,7 @@ async function verifyOriginalUpload(javaDb) {
 
   assert.equal((await fetch(origin + "/logout", { ...options, headers: { Cookie: ownerA } })).status, 302);
   assert.equal(await verify(ownerA), null);
+  assert.equal((await leader(ownerA)).status, 401);
   assert.equal((await download(ownerA, savedA.id)).status, 401);
   assert.equal((await upload(ownerA, "已退出不能上传.bin", bytesA)).status, 401);
   assert.deepEqual(await verify(ownerB), internalB);
@@ -293,7 +322,7 @@ async function verifyOriginalUpload(javaDb) {
   }
   assert.equal(await verify(ownerB), null);
   assert.equal((await download(ownerB, savedB.id)).status, 401);
-  assert.equal(numberOfUploads(), 2);
+  assert.deepEqual({ ...uploadCounts() }, { files: 2, deliveries: 0 });
   console.log("Real Java login → standalone Node entrypoint (isolated): A/B multipart and byte-exact downloads, 5 MiB acceptance/overflow rejection, cross-account 404, unauthenticated/revoked 401, wrong origin 403, Node restart persistence passed.");
   console.log("Real Java→Node identity: two Java owners, separate private Node ownership, peer secret, no secondary login, ops/unpaired/duplicate rejected, logout and live revocation verified.");
 }

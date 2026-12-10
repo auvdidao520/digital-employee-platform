@@ -22,3 +22,30 @@ The integration tool accepts only local executable/package locations. It starts 
 The ordinary Node login tests are separate and do not take part in the original application's flow. The extra boundary test `node --test node-platform/test/legacy-session-boundary.test.mjs` verifies that forged identity headers or a Java cookie do not bypass the standalone Node service's existing login.
 
 When the ordinary upload service is included, the same integration command starts the actual Node service entrypoint as a child process, loads its private config file, and uses its own temporary SQLite file. GitHub Actions repeats this check after building the Java WAR. The two actual Java owners upload binary files with multipart requests and recover byte-exact downloads (exactly 5 MiB is accepted, 5 MiB + 1 byte is rejected); each is unable to see the other's file. A Node service/store restart keeps the files; logout and disabled Java accounts lose upload/read access. The test client mirrors the configured Java origin and forwards the actual issued Java cookie over local HTTP. It does not claim a browser reverse-proxy deployment, UI change, or any delivery to a digital leader.
+
+## Optional original leader attachment API (#193)
+
+The standalone upload service can enable the leader routes with a
+`leaderApprovals` field in its existing private configuration. The value is
+the absolute path to a separate private JSON file. Use the existing dispatch
+approval row format (`spaceId`, `memberId`, `generation`, `bindingKey`, `port`,
+`expectedBinding`, `token`) and include only approved, isolated leader bridges.
+Use one row per space and a distinct bridge secret. The service rechecks the
+current leader against its read-only Node owner registry. Request IDs and the
+original binding are kept in the dedicated uploads database.
+
+- `GET /api/chat/leader/attachments` returns availability for the current Java owner.
+- `POST /api/chat/leader/attachments` accepts JSON `{text, requestId, attachmentId}`
+  from the configured Java origin. Use a UUID for `requestId` and the ID from
+  the ordinary upload API for `attachmentId`. The leader accepts a single UTF-8
+  `.txt` up to 4 KiB. Retry the same payload with the same request ID.
+- `GET /api/chat/leader/attachments/<requestId>` reads only that owner's
+  request on the original binding. When Vika returns the verified matching
+  round, the status response includes its summary and draft. A queue receipt
+  only establishes queue acceptance.
+
+Real acceptance requires a disposable, explicitly authorized Vika leader and
+model. Put a randomly generated value only in the test attachment and ask the
+leader to return it. Check the matching native report for that value, then
+check the same request across restart and verify denial for a second account
+using its own Java login.
