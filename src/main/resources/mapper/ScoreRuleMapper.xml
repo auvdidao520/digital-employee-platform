@@ -15,13 +15,15 @@
     </insert>
     <update id="update" parameterType="ScoreRule">
         UPDATE score_rule
-        SET weight_quality = #{weightQuality},
-            weight_efficiency = #{weightEfficiency},
-            weight_business = #{weightBusiness},
-            weight_compliance = #{weightCompliance},
-            weight_cost = #{weightCost},
-            <if test="formula != null">formula = #{formula},</if>
+        <set>
+            <if test="weightQuality != null">weight_quality = #{weightQuality},</if>
+            <if test="weightEfficiency != null">weight_efficiency = #{weightEfficiency},</if>
+            <if test="weightBusiness != null">weight_business = #{weightBusiness},</if>
+            <if test="weightCompliance != null">weight_compliance = #{weightCompliance},</if>
+            <if test="weightCost != null">weight_cost = #{weightCost},</if>
+            <if test="formula != null and formula.trim() != ''">formula = #{formula},</if>
             update_time = CURRENT_TIMESTAMP
+        </set>
         WHERE id = #{id}
     </update>
 </mapper>
