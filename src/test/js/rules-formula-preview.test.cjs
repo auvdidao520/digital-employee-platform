@@ -18,7 +18,7 @@ function page(formula) {
   const rankBody = { innerHTML: "" };
   const sandbox = {
     sliders: { innerHTML: "" }, rankBody,
-    saveBtn: {}, saveTip: { textContent: "" },
+    saveBtn: {}, retryBtn: {}, saveTip: { textContent: "" },
     esc: v => String(v), reveal() {}, toast() {}, document: {},
     fetch: async path => ({ json: async () => ({ code: 0, data: path.endsWith("/api/rules")
       ? { weightQuality: 35, weightEfficiency: 20, weightBusiness: 20, weightCompliance: 15, weightCost: 10,
