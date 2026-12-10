@@ -25,6 +25,14 @@ const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行�
 let employees = [];
 let detailLoaded = false; // 详情已成功渲染后，刷新失败保留当前页面与输入，不整页替换
 function fmt(dt) { return dt ? String(dt).replace("T", " ").slice(0, 16) : "—"; }
+// 产出正文为空不等于没提交：已提交/已验收的空产出（线下交付）须与未提交区分（Issue #427）
+function deliverableText(t) {
+  const text = t.deliverable == null ? "" : String(t.deliverable);
+  if (text.trim() !== "") return text;
+  if (t.status === "已完成") return "本次验收未记录产出物";
+  if (t.status === "待审核") return "本次提交未记录产出物";
+  return "尚未提交";
+}
 function post(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {}) }).then(r => r.json());
@@ -216,7 +224,7 @@ function load() {
           <div class="panel"><h3>子任务</h3><ul class="check">
             \${d.subtasks.map(s => `<li class="\${esc(s.done ? "done" : "")}">\${s.done ? '<span class="cbx on"><i data-lucide="check"></i></span>' : '<span class="cbx"></span>'}\${esc(s.name)}</li>`).join("") || '<li style="color:var(--muted)">暂无子任务</li>'}</ul></div>
           \${t.nativeStage ? '<div class="panel" id="nativeEvidence">正在读取原生观测证据…</div>' : ""}
-          <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${esc(t.deliverable ?? "尚未提交")}</p></div>
+          <div class="panel"><h3>产出物</h3><p style="font-size:14.5px">\${esc(deliverableText(t))}</p></div>
           \${p ? `<div class="panel"><h3>本单绩效（验收自动结算）</h3>
             \${DIMS.map(([n, k]) => `<div class="scorerow"><span>\${n}</span><div class="pbar"><div class="pbar-fill" data-bar="\${esc(p[k])}"></div></div><b data-count="\${esc(p[k])}">0</b></div>`).join("")}
             <div class="scorerow"><span><b>综合</b></span><div class="pbar"><div class="pbar-fill total" data-bar="\${esc(p.totalScore)}"></div></div><b data-count="\${esc(p.totalScore)}" style="color:var(--accent)">0</b></div></div>` : ""}
