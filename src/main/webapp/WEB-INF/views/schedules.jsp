@@ -32,7 +32,7 @@
       <div class="field"><label>所需技能</label><input id="fSkill" placeholder="静态分析"></div>
       <div class="field"><label>执行人</label><select id="fAssignee"><option value="">Router 自动派单</option></select></div>
       <div class="field" style="grid-column:1/-1"><label>任务内容</label><input id="fContent" placeholder="触发时生成的任务内容"></div>
-      <div class="form-actions"><button class="btn" type="submit"><i data-lucide="check"></i>保存</button>
+      <div class="form-actions"><button class="btn" id="saveSchedule" type="submit"><i data-lucide="check"></i>保存</button>
       <button class="btn ghost" type="button" id="resetBtn">清空</button></div>
     </form>
   </div>
@@ -43,15 +43,21 @@
 const CTX = "${ctx}";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const PRESET_LABEL = { HOURLY: "每小时", DAILY: "每天 9:00", WEEKLY: "每周一 9:00", CUSTOM: "自定义" };
-let schedules = [];
+let schedules = [], saving = false, runsVersion = 0, listVersion = 0, runsId = null, editAssigneeOption;
+const saveSchedule = document.getElementById("saveSchedule");
+const togglePending = new Set(), deletePending = new Set();
 function skeleton() {
   schedList.innerHTML = '<div class="sched-list">' + Array.from({length: 2}).map(() =>
     '<div class="sched-row"><div class="sk sk-line" style="width:55%"></div><div class="sk sk-line" style="width:35%"></div></div>').join("") + "</div>";
 }
-function load() {
-  skeleton();
-  fetch(CTX + "/api/schedules").then(r => r.json()).then(res => {
-    schedules = res.data || [];
+async function load() {
+  const version = ++listVersion;
+  if (!schedules.length) skeleton();
+  try {
+    const rows = await scheduleRequest("/api/schedules");
+    if (!Array.isArray(rows)) throw Error("返回的定时任务格式无效");
+    if (version !== listVersion) return;
+    schedules = rows;
     schedList.innerHTML = '<div class="sched-list">' + schedules.map(s => `
       <div class="sched-row">
         <div class="sched-main"><b>\${esc(s.name)}</b>
@@ -59,8 +65,8 @@ function load() {
           <span class="sched-sub">生成任务：\${esc(s.taskTitle)}</span></div>
         <div class="sched-meta"><span>执行人</span><b>\${s.assigneeName ? esc(s.assigneeName) + (s.assigneeArchived ? "（已归档）" : "") : "Router 派单"}</b></div>
         <div class="sched-meta"><span>上次执行</span><b>\${esc(s.lastRunAt || "—")}</b></div>
-        <div class="sched-meta"><span>下次执行</span><b>\${esc(s.nextRunAt || "—")}</b></div>
-        <label class="switch" title="启用/停用"><input type="checkbox" \${esc(s.enabled === 1 ? "checked" : "")} onchange="toggleSched(\${esc(s.id)}, this.checked)"><span></span></label>
+        <div class="sched-meta"><span>下次执行</span><b>\${esc(s.enabled === 1 ? s.nextRunAt || "—" : "—")}</b></div>
+        <label class="switch" title="启用/停用"><input type="checkbox" \${esc(s.enabled === 1 ? "checked" : "")} \${togglePending.has(s.id) ? "disabled" : ""} onchange="toggleSched(\${esc(s.id)}, this.checked, this)"><span></span></label>
         <div class="sched-actions">
           <button class="mini" onclick="showRuns(\${esc(s.id)})"><i data-lucide="history"></i>历史</button>
           <button class="mini" onclick="editSched(\${esc(s.id)})"><i data-lucide="pencil"></i>编辑</button>
@@ -68,63 +74,146 @@ function load() {
         </div>
       </div>`).join("") + "</div>";
     icons(schedList); reveal(document);
-  });
+  } catch (error) {
+    if (version !== listVersion) return;
+    if (!schedules.length) schedList.textContent = "定时任务暂不可读取";
+    toast("读取定时任务失败：" + error.message);
+  }
 }
-function toggleSched(id, enabled) {
-  fetch(CTX + "/api/schedules/" + id + "/toggle", { method: "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) })
-    .then(r => r.json()).then(res => {
-      if (res.code !== 0) { alert(res.msg); load(); return; }
-      toast(enabled ? "定时任务已启用" : "定时任务已停用"); load();
-    });
+async function scheduleRequest(url, init) {
+  const response = await fetch(CTX + url, {cache:"no-store", ...init});
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.code !== 0) throw Error(payload?.msg || "请求未确认");
+  return payload.data;
+}
+const jsonRequest = (method, data) => ({
+  method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
+});
+async function toggleSched(id, enabled, control) {
+  const schedule = schedules.find(x => x.id === id);
+  if (!schedule || togglePending.has(id)) return;
+  togglePending.add(id);
+  if (control) control.disabled = true;
+  try {
+    await scheduleRequest("/api/schedules/" + id + "/toggle", jsonRequest("POST", {enabled}));
+    schedule.enabled = enabled ? 1 : 0;
+    toast(enabled ? "定时任务已启用" : "定时任务已停用");
+  } catch (error) {
+    if (control) control.checked = schedule.enabled === 1;
+    toast("切换失败：" + error.message);
+  } finally {
+    togglePending.delete(id);
+    if (control) control.disabled = false;
+    load();
+  }
+}
+function setAssignee(schedule) {
+  const id = schedule.assigneeId == null ? "" : String(schedule.assigneeId);
+  editAssigneeOption?.remove();
+  editAssigneeOption = null;
+  if (id && !Array.from(fAssignee.options).some(option => option.value === id)) {
+    editAssigneeOption = document.createElement("option");
+    editAssigneeOption.value = id;
+    editAssigneeOption.textContent = (schedule.assigneeName || "原指派员工") + (schedule.assigneeArchived ? "（已归档）" : "");
+    fAssignee.appendChild(editAssigneeOption);
+  }
+  fAssignee.value = id;
 }
 function editSched(id) {
-  const s = schedules.find(x => x.id === id); if (!s) return;
+  if (saving) return;
+  const s = schedules.find(x => x.id === id);
+  if (!s) return;
   fId.value = s.id; fName.value = s.name; fPreset.value = s.preset || "CUSTOM";
   fCron.value = s.cronExpr || ""; fTitle.value = s.taskTitle; fContent.value = s.taskContent || "";
-  fSkill.value = s.requiredSkill || ""; fAssignee.value = s.assigneeId || "";
+  fSkill.value = s.requiredSkill || "";
+  setAssignee(s);
   cronField.style.display = fPreset.value === "CUSTOM" ? "" : "none";
   formTitle.textContent = "编辑定时任务 · " + s.name;
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({top:0, behavior:"smooth"});
 }
-function delSched(id) {
-  if (!confirm("确认删除该定时任务定义？已生成的任务不受影响。")) return;
-  fetch(CTX + "/api/schedules/" + id, { method: "DELETE" }).then(() => { toast("定时任务已删除"); load(); });
+async function delSched(id) {
+  if (deletePending.has(id) || !confirm("确认删除该定时任务定义？已生成的任务不受影响。")) return;
+  deletePending.add(id);
+  try {
+    await scheduleRequest("/api/schedules/" + id, {method:"DELETE"});
+    if (runsId === id) {
+      ++runsVersion;
+      runsId = null;
+      runsPanel.style.display = "none";
+    }
+    if (!saving && String(fId.value) === String(id)) resetForm();
+    toast("定时任务已删除");
+    load();
+  } catch (error) {
+    toast("删除失败：" + error.message);
+  } finally { deletePending.delete(id); }
 }
-function showRuns(id) {
+async function showRuns(id) {
   const s = schedules.find(x => x.id === id);
-  fetch(CTX + "/api/schedules/" + id + "/runs").then(r => r.json()).then(res => {
-    const runs = res.data || [];
-    runsTitle.textContent = "执行历史 · " + (s ? s.name : "");
+  if (!s) return;
+  const version = ++runsVersion;
+  runsId = id;
+  runsTitle.textContent = "执行历史 · " + s.name;
+  runsList.textContent = "正在读取执行历史…";
+  runsPanel.style.display = "";
+  runsPanel.scrollIntoView({behavior:"smooth"});
+  try {
+    const runs = await scheduleRequest("/api/schedules/" + id + "/runs");
+    if (!Array.isArray(runs)) throw Error("返回的历史格式无效");
+    if (version !== runsVersion) return;
     runsList.innerHTML = runs.length ? runs.map(r =>
       `<div class="run-row"><span>\${esc(r.runTime)}</span><span>\${esc(r.taskId ? "任务 #" + r.taskId : "—")}</span><span>\${esc(r.result || "")}</span></div>`).join("")
       : '<div class="run-row"><span>暂无执行记录</span></div>';
-    runsPanel.style.display = "";
-    runsPanel.scrollIntoView({ behavior: "smooth" });
-  });
+  } catch (error) {
+    if (version === runsVersion) runsList.textContent = "执行历史暂不可读取：" + error.message;
+  }
+}
+function resetForm() {
+  schedForm.reset();
+  fId.value = "";
+  setAssignee({});
+  cronField.style.display = "none";
+  formTitle.textContent = "新建定时任务";
 }
 fPreset.onchange = () => { cronField.style.display = fPreset.value === "CUSTOM" ? "" : "none"; };
-resetBtn.onclick = () => { schedForm.reset(); fId.value = ""; cronField.style.display = "none"; formTitle.textContent = "新建定时任务"; };
-schedForm.onsubmit = ev => {
+resetBtn.onclick = () => { if (!saving) resetForm(); };
+schedForm.onsubmit = async ev => {
   ev.preventDefault();
-  const body = { name: fName.value, preset: fPreset.value, cronExpr: fCron.value,
-    taskTitle: fTitle.value, taskContent: fContent.value, requiredSkill: fSkill.value,
-    assigneeId: fAssignee.value ? Number(fAssignee.value) : null, enabled: 1 };
-  const id = fId.value;
-  fetch(CTX + "/api/schedules" + (id ? "/" + id : ""), { method: id ? "PUT" : "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    .then(r => r.json()).then(res => {
-      if (res.code !== 0) { alert(res.msg || "保存失败"); return; }
-      toast(id ? "定时任务已保存" : "定时任务已创建");
-      resetBtn.onclick(); load();
-    });
+  if (saving) return;
+  saving = true;
+  saveSchedule.disabled = true;
+  try {
+    const body = {name:fName.value, preset:fPreset.value, cronExpr:fCron.value,
+      taskTitle:fTitle.value, taskContent:fContent.value, requiredSkill:fSkill.value,
+      assigneeId:fAssignee.value ? Number(fAssignee.value) : null};
+    const id = fId.value;
+    await scheduleRequest("/api/schedules" + (id ? "/" + id : ""), jsonRequest(id ? "PUT" : "POST", body));
+    toast(id ? "定时任务已保存" : "定时任务已创建");
+    resetForm();
+    load();
+  } catch (error) {
+    toast("保存失败：" + error.message);
+  } finally {
+    saving = false;
+    saveSchedule.disabled = false;
+  }
 };
-fetch(CTX + "/api/employees").then(r => r.json()).then(res => {
-  (res.data || []).forEach(e => {
-    const o = document.createElement("option"); o.value = e.id; o.textContent = e.name + " · " + e.roleType;
+scheduleRequest("/api/employees").then(rows => {
+  if (!Array.isArray(rows)) throw Error("返回的员工格式无效");
+  const selected = fAssignee.value;
+  const assignment = editAssigneeOption?.value;
+  rows.forEach(e => {
+    const o = document.createElement("option");
+    o.value = String(e.id);
+    o.textContent = e.name + " · " + e.roleType;
     fAssignee.appendChild(o);
   });
-});
+  if (assignment && rows.some(e => String(e.id) === assignment)) {
+    editAssigneeOption.remove();
+    editAssigneeOption = null;
+  }
+  fAssignee.value = selected;
+}).catch(() => toast("员工列表暂不可读取；所选的原指派人未更改"));
 load();
 </script>
 </body>

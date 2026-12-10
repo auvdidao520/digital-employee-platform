@@ -124,8 +124,12 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Override
     @Transactional
     public ScheduledTask update(Integer spaceId, ScheduledTask schedule) {
-        if (requireInSpace(spaceId, schedule.getId()) == null) {
+        ScheduledTask previous = requireInSpace(spaceId, schedule.getId());
+        if (previous == null) {
             return null;
+        }
+        if (schedule.getEnabled() == null) {
+            schedule.setEnabled(previous.getEnabled());
         }
         schedule.setSpaceId(spaceId);
         requireAssigneeInSpace(spaceId, schedule);
