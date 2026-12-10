@@ -519,9 +519,15 @@ ${escape(text)}</textarea></div>
     ${data.runs.length ? `<ul class="conversation-entries">${data.runs.map(run=>{
       const label=scheduleRunLabels[run.status];
       const path=["unconfirmed","rejected","conflict","target-unavailable","triggered"].includes(run.status)?"/conversations/detail":"/tasks/detail";
+      // due/triggeredAt are stored in UTC; show both in Beijing time so a
+      // catch-up run after downtime is not mistaken for an on-time trigger.
+      // The runner polls every second, so a gap of a minute or more means
+      // the slot was missed and later caught up.
+      const actual=Number.isFinite(run.triggeredAt)
+        ? ` · 实际触发 ${scheduledTime(run.triggeredAt,"Asia/Shanghai")}${run.triggeredAt-run.due>=60_000?"（补跑）":""}` : "";
       return `<li><div class="expansion-record">
         <strong>${escape(run.employee)}</strong>
-        <p>${scheduledTime(run.due,"UTC")} · ${label}</p>
+        <p>计划触发 ${scheduledTime(run.due,"Asia/Shanghai")}${actual} · ${label}</p>
         ${run.anchor ? `<a class="conversation-link" href="${path}?${escape(new URLSearchParams({anchor:run.anchor,schedule:"runs"}).toString())}">查看原工单</a>` : ""}
       </div></li>`;
     }).join("")}</ul>` : '<p class="empty-state">暂无执行记录。</p>'}`
