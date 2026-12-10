@@ -27,7 +27,7 @@ function page(employee) {
   const saves = [];
   const elements = {
     agentGrid: { innerHTML: "" }, formTitle: { textContent: "" },
-    empForm: { reset() {} },
+    empForm: { reset() {} }, empSaveBtn: { disabled: false },
     fId: { value: "" }, fName: { value: "" }, fRole: roleSelect(),
     fSkills: { value: "" }, fModel: { value: "" }, fVika: { value: "" }
   };
