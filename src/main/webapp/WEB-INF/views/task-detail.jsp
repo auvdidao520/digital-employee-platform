@@ -23,6 +23,7 @@ const CTX = "${ctx}";
 const TASK_ID = ${taskId};
 const STATUS_CLASS = { "待派发": "t-pending", "待接单": "t-wait", "执行中": "t-doing", "待审核": "t-review", "已完成": "t-done", "待核对":"t-review", "待答复":"t-wait", "执行受阻":"t-pending", "执行失败":"t-pending", "已停止":"t-pending", "已关闭":"t-pending" };
 let employees = [];
+let detailLoaded = false; // 详情已成功渲染后，刷新失败保留当前页面与输入，不整页替换
 function fmt(dt) { return dt ? String(dt).replace("T", " ").slice(0, 16) : "—"; }
 function post(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -81,7 +82,18 @@ async function appendStep(btn) {
 }
 function act(action, extra) {
   post(CTX + "/api/tasks/" + TASK_ID + "/status", Object.assign({ action }, extra || {}))
-    .then(res => { if (res.code !== 0) { alert(res.msg); return; } toast("已" + action); load(); });
+    .then(res => {
+      if (!res || typeof res.code !== "number") throw new Error("回执格式异常");
+      if (res.code !== 0) { alert(res.msg || action + "失败"); return; }
+      toast("已" + action); load();
+    })
+    .catch(() => {
+      // 连接在回执前中断或回执无法解析：服务器可能已处理，不能断言失败或成功（#426）。
+      // 不自动刷新，保留当前输入；由用户决定是否读取最新状态核对，避免重复提交。
+      const label = action === "审核通过" ? "审核" : action;
+      if (confirm(label + "结果未确认：连接在收到回执前中断，服务器可能已处理，也可能尚未处理。"
+          + "请勿直接重复提交。是否现在读取最新状态核对？")) load();
+    });
 }
 function approveWithBusinessScore() {
   const raw = document.getElementById("inBiz").value.trim();
@@ -134,7 +146,11 @@ function load() {
     fetch(CTX + "/api/tasks/" + TASK_ID).then(r => r.json()),
     fetch(CTX + "/api/employees").then(r => r.json()).catch(() => ({ code: -1, data: null }))
   ]).then(([res, empRes]) => {
-    if (res.code !== 0) { app.innerHTML = "<p>" + esc(res.msg) + "</p>"; return; }
+    if (res.code !== 0) {
+      if (detailLoaded) { alert("最新状态读取失败：" + (res.msg || "服务器未返回详情")
+        + "。当前页面与输入已保留，请稍后重试核对。"); return; }
+      app.innerHTML = "<p>" + esc(res.msg) + "</p>"; return;
+    }
     const employeesUnavailable = !(empRes.code === 0 && Array.isArray(empRes.data));
     employees = employeesUnavailable ? [] : empRes.data;
     const d = res.data, t = d.task;
@@ -210,9 +226,14 @@ function load() {
       const el = document.getElementById(id);
       if (el && el.value !== value) el.value = value;
     }
+    detailLoaded = true;
     animateBars(app);
     if (t.nativeStage) showEvidence();
-  }).catch(e => { app.innerHTML = "<p>任务详情加载失败：" + esc(e && e.message ? e.message : "网络异常") + "</p>"; });
+  }).catch(e => {
+    if (detailLoaded) { alert("最新状态读取失败：" + (e && e.message ? e.message : "网络异常")
+      + "。当前页面与输入已保留，请稍后重试核对。"); return; }
+    app.innerHTML = "<p>任务详情加载失败：" + esc(e && e.message ? e.message : "网络异常") + "</p>";
+  });
 }
 load();
 </script>
