@@ -91,6 +91,7 @@ let lastMsgCount = 0;
 let pendingLabel = "";
 let dispatchBusy = false;
 let historyRequest = 0;
+let taskRequest = 0; // 工单详情请求代次：同工单重开后，旧响应不得覆盖新渲染
 let historyTimer;
 let renderedHistory = null;
 let undeliveredTurns = new Map();
@@ -463,6 +464,7 @@ async function loadSessions(selectId) {
 
 function showHome() {
   changeComposerScope("home");
+  taskRequest++;
   homeMode = true; currentId = null; currentTask = null;
   syncAttachmentControls();
   updateAttachmentList().catch(() => {});
@@ -640,6 +642,7 @@ function msgHtml(kind, meta, inner) {
 }
 
 async function openTask(id) {
+  const request = ++taskRequest;
   changeComposerScope(id);
   homeMode = false;
   syncAttachmentControls();
@@ -657,13 +660,13 @@ async function openTask(id) {
   try {
     d = await api("/api/tasks/" + id);
   } catch (e) {
-    if (currentId === id) {
+    if (request === taskRequest && currentId === id) {
       flow.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
       document.getElementById("leaderStatus").textContent = "任务读取失败";
     }
     return;
   }
-  if (currentId !== id) return;
+  if (request !== taskRequest || currentId !== id) return;
   const t = d.task; currentTask = t;
   updateLeaderStatus();
   document.getElementById("headTitle").textContent = t.title;
@@ -859,8 +862,9 @@ setInterval(async () => {
     await refreshTickets();
     if (homeMode || !currentId || !currentTask) return;
     const id = currentId;
+    const request = ++taskRequest;
     const d = await api("/api/tasks/" + id);
-    if (currentId !== id || !currentTask) return;
+    if (request !== taskRequest || currentId !== id || !currentTask) return;
     const count = (d.steps || []).length + (d.comments || []).length;
     if (count !== lastMsgCount) { openTask(currentId); return; }
     if (d.task.status !== currentTask.status) {
