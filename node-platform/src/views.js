@@ -1,7 +1,7 @@
 import { workFollowupHref } from "./work-followups.js";
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
-import { triageFilters, triageHref } from "./task-triage.js";
+import { terminalObservationLabels, triageFilters, triageHref } from "./task-triage.js";
 import { knowledgeHref } from "./private-knowledge.js";
 import { historyHref, historyQuery } from "./conversation-history.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
@@ -813,9 +813,10 @@ export function conversationHistoryPage(principal, data, filters, message = "") 
   <p class="list-note">只归档验收通过的会话。日期筛选不包含没有历史时间的旧记录。</p>
   ${data.rows.length ? `<ul class="conversation-entries">${data.rows.map(row => {
     const action = row.archivedAt != null ? "restore" : row.decision === "accepted" ? "archive" : null;
+    const terminal = terminalObservationLabels.get(row.terminalState);
     return `<li><div class="expansion-record">
       <a href="/tasks/detail?${escape(new URLSearchParams({anchor:row.anchor,history:historyQuery(filters)}).toString())}"><strong>${escape(row.title)}</strong></a>
-      <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"} ·
+      <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"}${terminal ? ` · ${terminal}` : ""} ·
         ${row.createdAt == null ? "历史时间缺失" : new Date(row.createdAt).toISOString().slice(0,10)}</p>
       ${action ? `<form method="post" action="/conversations/history/archive">
         ${Object.entries({anchor:row.anchor,action,state:filters.state,employee:filters.member ?? "",q:filters.q,from:filters.from,through:filters.through,cursor:filters.cursor})
