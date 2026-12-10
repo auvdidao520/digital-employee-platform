@@ -507,7 +507,9 @@ ${escape(text)}</textarea></div>
     ${data.plans.length ? `<ul class="conversation-entries">${data.plans.map(plan=>`<li><div class="expansion-record">
       <strong>${escape(plan.instruction.split(/\r?\n/,1)[0].slice(0,80))}</strong>
       <p>${escape(plan.employee)} · 每天 ${timeOfDay(plan.minuteOfDay)} ${plan.zone==="UTC"?"UTC":"北京时间"}</p>
-      <p>${plan.paused?"已暂停":"下次触发："+scheduledTime(plan.nextDue,plan.zone)}</p>
+      <p>${plan.targetAvailable===false
+        ? (plan.paused?"已暂停 · ":"")+"原实例不可用，未改派；请编辑计划并明确保存新目标"
+        : plan.paused?"已暂停":"下次触发："+scheduledTime(plan.nextDue,plan.zone)}</p>
       <a class="conversation-link" href="/tasks/schedules?edit=${plan.id}">编辑计划</a>
       <form method="post" action="/tasks/schedules/pause">
         <input type="hidden" name="id" value="${plan.id}">
