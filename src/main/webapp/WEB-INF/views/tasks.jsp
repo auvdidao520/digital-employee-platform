@@ -191,6 +191,10 @@ pubForm.onsubmit = async ev => {
   try {
     const body = {title:pTitle.value, content:pContent.value, priority:pPriority.value,
       requiredSkill:pSkill.value, deadline:pDeadline.value ? new Date(pDeadline.value).toISOString() : null};
+    // Snapshot submitted values: waiting for creation/dispatch must not let the
+    // late receipt wipe a next draft typed into the still-enabled inputs.
+    const submitted = [[pTitle,""],[pContent,""],[pPriority,"中"],[pSkill,""],[pDeadline,""]]
+      .map(([field,fallback]) => [field, field.value, fallback]);
     const created = await taskRequest("/api/tasks", jsonPost(body));
     if (!Number.isSafeInteger(created?.id) || created.id < 1) throw Error("未能确认任务编号");
     try {
@@ -199,7 +203,10 @@ pubForm.onsubmit = async ev => {
     } catch (error) {
       toast("任务已发布，但自动派单失败。请到列表重试：" + error.message);
     } finally {
-      pubForm.reset();
+      if (submitted.every(([field,value]) => field.value === value)) pubForm.reset();
+      else submitted.forEach(([field,value,fallback]) => {
+        if (field.value === value) field.value = fallback;
+      });
       load();
     }
   } catch (error) {
