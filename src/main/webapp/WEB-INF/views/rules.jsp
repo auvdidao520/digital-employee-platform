@@ -26,9 +26,6 @@
       
       <button class="btn" id="saveBtn" type="button"><i data-lucide="save"></i>保存规则</button>
       <p id="saveTip" style="font-size:12.5px;color:var(--accent);margin-top:10px"></p></div>
-    <div class="panel rv"><h3>评分公式（QLExpress 表达式）</h3>
-      <textarea class="formula" id="inFormula" spellcheck="false"></textarea>
-      </div>
   </div>
   <div class="panel rv"><h3>排行榜</h3>
     <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>综合分</th><th>较已保存规则变化</th></tr></thead>
@@ -62,12 +59,11 @@ Promise.all([
 ]).then(([ruleRes, rankRes]) => {
   rule = ruleRes.data; ranking = rankRes.data;
   Object.keys(FIELDS).forEach(k => w[k] = rule[FIELDS[k]]);
-  inFormula.value = rule.formula;
   ranking.forEach(e => base[e.employeeId] = totalScore(e, w));
   renderSliders(); render(); reveal(document);
 });
 saveBtn.onclick = () => {
-  const body = { formula: inFormula.value };
+  const body = {};
   Object.keys(FIELDS).forEach(k => body[FIELDS[k]] = w[k]);
   fetch(CTX + "/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body) }).then(r => r.json()).then(res => {
