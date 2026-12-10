@@ -28,7 +28,7 @@
       <p id="saveTip" style="font-size:12.5px;color:var(--accent);margin-top:10px"></p></div>
   </div>
   <div class="panel rv"><h3>排行榜</h3>
-    <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>综合分</th><th>较已保存规则变化</th></tr></thead>
+    <table><thead><tr><th>名次</th><th>员工</th><th>岗位</th><th>预估综合分</th><th>较已保存规则变化</th></tr></thead>
     <tbody id="rankBody"></tbody></table></div>
 </main>
 <script>
@@ -37,9 +37,54 @@ const NAMES = { quality: "质量", efficiency: "效率", business: "业务结果
 const FIELDS = { quality: "weightQuality", efficiency: "weightEfficiency", business: "weightBusiness", compliance: "weightCompliance", cost: "weightCost" };
 const DIMS = { quality: "qualityScore", efficiency: "efficiencyScore", business: "businessScore", compliance: "complianceScore", cost: "costScore" };
 let rule = null, ranking = [], w = {}, base = {};
+// 预估综合分须与结算同一口径（Issue #297）：以已保存公式为准求值，权重取传入的草稿/已保存权重；
+// 公式文法与服务端 validateArithmeticFormula 一致（五维变量、wq/we/wb/wc/wo、数字、四则与括号），
+// 公式缺失/非法/结果非 0–100 有限数字时退化为加权平均，与服务端 calcTotal 的降级一致。
+function evalFormula(formula, vars) {
+  const tokens = String(formula).match(/[A-Za-z][A-Za-z0-9]*|[0-9]{1,9}(?:\.[0-9]{1,9})?|[()+*/-]|\s+/g);
+  if (!tokens || tokens.join("") !== String(formula)) throw new Error("公式含不允许的字符");
+  let pos = 0;
+  const peek = () => { while (pos < tokens.length && /^\s+$/.test(tokens[pos])) pos++; return tokens[pos]; };
+  function expr() {
+    let v = term();
+    for (;;) { const t = peek(); if (t === "+" || t === "-") { pos++; const r = term(); v = t === "+" ? v + r : v - r; } else return v; }
+  }
+  function term() {
+    let v = factor();
+    for (;;) { const t = peek(); if (t === "*" || t === "/") { pos++; const r = factor(); v = t === "*" ? v * r : v / r; } else return v; }
+  }
+  function factor() {
+    const t = peek();
+    if (t === "(") { pos++; const v = expr(); if (peek() !== ")") throw new Error("公式括号不完整"); pos++; return v; }
+    if (t == null) throw new Error("公式不完整");
+    pos++;
+    if (/^[0-9]/.test(t)) return Number(t);
+    if (Object.prototype.hasOwnProperty.call(vars, t)) return vars[t];
+    throw new Error("公式含未知变量");
+  }
+  const value = expr();
+  if (peek() != null) throw new Error("公式不完整");
+  return value;
+}
 function totalScore(e, weights) {
-  const sum = Object.values(weights).reduce((a, b) => a + b, 0) || 1;
-  return Math.round(Object.keys(weights).reduce((a, k) => a + e[DIMS[k]] * weights[k], 0) / sum * 10) / 10;
+  const weighted = () => {
+    const sum = Object.values(weights).reduce((a, b) => a + b, 0) || 1;
+    return Object.keys(weights).reduce((a, k) => a + e[DIMS[k]] * weights[k], 0) / sum;
+  };
+  let total;
+  try {
+    if (!rule || !rule.formula || !String(rule.formula).trim()) throw new Error("无已保存公式");
+    total = evalFormula(rule.formula, {
+      quality: e.qualityScore, efficiency: e.efficiencyScore, business: e.businessScore,
+      compliance: e.complianceScore, cost: e.costScore,
+      wq: weights.quality, we: weights.efficiency, wb: weights.business,
+      wc: weights.compliance, wo: weights.cost
+    });
+    if (!Number.isFinite(total) || total < 0 || total > 100) throw new Error("公式结果超出 0–100");
+  } catch (_) {
+    total = weighted();
+  }
+  return Math.round(total * 10) / 10;
 }
 function renderSliders() {
   sliders.innerHTML = Object.keys(w).map(k =>
