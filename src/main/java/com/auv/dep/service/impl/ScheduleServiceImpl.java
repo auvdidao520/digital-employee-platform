@@ -1,5 +1,6 @@
 package com.auv.dep.service.impl;
 
+import com.auv.dep.common.TaskStateException;
 import com.auv.dep.entity.DigitalEmployee;
 import com.auv.dep.entity.ScheduledTask;
 import com.auv.dep.entity.ScheduledTaskRun;
@@ -14,7 +15,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -42,6 +45,8 @@ public class ScheduleServiceImpl implements ScheduleService {
     private TaskService taskService;
     @Autowired
     private DigitalEmployeeMapper employeeMapper;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     /**
      * 指派员工校验（Issue #51 CR 修订）：定时任务不得指向不存在或已归档（软删除）的员工。
@@ -177,43 +182,88 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Override
     public int runDue() {
         Date now = new Date();
-        List<ScheduledTask> due = scheduleMapper.findDue(now);
         int fired = 0;
-        for (ScheduledTask s : due) {
-            ScheduledTaskRun run = new ScheduledTaskRun();
-            run.setSpaceId(s.getSpaceId());
-            run.setScheduleId(s.getId());
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        for (ScheduledTask snapshot : scheduleMapper.findDue(now)) {
+            RunToDispatch prepared;
             try {
-                if (s.getAssigneeId() != null) {
-                    DigitalEmployee assignee = employeeMapper.findById(s.getAssigneeId());
-                    if (assignee == null || assignee.archivedFlag()) {
-                        throw new IllegalStateException("指派员工 #" + s.getAssigneeId()
-                                + " 已归档或不存在，本次未生成任务，请改派后重试");
-                    }
-                }
-                Task t = new Task();
-                t.setTitle(s.getTaskTitle());
-                t.setContent(s.getTaskContent());
-                t.setRequiredSkill(s.getRequiredSkill());
-                t.setPriority("中");
-                // 生成的任务归属该定时任务所在的空间（Issue #64；原实现写死创建人 1 是 bug）
-                Task created = taskService.create(t, s.getSpaceId());
-                run.setTaskId(created.getId());
-                if (s.getAssigneeId() != null) {
-                    taskService.assign(s.getSpaceId(), created.getId(), s.getAssigneeId());
-                    run.setResult("已生成任务 #" + created.getId() + "，指派给员工 #" + s.getAssigneeId());
-                } else {
-                    DispatchResultVO d = taskService.dispatch(s.getSpaceId(), created.getId());
-                    run.setResult("已生成任务 #" + created.getId() + "，Router 派给" + d.getEmployeeName() + "（" + d.getReason() + "）");
-                }
-            } catch (Exception e) {
-                run.setResult("生成失败：" + e.getMessage());
-                log.warn("定时任务 #{} 触发失败：{}", s.getId(), e.getMessage());
+                prepared = tx.execute(status -> prepareRun(snapshot, now));
+            } catch (RuntimeException e) {
+                // Nothing was committed for this occurrence. A later tick can retry it.
+                log.warn("定时任务 #{} 未保存本次执行，将保留原触发时间", snapshot.getId(), e);
+                continue;
             }
-            scheduleMapper.insertRun(run);
-            scheduleMapper.updateRunTimes(s.getId(), now, nextFrom(s.getCronExpr(), LocalDateTime.now()));
+            if (prepared == null) continue;
             fired++;
+            if (prepared.run.getTaskId() != null) dispatchPreparedRun(prepared);
         }
         return fired;
+    }
+
+    private RunToDispatch prepareRun(ScheduledTask snapshot, Date firedAt) {
+        ScheduledTask plan = requireInSpace(snapshot.getSpaceId(), snapshot.getId());
+        if (plan == null || !Integer.valueOf(1).equals(plan.getEnabled())
+                || plan.getNextRunAt() == null || plan.getNextRunAt().after(firedAt)) return null;
+        Date next = nextFrom(plan.getCronExpr(), LocalDateTime.ofInstant(firedAt.toInstant(), ZoneId.systemDefault()));
+        if (scheduleMapper.claimDueRun(plan.getSpaceId(), plan.getId(), plan.getNextRunAt(), firedAt, next) != 1) {
+            return null;
+        }
+
+        ScheduledTaskRun run = new ScheduledTaskRun();
+        run.setSpaceId(plan.getSpaceId());
+        run.setScheduleId(plan.getId());
+        if (plan.getAssigneeId() != null) {
+            DigitalEmployee assignee = employeeMapper.findById(plan.getAssigneeId());
+            if (assignee == null || assignee.archivedFlag() || !plan.getSpaceId().equals(assignee.getSpaceId())) {
+                run.setResult("指派员工已归档或不存在，本次未生成任务，请改派后重试");
+                scheduleMapper.insertRun(run);
+                return new RunToDispatch(run, null);
+            }
+        }
+        Task task = new Task();
+        task.setTitle(plan.getTaskTitle());
+        task.setContent(plan.getTaskContent());
+        task.setRequiredSkill(plan.getRequiredSkill());
+        task.setPriority("中");
+        Task created = taskService.create(task, plan.getSpaceId());
+        run.setTaskId(created.getId());
+        run.setResult("已生成任务 #" + created.getId() + "，派单结果待核对");
+        scheduleMapper.insertRun(run);
+        return new RunToDispatch(run, plan.getAssigneeId());
+    }
+
+    private void dispatchPreparedRun(RunToDispatch prepared) {
+        // TaskService dispatch can call Vika; never hold the SQLite write lock for it.
+        ScheduledTaskRun run = prepared.run;
+        String prefix = "已生成任务 #" + run.getTaskId() + "，";
+        try {
+            if (prepared.assigneeId != null) {
+                taskService.assign(run.getSpaceId(), run.getTaskId(), prepared.assigneeId);
+                run.setResult(prefix + "已指派给员工 #" + prepared.assigneeId);
+            } else {
+                DispatchResultVO result = taskService.dispatch(run.getSpaceId(), run.getTaskId());
+                run.setResult(prefix + "Router 已分配给 " + result.getEmployeeName() + "（" + result.getReason() + "）");
+            }
+        } catch (RuntimeException e) {
+            run.setResult(prefix + "派单未确认，请从工单列表核对"
+                    + (e instanceof TaskStateException ? "：" + e.getMessage() : ""));
+            log.warn("定时任务 #{} 已生成工单，派单未确认", run.getScheduleId(), e);
+        }
+        try {
+            scheduleMapper.updateRunResult(run);
+        } catch (RuntimeException e) {
+            // The initial receipt and task were committed together. Do not recreate the task.
+            log.warn("定时任务 #{} 已生成工单，未能更新派单回执", run.getScheduleId(), e);
+        }
+    }
+
+    private static final class RunToDispatch {
+        private final ScheduledTaskRun run;
+        private final Integer assigneeId;
+
+        private RunToDispatch(ScheduledTaskRun run, Integer assigneeId) {
+            this.run = run;
+            this.assigneeId = assigneeId;
+        }
     }
 }
