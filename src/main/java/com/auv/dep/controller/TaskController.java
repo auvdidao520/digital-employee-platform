@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 
 @Controller
 public class TaskController {
-    private static final Pattern COMMENT_REQUEST_ID = Pattern.compile(
+    private static final Pattern REQUEST_ID = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
     @Autowired
@@ -68,6 +68,11 @@ public class TaskController {
         // 最小入参校验（Issue #53）：title 必填，避免空标题打到数据库 NOT NULL 约束穿透为 500
         if (task == null || task.getTitle() == null || task.getTitle().trim().isEmpty()) {
             return ApiResult.fail("任务标题不能为空");
+        }
+        // 发布提交编号（Issue #429）：可选，带了就必须是前端生成的 UUID，
+        // 回执丢失时凭同一编号重试取回原工单；格式不对直接拒绝，不落单
+        if (task.getRequestId() != null && !REQUEST_ID.matcher(task.getRequestId()).matches()) {
+            return ApiResult.fail("发布编号格式不正确");
         }
         SysUser user = (SysUser) session.getAttribute("loginUser");
         try {
@@ -157,7 +162,7 @@ public class TaskController {
         }
         Object requestId = body.get("requestId");
         if (requestId != null && (!(requestId instanceof String)
-                || !COMMENT_REQUEST_ID.matcher((String) requestId).matches())) {
+                || !REQUEST_ID.matcher((String) requestId).matches())) {
             return ApiResult.fail("留言编号格式不正确");
         }
         String requestKey = requestId == null ? null : user.getId() + ":" + requestId;

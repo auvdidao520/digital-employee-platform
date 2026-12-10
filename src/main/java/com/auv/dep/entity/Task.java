@@ -1,6 +1,8 @@
 package com.auv.dep.entity;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Date;
 
@@ -34,6 +36,10 @@ public class Task {
     private Integer transferCount;
     /** 下发到 Vika 后对应的会话 ID（GET /bot/v1/sessions/{id} 回流对账用）；为空 = 未下发到 Vika（Issue #14） */
     private String vikaSessionId;
+    /** 本次发布的提交编号（Issue #429）：前端为同一次发布生成并在回执丢失重试时复用，
+     *  只写不回显；服务端落库为 requestKey（创建人:编号）做幂等重放判定。 */
+    private String requestId;
+    private String requestKey;
 
     // 展示字段（联表查询填充，非表列）
     private String creatorName;
@@ -86,6 +92,15 @@ public class Task {
     public void setSubmitTime(Date submitTime) { this.submitTime = submitTime; }
     public String getAssigneeRole() { return assigneeRole; }
     public void setAssigneeRole(String assigneeRole) { this.assigneeRole = assigneeRole; }
+    @JsonIgnore
+    public String getRequestId() { return requestId; }
+    // 只写属性：getter 忽略回显，setter 显式标注才会被 Jackson 当作入参（否则整属性被忽略）
+    @JsonProperty("requestId")
+    public void setRequestId(String requestId) { this.requestId = requestId; }
+    @JsonIgnore
+    public String getRequestKey() { return requestKey; }
+    @JsonIgnore
+    public void setRequestKey(String requestKey) { this.requestKey = requestKey; }
     public Integer getSpaceId() { return spaceId; }
     public void setSpaceId(Integer spaceId) { this.spaceId = spaceId; }
 }

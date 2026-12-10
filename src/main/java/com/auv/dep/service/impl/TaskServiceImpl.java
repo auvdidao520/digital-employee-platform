@@ -93,7 +93,21 @@ public class TaskServiceImpl implements TaskService {
         task.setStatus("待派发");
         task.setRejectCount(0);
         task.setTransferCount(0);
-        taskMapper.insert(task);
+        // 发布幂等（Issue #429）：提交编号归属取创建人，与留言 request_key 同口径；
+        // 不带编号（定时/内部建单）保持每次新建。编号键只由服务端拼装，不信前端直传。
+        task.setRequestKey(task.getRequestId() == null ? null
+                : creatorId + ":" + task.getRequestId());
+        int inserted = taskMapper.insert(task);
+        if (inserted == 0) {
+            // 回执丢失后的顺序重试：取回第一次已创建的工单，不重复落单/留痕
+            Task previous = taskMapper.findByRequest(creatorId, task.getRequestKey());
+            if (previous == null) throw new IllegalStateException("Missing replayed task");
+            if (!sameSubmission(task, previous)) {
+                throw new com.auv.dep.common.TaskInputException(
+                        "发布编号已用于其他内容，请重新发布");
+            }
+            return previous;
+        }
         addStep(creatorId, task.getId(), "任务创建，等待 Router 派单");
         return taskMapper.findById(task.getId());
     }
@@ -262,6 +276,21 @@ public class TaskServiceImpl implements TaskService {
         step.setContent(content);
         taskStepMapper.insert(step);
         return step;
+    }
+
+    /** 同一提交编号重放时核对表单字段：内容被改过说明编号被误用，拒绝而非冒充原单（Issue #429） */
+    private boolean sameSubmission(Task submitted, Task previous) {
+        return java.util.Objects.equals(submitted.getTitle(), previous.getTitle())
+                && java.util.Objects.equals(emptyToNull(submitted.getContent()),
+                        emptyToNull(previous.getContent()))
+                && java.util.Objects.equals(submitted.getPriority(), previous.getPriority())
+                && java.util.Objects.equals(emptyToNull(submitted.getRequiredSkill()),
+                        emptyToNull(previous.getRequiredSkill()))
+                && java.util.Objects.equals(submitted.getDeadline(), previous.getDeadline());
+    }
+
+    private String emptyToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
     }
 
     /** 归属校验：任务不存在或不属于该空间统一按「任务不存在」拒绝（Issue #64） */

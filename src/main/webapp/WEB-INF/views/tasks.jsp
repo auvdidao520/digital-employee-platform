@@ -183,6 +183,14 @@ async function dispatch(id) {
     load();
   } catch (error) { toast("派单失败：" + error.message); }
 }
+let publishRequest = null; // { fingerprint, requestId }：同一次发布的重试复用，确认或改稿后作废（Issue #429）
+function newPublishRequestId() {
+  if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
 pubForm.onsubmit = async ev => {
   ev.preventDefault();
   if (publishing) return;
@@ -193,12 +201,20 @@ pubForm.onsubmit = async ev => {
       // 截止时间按北京时间墙钟发送（yyyy-MM-dd HH:mm，与后端 Task.deadline 的 GMT+8 约定一致，
       // 存储为 UTC）；不经 Date 换算，避免随浏览器时区漂移、也避免 ISO 字符串被后端拒绝（Issue #419）
       requiredSkill:pSkill.value, deadline:pDeadline.value ? pDeadline.value.slice(0,16).replace("T"," ") : null};
+    // 回执丢失后原样重试必须复用同一提交编号，服务端据此取回已创建工单而非再建一张；
+    // 表单改过（指纹变化）即视为新发布，换新编号，允许标题/内容相同（Issue #429）
+    const fingerprint = JSON.stringify(body);
+    if (!publishRequest || publishRequest.fingerprint !== fingerprint) {
+      publishRequest = { fingerprint, requestId: newPublishRequestId() };
+    }
+    body.requestId = publishRequest.requestId;
     // Snapshot submitted values: waiting for creation/dispatch must not let the
     // late receipt wipe a next draft typed into the still-enabled inputs.
     const submitted = [[pTitle,""],[pContent,""],[pPriority,"中"],[pSkill,""],[pDeadline,""]]
       .map(([field,fallback]) => [field, field.value, fallback]);
     const created = await taskRequest("/api/tasks", jsonPost(body));
     if (!Number.isSafeInteger(created?.id) || created.id < 1) throw Error("未能确认任务编号");
+    publishRequest = null; // 已确认工单号：下一次发布（含同内容新建另一张）换新编号
     try {
       const result = await dispatchTask(created.id);
       toast(result.reason);
@@ -212,7 +228,7 @@ pubForm.onsubmit = async ev => {
       load();
     }
   } catch (error) {
-    toast("发布未确认，请先刷新工单列表再重试：" + error.message);
+    toast("发布未确认，可直接重试（不会重复建单）：" + error.message);
   } finally {
     publishing = false;
     publishButton.disabled = false;
