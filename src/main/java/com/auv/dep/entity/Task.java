@@ -40,6 +40,9 @@ public class Task {
     private String assigneeName;
     private String assigneeRole;
     private String nativeStage;
+    /** 最近一次提交审核的实际时间（取执行步骤留痕），从未提交为 null（Issue #275） */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm", timezone = "GMT+8")
+    private Date submitTime;
 
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -79,6 +82,8 @@ public class Task {
     public void setAssigneeName(String assigneeName) { this.assigneeName = assigneeName; }
     public String getNativeStage() { return nativeStage; }
     public void setNativeStage(String nativeStage) { this.nativeStage = nativeStage; }
+    public Date getSubmitTime() { return submitTime; }
+    public void setSubmitTime(Date submitTime) { this.submitTime = submitTime; }
     public String getAssigneeRole() { return assigneeRole; }
     public void setAssigneeRole(String assigneeRole) { this.assigneeRole = assigneeRole; }
     public Integer getSpaceId() { return spaceId; }

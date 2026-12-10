@@ -134,6 +134,7 @@ export function dailyScheduleStore(db, transaction) {
     SELECT r.due_at AS due,r.triggered_at AS triggeredAt,
       CASE WHEN v.decision='accepted' THEN 'owner-accepted'
            WHEN q.intent_id IS NOT NULL THEN 'reported'
+           WHEN o.state IS NOT NULL THEN o.state
            WHEN a.intent_id IS NOT NULL THEN 'accepted'
            WHEN i.id IS NOT NULL AND r.status='target-unavailable' THEN 'unconfirmed'
            ELSE r.status END AS status,
@@ -145,6 +146,7 @@ export function dailyScheduleStore(db, transaction) {
     LEFT JOIN dispatch_acceptances a ON a.intent_id=i.id
     LEFT JOIN dispatch_results q ON q.intent_id=a.intent_id
     LEFT JOIN task_owner_reviews v ON v.intent_id=q.intent_id
+    LEFT JOIN dispatch_terminal_observations o ON o.intent_id=a.intent_id
     WHERE s.space_id=? ORDER BY r.id DESC LIMIT 50
   `);
   const count = db.prepare("SELECT COUNT(*) AS n FROM daily_schedules WHERE space_id=?");

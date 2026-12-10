@@ -132,6 +132,10 @@ DigitalEmployee employee = employeeMapper.findById(employeeId);
 if (employee == null || !spaceId.equals(employee.getSpaceId())) {
 return false;
 }
+if (employee.archivedFlag()) {
+// 归档员工不可启用/停用：此前照常改 status 并回成功，但 isAvailable 仍判不可用，用户无从知晓（#286）
+throw new TaskStateException("员工「" + employee.getName() + "」已归档，不能启用或停用");
+}
 DigitalEmployee update = new DigitalEmployee();
 update.setId(employeeId);
 update.setStatus(enabled? "空闲": "停用");
@@ -155,20 +159,20 @@ return today < config.getDailyTaskLimit();
 @Override
 public AgentTaskContext prepareContext(Task task, DigitalEmployee employee, String dispatchMode) {
 if (employee.archivedFlag()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已归档，不能接单");
+throw new TaskStateException("智能体「" + employee.getName() + "」已归档，不能接单");
 }
 if ("停用".equals(employee.getStatus())) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已停用，不能接单");
+throw new TaskStateException("智能体「" + employee.getName() + "」已停用，不能接单");
 }
 AgentConfig config = configOf(employee.getSpaceId(), employee.getId());
 int active = employeeMapper.countActiveTasksExcluding(employee.getId(), task.getId());
 if (active >= config.getConcurrencyLimit()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已达并发上限（"
+throw new TaskStateException("智能体「" + employee.getName() + "」已达并发上限（"
 + active + "/" + config.getConcurrencyLimit() + "），不能再接新任务");
 }
 int today = contextMapper.countTodayAssignments(employee.getId());
 if (today >= config.getDailyTaskLimit()) {
-throw new IllegalStateException("智能体「" + employee.getName() + "」已达每日任务上限（"
+throw new TaskStateException("智能体「" + employee.getName() + "」已达每日任务上限（"
 + today + "/" + config.getDailyTaskLimit() + "），不能再接新任务");
 }
 
@@ -346,7 +350,8 @@ return c;
 }
 
 private String normalizeTools(String tools, String fallback) {
-if (tools == null || tools.trim().isEmpty()) {
+// null = 未提供该字段，回落岗位默认；显式提供（含空串 = 取消全部工具）按目录过滤后原样保存，可为空（#285）
+if (tools == null) {
 return fallback;
 }
 LinkedHashSet<String> picked = new LinkedHashSet<>();
@@ -356,7 +361,7 @@ if (AgentDefaults.TOOL_CATALOG.contains(name)) {
 picked.add(name);
 }
 }
-return picked.isEmpty()? fallback: String.join(",", picked);
+return String.join(",", picked);
 }
 
 private Double checkRange(Double v, Double def, double min, double max, String label) {

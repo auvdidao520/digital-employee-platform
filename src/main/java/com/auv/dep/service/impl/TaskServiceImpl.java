@@ -129,7 +129,7 @@ public class TaskServiceImpl implements TaskService {
             throw new com.auv.dep.common.TaskInputException("智能体不存在：" + employeeId);
         }
         if (employee.archivedFlag()) {
-            throw new IllegalStateException("智能体「" + employee.getName() + "」已归档，不能指派");
+            throw new com.auv.dep.common.TaskStateException("智能体「" + employee.getName() + "」已归档，不能指派");
         }
         // 原子段（独立事务）：容量校验 → 生成配置快照 → 更新负责人/状态 → 落快照与留痕；
         // 本方法不包事务，提交后再走 Vika 下发，避免 HTTP 长调用占用连接（与 dispatch 同构）
@@ -198,6 +198,9 @@ public class TaskServiceImpl implements TaskService {
                 }
                 if (newAssigneeId == null) {
                     throw new com.auv.dep.common.TaskInputException("转交必须指定新负责人 newAssigneeId");
+                }
+                if (newAssigneeId.equals(task.getAssigneeId())) {
+                    throw new com.auv.dep.common.TaskInputException("新负责人与当前负责人相同，无需转交");
                 }
                 DigitalEmployee newAssignee = employeeMapper.findById(newAssigneeId);
                 if (newAssignee == null || !spaceId.equals(newAssignee.getSpaceId())) {

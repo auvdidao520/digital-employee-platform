@@ -23,7 +23,7 @@
         FROM sys_user
         <where>
             <if test="keyword != null and keyword != ''">
-                AND (username LIKE '%' || #{keyword} || '%' OR real_name LIKE '%' || #{keyword} || '%')
+                AND (username LIKE '%' || #{keyword} || '%' ESCAPE '!' OR real_name LIKE '%' || #{keyword} || '%' ESCAPE '!')
             </if>
             <if test="status != null and status != ''">AND status = #{status}</if>
         </where>
@@ -61,8 +61,10 @@
         SELECT COUNT(*) FROM sys_user WHERE account_type = #{accountType}
     </select>
 
+    <!-- last_login_time 存 UTC 文本（CURRENT_TIMESTAMP）；「今日」按服务器本地日界换算为 UTC 文本比较（Issue #274） -->
     <select id="countLoggedInToday" resultType="int">
-        SELECT COUNT(*) FROM sys_user WHERE last_login_time &gt;= date('now', 'localtime')
+        SELECT COUNT(*) FROM sys_user
+        WHERE last_login_time &gt;= datetime('now', 'localtime', 'start of day', 'utc')
     </select>
 
     <!-- 状态变更同时递增 pwd_version（Issue #48）：停用立即踢下线；重新启用后旧会话也不复活，须重新登录 -->
@@ -71,6 +73,6 @@
     </update>
 
     <update id="updateLastLogin">
-        UPDATE sys_user SET last_login_time = datetime('now', 'localtime') WHERE id = #{id}
+        UPDATE sys_user SET last_login_time = CURRENT_TIMESTAMP WHERE id = #{id}
     </update>
 </mapper>

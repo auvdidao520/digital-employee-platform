@@ -144,6 +144,18 @@ public class OpsAdminSmokeTest {
     }
 
     @Test
+    public void accountSearchTreatsLikeWildcardsLiterally() {
+        // Issue #292：下划线/百分号是普通字符，不得当 LIKE 通配符匹配到别的账号
+        assertNull(users().register("review_owner", "abc123", "下划线账号"));
+        assertNull(users().register("reviewXowner", "abc123", "无下划线账号"));
+        List<Map<String, Object>> found = ops().accounts("review_owner", null);
+        assertEquals("查含下划线的完整账号应只命中它本身", 1, found.size());
+        assertEquals("review_owner", found.get(0).get("username"));
+        assertEquals("百分号按字面匹配，无账号含此字符应 0 命中", 0, ops().accounts("%", null).size());
+        assertEquals("正常子串关键词仍可匹配两个账号", 2, ops().accounts("review", null).size());
+    }
+
+    @Test
     public void disableEnableWithAudit() {
         Integer viewerId = accountId("viewer");
         assertNotNull(viewerId);
@@ -156,6 +168,31 @@ public class OpsAdminSmokeTest {
         assertTrue(ops().setAccountStatus(viewerId, true, "opsadmin"));
         assertNotNull("恢复启用后可登录", users().login("viewer", "123456"));
         assertTrue("启用动作应落审计日志", auditHas("启用账号", "viewer"));
+    }
+
+    @Test
+    public void repeatedDisableAuditsAsNoChange() {
+        // Issue #293：重试停用已停用账号，审计须区分实际变更与未变更
+        assertNull(users().register("retrytarget", "abc123", "重试目标"));
+        Integer id = accountId("retrytarget");
+        assertNotNull(id);
+        assertTrue(ops().setAccountStatus(id, false, "opsadmin"));
+        assertTrue("同值重试仍应返回成功（账号确处于停用）", ops().setAccountStatus(id, false, "opsadmin"));
+        int changed = 0;
+        int unchanged = 0;
+        for (OpsAuditLog log : ops().auditLogs()) {
+            if ("停用账号".equals(log.getAction()) && "retrytarget".equals(log.getTarget())) {
+                if (log.getResult() != null && log.getResult().contains("状态变更为「停用」")) {
+                    changed++;
+                } else if (log.getResult() != null && log.getResult().contains("未变更")) {
+                    unchanged++;
+                }
+            }
+        }
+        assertEquals("实际变更只记一次", 1, changed);
+        assertEquals("重试请求记为未变更", 1, unchanged);
+        assertTrue("正常启用仍记实际变更", ops().setAccountStatus(id, true, "opsadmin"));
+        assertNotNull(users().login("retrytarget", "abc123"));
     }
 
     @Test

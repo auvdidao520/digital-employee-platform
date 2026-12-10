@@ -93,6 +93,14 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         entry.setSourceType("任务沉淀");
         entry.setSourceEmployeeId(task.getAssigneeId());
         entry.setSourceTaskId(taskId);
+        // 同一次沉淀的连点/重试幂等（#269）：已有完全相同条目则直接返回，不再追加；
+        // 不同标题/分类/内容仍新建，历史条目不删。
+        KnowledgeEntry existing = knowledgeMapper.findIdenticalDeposit(
+                entry.getSpaceId(), entry.getSourceTaskId(), entry.getTitle(),
+                entry.getCategory(), entry.getContent());
+        if (existing != null) {
+            return existing;
+        }
         knowledgeMapper.insert(entry);
         return knowledgeMapper.findById(entry.getId());
     }

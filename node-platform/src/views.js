@@ -1,7 +1,7 @@
 import { workFollowupHref } from "./work-followups.js";
 import { declaredArtifacts } from "../../tools/dep-connector-poc/output-artifacts.mjs";
 import { scheduleZones, scheduledTime, timeOfDay } from "./daily-schedules.js";
-import { triageFilters, triageHref } from "./task-triage.js";
+import { terminalObservationLabels, triageFilters, triageHref } from "./task-triage.js";
 import { knowledgeHref } from "./private-knowledge.js";
 import { historyHref, historyQuery } from "./conversation-history.js";
 import { taskReviewNoteLimit } from "./task-reviews.js";
@@ -475,7 +475,9 @@ export function tasksTriagePage(principal, data, filter) {
 const scheduleRunLabels = {
   triggered:"已触发，等待提交",accepted:"实例已接收",unconfirmed:"接收未确认",
   "target-unavailable":"原实例不可用",rejected:"派工已被拒绝",conflict:"原派工冲突",
-  reported:"已记录结果","owner-accepted":"已人工验收"
+  reported:"已记录结果","owner-accepted":"已人工验收",
+  "handed-back":"原实例确认退回任务",stopped:"原实例已确认停止",
+  "ended-without-result":"原实例已结束，未给出成功报告"
 };
 
 export function schedulesPage(principal, data, { edit, message, schedulesEnabled }) {
@@ -547,7 +549,7 @@ function artifactHref(anchor,back,fileId) {
 const followupLabels={
   reserved:"接收未确认",queued:"已入队，尚未核实续接",running:"已在原工单续接",
   ended:"原工单本轮已结束，未有成功报告",mismatch:"无法证明属于原工单，本轮结果未归入",
-  conflict:"原工单发生变化，未改投",result:"已保存原工单的本轮结果"
+  conflict:"原工单发生变化，未改投",result:"已保存原工单的本轮结果",rejected:"原实例明确未接收，未入队，可重新发送"
 };
 
 function followupFields(anchor,back,operation) {
@@ -571,11 +573,11 @@ ${escape(item.draft)}</pre></details>` : ""}
           `<form method="post" action="/tasks/followups/action">
             ${followupFields(anchor,back,"refresh")}<input type="hidden" name="seq" value="${item.seq}">
             <button class="mini" type="submit">核对这轮状态</button></form>` : ""}
-        ${data.available && !data.newWorkBlocked && item.state==="reserved" ? `<form method="post" action="/tasks/followups/action">
+        ${data.available && !data.newWorkBlocked && ["reserved","rejected"].includes(item.state) ? `<form method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"retry")}<input type="hidden" name="seq" value="${item.seq}">
           <button class="mini" type="submit">重试同一条追问</button></form>` : ""}
       </div></li>`).join("")}</ol>` : '<p class="empty-state">尚未追问原员工。</p>'}
-      ${data.available && !data.newWorkBlocked && (!data.rows.length || data.rows[0].state==="result") ?
+      ${data.available && !data.newWorkBlocked && (!data.rows.length || ["result","rejected"].includes(data.rows[0].state)) ?
         `<form class="dispatch-compose" method="post" action="/tasks/followups/action">
           ${followupFields(anchor,back,"send")}
           <input type="hidden" name="requestId" value="${escape(requestId)}">
@@ -814,9 +816,10 @@ export function conversationHistoryPage(principal, data, filters, message = "") 
   <p class="list-note">只归档验收通过的会话。日期筛选不包含没有历史时间的旧记录。</p>
   ${data.rows.length ? `<ul class="conversation-entries">${data.rows.map(row => {
     const action = row.archivedAt != null ? "restore" : row.decision === "accepted" ? "archive" : null;
+    const terminal = terminalObservationLabels.get(row.terminalState);
     return `<li><div class="expansion-record">
       <a href="/tasks/detail?${escape(new URLSearchParams({anchor:row.anchor,history:historyQuery(filters)}).toString())}"><strong>${escape(row.title)}</strong></a>
-      <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"} ·
+      <p>${escape(row.employee)} · ${row.hasReport ? "已记录报告" : row.accepted ? "已接收" : "接收未确认"}${terminal ? ` · ${terminal}` : ""} ·
         ${row.createdAt == null ? "历史时间缺失" : new Date(row.createdAt).toISOString().slice(0,10)}</p>
       ${action ? `<form method="post" action="/conversations/history/archive">
         ${Object.entries({anchor:row.anchor,action,state:filters.state,employee:filters.member ?? "",q:filters.q,from:filters.from,through:filters.through,cursor:filters.cursor})

@@ -54,9 +54,11 @@ function renderFeed(tasks) {
   const evs = [];
   tasks.forEach(x => {
     evs.push({ time: x.createTime, tag: "创建", cls: "t-pending", text: "任务创建 · " + x.title });
-    if (x.finishTime) evs.push({ time: x.finishTime, tag: "结算", cls: "t-done",
-      text: "审核通过并结算 · " + x.title + (x.score != null ? " · 综合 " + x.score : "") });
-    else if (x.status === "待审核") evs.push({ time: x.createTime, tag: "待审核", cls: "t-review", text: "已提交待审核 · " + x.title });
+    if (x.finishTime && x.score != null) evs.push({ time: x.finishTime, tag: "结算", cls: "t-done",
+      text: "审核通过并结算 · " + x.title + " · 综合 " + x.score });
+    else if (x.finishTime) evs.push({ time: x.finishTime, tag: "验收", cls: "t-done",
+      text: "审核通过（绩效待结算）· " + x.title });
+    else if (x.status === "待审核" && x.submitTime) evs.push({ time: x.submitTime, tag: "待审核", cls: "t-review", text: "已提交待审核 · " + x.title });
   });
   evs.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
   feedList.innerHTML = evs.slice(0, 8).map(e =>
@@ -65,9 +67,12 @@ function renderFeed(tasks) {
 }
 function renderTrend(tasks) {
   const days = [], counts = [];
+  // 服务端 createTime 是北京时间（GMT+8）字符串，横轴与分桶统一按北京时间日期计算，
+  // 与浏览器所在时区无关（Issue #273）；中国无夏令时，固定 +8 偏移即可。
+  const beijingNow = new Date(Date.now() + 8 * 3600 * 1000);
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i);
-    const key = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const d = new Date(Date.UTC(beijingNow.getUTCFullYear(), beijingNow.getUTCMonth(), beijingNow.getUTCDate() - i));
+    const key = d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
     days.push(key.slice(5));
     counts.push(tasks.filter(x => (x.createTime || "").slice(0, 10) === key).length);
   }
@@ -82,13 +87,13 @@ function loadDash() {
   fetch(CTX + "/api/dashboard/summary").then(r => r.json()).then(res => {
     const s = res.data;
     countUp(cEmp, s.employeeCount); countUp(cTask, s.taskCount);
-    countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore);
+    countUp(cRate, s.finishRate, "%"); countUp(cScore, s.avgScore ?? "暂无");
     recentBody.innerHTML = s.recentTasks.map(x =>
       `<tr><td><a class="link" href="${ctx}/task/detail/\${esc(x.id)}">\${esc(x.title)}</a></td><td>\${esc(x.employeeName ?? "—")}</td>` +
       `<td><span class="tag \${esc(STATUS_CLASS[x.status])}">\${esc(x.status)}</span></td><td>\${esc(x.score ?? "—")}</td></tr>`).join("");
     const sk = document.getElementById("skelStatus"); if (sk) sk.remove();
     safeChart(document.getElementById("chartStatus"), {
-      animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3"],
+      animationDuration: 700, tooltip: {}, color: ["#8e8e93", "#ff9f0a", "#409cff", "#bf5af2", "#0071e3", "#ff6482", "#64d2ff", "#ffd60a", "#ac8e68", "#5e5ce6"],
       series: [{ type: "pie", radius: ["46%", "70%"],
         label: { formatter: "{b} {c}" },
         data: s.statusDist.map(d => ({ name: d.status, value: d.count })) }]

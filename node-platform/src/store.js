@@ -6,7 +6,7 @@ import { memberDispatchControlMigration, memberDispatchControlStore } from "./me
 import { teamRoleProfileMigration, teamRoleProfileStore } from "./team-role-profile.js";
 import { leaderGoalsMigration, leaderGoalStore } from "./leader-goal-store.js";
 import { memberKnowledgeMigration, memberKnowledgeGrantStore } from "./member-knowledge-grants.js";
-import { workFollowupsMigration, workFollowupsStore } from "./work-followups.js";
+import { workFollowupRejectedMigration, workFollowupsMigration, workFollowupsStore } from "./work-followups.js";
 import { dailyScheduleMigration, dailyScheduleStore } from "./daily-schedules.js";
 import { leaderSummaryStore } from "./leader-summary.js";
 import { taskTriageMigration, taskTriageStore, terminalStopMigration } from "./task-triage.js";
@@ -72,7 +72,7 @@ const migrations = [`
   DROP TABLE legacy_team_members;
   CREATE UNIQUE INDEX one_leader_per_space ON team_members (space_id) WHERE role = 'leader';
   CREATE INDEX team_members_space ON team_members (space_id, id);
-`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration, deliveryArchiveMigration, runtimeOwnerIndexMigration];
+`, dispatchMigration, dispatchResultMigration, dispatchDestinationMigration, dispatchAttachmentMigration, teamExpansionMigration, teamExpansionReviewMigration, teamAuditMigration, dispatchPublicAnchorsMigration, knowledgeImportMigration, taskReviewMigration, conversationHistoryMigration, taskTriageMigration, dailyScheduleMigration, workFollowupsMigration, terminalStopMigration, leaderGoalsMigration, memberKnowledgeMigration, teamRoleProfileMigration, memberDispatchControlMigration, deliveryArchiveMigration, runtimeOwnerIndexMigration, workFollowupRejectedMigration];
 
 function checkDatabaseHeader(filename) {
   let file;

@@ -11,4 +11,12 @@
     <typeAliases>
         <package name="com.auv.dep.entity"/>
     </typeAliases>
+    <typeHandlers>
+        <!-- SQLite 时间文本为 UTC、显式写入为 epoch 毫秒，读取不依赖 JVM 默认时区（Issue #274）。
+             驱动把 DATETIME 列报告为 Types.DATE，结果映射按 (Date, DATE) 找处理器，
+             故 DATE/TIMESTAMP 两种 jdbcType 都要注册，否则会命中默认 DateOnlyTypeHandler 按 JVM 时区解析。 -->
+        <typeHandler handler="com.auv.dep.config.UtcDateTypeHandler" javaType="java.util.Date"/>
+        <typeHandler handler="com.auv.dep.config.UtcDateTypeHandler" javaType="java.util.Date" jdbcType="DATE"/>
+        <typeHandler handler="com.auv.dep.config.UtcDateTypeHandler" javaType="java.util.Date" jdbcType="TIMESTAMP"/>
+    </typeHandlers>
 </configuration>

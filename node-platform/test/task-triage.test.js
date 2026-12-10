@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openStore } from "../src/store.js";
+import { conversationDispatch } from "../src/conversation-dispatch.js";
 import { createPlatformServer } from "../src/server.js";
 import { tokenDigest, sessionCookieName } from "../src/auth.js";
 
@@ -135,4 +136,54 @@ test("triage keeps unknown and confirmed terminal states apart in the authentica
   assert.match(await refreshAndRead(),/recovered/);
   assert.doesNotMatch(await statePage(),/My unconfirmed/);
   assert.deepEqual(reads,Array(5).fill(unknown.proof.attemptKey));
+});
+
+test("verified empty final report lands on the ended triage board, unfinished states do not", async t => {
+  const store = openStore(":memory:");
+  t.after(() => store.close());
+  assert.ok(store.createAccount("empty.report","Empty Report",{salt:randomBytes(16),hash:randomBytes(64)}));
+  assert.ok(store.registerMember("empty.report","employee","Worker","empty-report-fixture"));
+  const expectedBinding = randomUUID();
+  let reportMode = "in-progress";
+  const bridge = createServer(async (request,response) => {
+    assert.equal(request.headers["x-dep-binding"],expectedBinding);
+    if (request.method === "GET") {
+      assert.match(request.url,/^\/work-order-results\//);
+      const key = decodeURIComponent(request.url.split("/").at(-1));
+      const result = reportMode === "no-result" ?
+        {state:"no-result",taskId:"t1",round:1,reportId:7} : {state:reportMode};
+      return response.writeHead(200,{"Content-Type":"application/json"}).end(
+        JSON.stringify({key,result,binding:expectedBinding}));
+    }
+    assert.equal(request.url,"/work-orders");
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    return response.writeHead(202,{"Content-Type":"application/json"}).end(
+      JSON.stringify({queued:true,key:body.key,binding:expectedBinding}));
+  });
+  await once(bridge.listen(0,"127.0.0.1"),"listening");
+  t.after(()=>new Promise(resolve=>bridge.close(resolve)));
+  const approvals = [{spaceId:1,memberId:1,generation:1,bindingKey:"empty-report-fixture",
+    port:bridge.address().port,expectedBinding,token:randomUUID()+randomUUID()}];
+  const dispatch = conversationDispatch(store,approvals);
+  const record = await dispatch.submit(1,{memberId:1,requestId:randomUUID(),instruction:"synthetic empty report"});
+  assert.equal(record.state,"accepted");
+  const endedEntries = () => store.dispatchTriageForSpace(1,"ended",approvals).entries;
+  for (const state of ["in-progress","awaiting-report"]) {
+    reportMode = state;
+    assert.equal(await dispatch.refreshReport(1,record.anchor),state);
+    assert.deepEqual(endedEntries(),[]);
+  }
+  reportMode = "no-result";
+  assert.equal(await dispatch.refreshReport(1,record.anchor),"no-result");
+  const entries = endedEntries();
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].anchor,record.anchor);
+  assert.equal(entries[0].state,"ended");
+  assert.equal(entries[0].label,"原实例已结束，未给出成功报告");
+  const {id} = store.reservedDispatchForAnchor(1,record.anchor);
+  assert.equal(store.dispatchResultForSpace(1,id),null);
+  assert.equal(await dispatch.refreshReport(1,record.anchor),"no-result");
+  assert.equal(endedEntries().length,1);
 });
