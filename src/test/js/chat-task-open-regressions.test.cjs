@@ -42,7 +42,8 @@ function taskPage() {
   });
   const declaration=jsp.match(/let taskRequest = 0;/);
   assert.ok(declaration,"chat.jsp must declare the task-open request generation");
-  runInContext(declaration[0]+
+  const pollBusy=jsp.match(/let pollBusy = false;/);
+  runInContext(declaration[0]+(pollBusy?pollBusy[0]:"")+
     slice("async function openTask(","// Keep one stable key")+
     slice("setInterval(async () => {","document.getElementById(\"sendBtn\")"),context);
   return {context,calls,get,interval:()=>interval()};
@@ -145,4 +146,39 @@ test("a timed refresh started before switching away and back cannot roll the tas
   assert.match(p.get("chatFlow").innerHTML,/期间新增留言/);
   assert.equal(p.context.currentTask.status,"待审核");
   assert.equal(p.calls.length,4);
+});
+
+test("slow detail replies slower than the poll interval are still applied (single-flight)",async()=>{
+  const p=taskPage();
+  const opened=p.context.openTask(1);
+  p.calls[0].resolve(detail(1,"工单甲",["原有留言"]));
+  await opened;
+  assert.equal(p.context.currentTask.status,"执行中");
+  // Poll tick 1 starts a detail request that takes longer than 30s.
+  const tick1=p.interval();
+  await flush();
+  assert.equal(p.calls.length,2);
+  // Ticks 2 and 3 fire while it is still in flight: they must not start
+  // overlapping requests that would mark the slow reply as stale.
+  p.interval();
+  p.interval();
+  await flush();
+  assert.equal(p.calls.length,2);
+  // The slow success reply lands and updates the status in place.
+  p.calls[1].resolve(detail(1,"工单甲",["原有留言"],"待审核"));
+  await tick1;
+  assert.equal(p.context.currentTask.status,"待审核");
+  assert.match(p.get("headBadge").innerHTML,/待审核/);
+  // Polling resumes after completion, and a failure also releases the flight.
+  const tick2=p.interval();
+  await flush();
+  assert.equal(p.calls.length,3);
+  p.calls[2].reject(Error("网络慢且失败"));
+  await tick2;
+  const tick3=p.interval();
+  await flush();
+  assert.equal(p.calls.length,4);
+  p.calls[3].resolve(detail(1,"工单甲",["原有留言"],"待审核"));
+  await tick3;
+  assert.equal(p.context.currentTask.status,"待审核");
 });

@@ -92,6 +92,7 @@ let pendingLabel = "";
 let dispatchBusy = false;
 let historyRequest = 0;
 let taskRequest = 0; // 工单详情请求代次：同工单重开后，旧响应不得覆盖新渲染
+let pollBusy = false; // 静默同步单飞：上一轮未结束不启动下一轮，慢响应不被判旧丢弃
 let historyTimer;
 let renderedHistory = null;
 let undeliveredTurns = new Map();
@@ -870,7 +871,8 @@ async function sendComment() {
 }
 /* 打开任务时每 30 秒静默同步：仅状态变化时原地更新徽章与进度，消息数变化才重渲染消息流（不整页重载） */
 setInterval(async () => {
-  if (pendingLabel) return;
+  if (pendingLabel || pollBusy) return;
+  pollBusy = true;
   try {
     await refreshTickets();
     if (homeMode || !currentId || !currentTask) return;
@@ -889,6 +891,7 @@ setInterval(async () => {
       requestAnimationFrame(() => { document.getElementById("headProgFill").style.width = (STAGE[d.task.status] || 0) + "%"; });
     }
   } catch (e) { /* 静默同步失败不打扰用户 */ }
+  finally { pollBusy = false; }
 }, 30000);
 document.getElementById("sendBtn").addEventListener("click", sendComment);
 composerInput.addEventListener("keydown", e => {
